@@ -366,7 +366,7 @@ const ROUTES = [
   [/^#\/newreq(?:\?.*)?$/, newReqView],
   [/^#\/req\/(\w+)$/, reqView],
   [/^#\/roles$/, rolesView],
-  [/^#\/stock$/, stockView],
+  [/^#\/stock(?:\?c=(\w+))?$/, stockView],
   [/^#\/inbox(?:\?.*)?$/, inboxView],
   [/^#\/sub\/(\w+)$/, subView],
   [/^#\/edunation$/, edunationView],
@@ -377,6 +377,14 @@ const ROUTES = [
   [/^#\/relations$/, relationsView],
   [/^#\/entities(?:\?.*)?$/, entitiesView],
   [/^#\/entity\/([\w-]+)$/, entityView],
+  [/^#\/versions$/, versionsView],
+  [/^#\/photos$/, photosView],
+  [/^#\/shoot\/(\w+)$/, shootView],
+  [/^#\/shoot\/(\w+)\/c\/([^/]+)$/, shootClassView],
+  [/^#\/shoot\/(\w+)\/desk$/, deskView],
+  [/^#\/comms$/, commsView],
+  [/^#\/projects$/, projectsView],
+  [/^#\/project\/(\w+)(?:\?all)?$/, projectView],
 ];
 function route() {
   if (leave) { leave(); leave = null; }
@@ -388,8 +396,11 @@ window.addEventListener('hashchange', route);
 
 // ================= screens =================
 function homeView() {
+  syncFocalTasks();
   show('TBZ PR Portal', null, `
-    <div class="hero"><img src="icons/icon-192.png" alt="" style="border-radius:12px"><div><h1>PR Portal</h1><div class="hint">Tariq Bin Ziad School</div></div></div>
+    <div class="hero"><img src="icons/icon-192.png" alt="" style="border-radius:12px"><div><h1>PR Portal</h1><div class="hint">Tariq Bin Ziad School</div></div>${verBadge()}</div>
+    ${whatsNew()}
+    ${commsCard()}
     ${offlineNote()}
     <div class="tiles">
       <a class="tile" href="#/track"><span class="ic">⏳</span><b>My work</b><span>${(() => { const o = (db.requests || []).filter((r) => !r.closed); const me = o.filter((r) => reqWho(r) === 'me').length; const due = o.filter((r) => reqWho(r) !== 'me' && nextNudge(r)?.overdue).length; const s = (db.subs || []).filter((x) => x.status === 'new').length; return o.length || s ? `${me} with me · ${o.length - me} waiting${due ? ' · ' + due + ' to nudge' : ''}${s ? ' · ' + s + ' new stories' : ''}` : 'Requests, follow-ups, tasks'; })()}</span></a>
@@ -399,9 +410,13 @@ function homeView() {
       <a class="tile" href="#/relations"><span class="ic">🏛</span><b>Partnerships &amp; media</b><span>${(() => { const r = db.entities?.rows || []; const o = (db.engagements || []).filter((g) => !['done', 'declined'].includes(g.status)).length; return r.length ? `${r.filter((e) => (e.status || 'Not contacted') === 'Not contacted').length} to reach · ${o} open` : `Entities, media, donors · ${o} open`; })()}</span></a>
       <a class="tile" href="#/certs"><span class="ic">🎖</span><b>Certificates</b><span>${(() => { const n = (db.certs?.campaigns || []).reduce((a, c) => a + (c.issued || []).length, 0); return n ? n + ' issued' : 'Appreciation, Kafu, Akhlaquna…'; })()}</span></a>
       <a class="tile" href="#/people"><span class="ic">👥</span><b>People &amp; consent</b><span>${consentLists().length ? (() => { const s = consentStats(consentStudents()); return `${s.public} of ${s.total} cleared · ${s.pending} no reply`; })() : db.lists.length ? db.lists.reduce((n, l) => n + l.people.length, 0) + ' people · ' + listsAge() : 'Staff and students'}</span></a>
+      <a class="tile" href="#/photos"><span class="ic">📷</span><b>Official school photography</b><span>${(() => { const sh = (db.shoots || [])[db.shoots.length - 1]; if (!sh) return 'Photo days, absentees, parent notices'; const g = shootGroups(); let d = 0, t = 0, a = 0; for (const k of Object.keys(sh.classes)) { const c = classCount(sh, k, g); d += c.done; t += c.total; a += c.absent + c.retake; } return `${esc(sh.name || 'Photo day')}: ${d}/${t}${a ? ' · ' + a + ' to make up' : ''}`; })()}</span></a>
+      <a class="tile" href="#/projects"><span class="ic">🗂</span><b>Projects</b><span>${db.projects.length ? (() => { const l = db.projects.reduce((n, p) => n + msLate(p), 0); return `${db.projects.length} projects${l ? ' · ' + l + ' milestones late' : ''}`; })() : 'Yearbook, annual report, newsletters…'}</span></a>
+      <a class="tile" href="#/comms"><span class="ic">📣</span><b>Communicate</b><span>${commsItems().length} pending</span></a>
       <a class="tile" href="#/settings"><span class="ic">⚙︎</span><b>Settings</b><span>Font, handle, data</span></a>
     </div>`);
   wireOfflineNote($('#view'));
+  if ($('#seenVer')) $('#seenVer').onclick = () => { db.prefs.seenVersion = APP_VERSION; save(); $('#whatsNew').remove(); };
 }
 
 // Pieces made without an event live in one hidden "quick" event (keeps one code path).
@@ -457,7 +472,7 @@ function eventsView() {
   const item = (e) => {
     const done = e.stories.filter((s) => s.status === 'done').length, look = lookById(e.lookId);
     return `<a class="item" href="#/event/${e.id}"><div class="swatch" style="background:${look.bg};border-color:${look.accent}"></div>
-      <div class="main"><div class="t">${esc(e.titleEN || e.titleAR || 'Untitled event')}</div><div class="s">${esc(e.date || 'No date')} · ${done}/${e.stories.length} done</div></div><span class="chev">›</span></a>`;
+      <div class="main"><div class="t">${esc(e.titleEN || e.titleAR || 'Untitled event')}</div><div class="s">${esc(e.date || 'No date')}${e.owner || e.focalName ? ' · ' + esc(OWNERS[evOwner(e)]) + (e.focalName ? ' · focal ' + esc(e.focalName) : ' · <span style="color:var(--red)">no focal</span>') : ''} · ${done}/${e.stories.length} done</div></div><span class="chev">›</span></a>`;
   };
   const v = show('Events', '#/hub/events', `
     <button class="btn primary big" id="newEvent">+ New event</button>
@@ -506,9 +521,11 @@ function eventView(id) {
       <a class="item" href="#/event/${id}/speakers"><div class="main"><div class="t">Speakers &amp; people</div><div class="s">${ev.speakers.length} listed${unchecked ? ` · ${unchecked} not checked yet` : ''}</div></div><span class="chev">›</span></a>
       <a class="item" href="#/event/${id}/details"><div class="main"><div class="t">Details &amp; look</div><div class="s">Name, date, look, caption, export</div></div><span class="chev">›</span></a>
     </div>
-    <h3>Requests</h3>
+    ${ownerFocalHtml(ev)}
+    <h3>All requests</h3>
     <div class="list">${(db.requests || []).filter((r) => r.eventId === id).map(reqRow).join('') || '<div class="hint">No purchases, approvals or follow-ups yet.</div>'}</div>
     <a class="btn" href="#/newreq?event=${id}" style="display:block;text-align:center;margin-top:8px">+ Request (purchase, food, imprest, approval)</a>`);
+  wireOwnerFocal(v, ev);
   $('#unplanned', v).onclick = () => { const s = newStory({ unplanned: true, time: nowHHMM(), label: 'Unplanned' }); ev.stories.push(s); save(); go(`#/event/${id}/story/${s.id}`); };
   $('#addPlanned', v).onclick = () => createPiece(ev, 'story');
   $('#addReel', v).onclick = () => createPiece(ev, 'reel');
@@ -2654,7 +2671,7 @@ db.prefs.roles ||= {};
 db.prefs.nudgeGap ||= 2;
 
 const ROLES = [
-  ['owner', 'Request owner (staff who needs it)'], ['slt', 'SLT approver'], ['admin', 'School procurement coordinator'], ['director', 'Director (DocuSign)'],
+  ['owner', 'Request owner (staff who needs it)'], ['slt', 'SLT approver'], ['admin', 'School procurement coordinator'], ['director', 'Director (approval email or DocuSign)'],
   ['pue', 'PUE Procurement'], ['supplier', 'Supplier / service provider'], ['warehouse', 'QF Warehouse'], ['finance', 'Finance'],
   ['facilities', 'Facilities'], ['it', 'IT'], ['designer', 'Designer'], ['edunation', 'PUE Edunation team'], ['leadership', 'Leadership (escalation)'], ['other', 'Someone else'],
 ];
@@ -2671,7 +2688,7 @@ const REQ_TYPES = {
       ['need', 'Define the need', 'me', 'Purpose, specification, quantity, need-by date and an estimate. Draft the Scope of Work.'],
       ['slt', 'SLT approval', 'slt', 'Written approval from the relevant SLT member (justification, budget, priority).'],
       ['prf', 'PRF prepared with approval attached', 'admin', 'The coordinator prepares the PRF and SOW, attaches the SLT approval and sends it for signature.'],
-      ['sign', 'Director signs (DocuSign)', 'director', ''],
+      ['sign', 'Director approval (email or DocuSign)', 'director', 'For small amounts, a written approval email from the Director is enough: attach it to the PRF. Otherwise DocuSign.'],
       ['pue', 'Raised with PUE Procurement (MR no.)', 'pue', 'Record the MR number. Supplier contact goes through PUE Procurement from here on.'],
       ['quotes', 'Quotations and technical evaluation', 'me', 'Answer clarifications and send the technical evaluation within 5 working days of receiving bids.'],
       ['po', 'PO issued to the supplier', 'pue', 'Record the PO number. Any change from now on must go through PUE Procurement.'],
@@ -2679,7 +2696,7 @@ const REQ_TYPES = {
       ['close', 'WCC or delivery note submitted', 'me', 'Service: close the WCC on the system. Goods: delivered to the QF Warehouse with a delivery note; invoice follows.'],
       ['stock', 'Received at school and stocked', 'warehouse', 'Count what arrived and add it to Stock.'],
     ],
-    docs: ['PRF', 'Scope of Work (SOW)', 'Single-source justification', 'SLT approval', 'Director signature', 'Quotation(s)', 'Technical evaluation', 'PO', 'Delivery note / WCC', 'Invoice'],
+    docs: ['PRF', 'Scope of Work (SOW)', 'Single-source justification', 'SLT approval', 'Director approval (email or DocuSign)', 'Quotation(s)', 'Technical evaluation', 'PO', 'Delivery note / WCC', 'Invoice'],
   },
   imprest: {
     label: 'Cash imprest (petty cash)', icon: '💵',
@@ -2988,30 +3005,41 @@ function addToStock(r) {
   save(); toast('Added to Stock');
 }
 const onHand = (s) => s.moves.reduce((n, m) => n + (+m.qty || 0), 0);
-function stockView() {
+const STOCK_CATS = { gift: 'Corporate gifts', store: 'PR store', giveaway: 'Giveaways & branded items', other: 'Other stock' };
+function stockView(cat) {
   let q = '';
-  const v = show('Stock', '#/hub/procurement', `
-    <div class="hint">What the school holds: branded items, giveaways, stationery, certificates and trophies. Received items come from procurement requests; log what goes out.</div>
+  cat = STOCK_CATS[cat] ? cat : '';
+  const xs = () => db.stock.filter((x) => !cat || (x.cat || 'other') === cat);
+  const sales = cat === 'store' ? db.stock.filter((x) => x.cat === 'store').reduce((n, x) => n + x.moves.filter((m) => m.qty < 0 && m.price).reduce((a, m) => a + -m.qty * m.price, 0), 0) : 0;
+  const v = show(cat ? STOCK_CATS[cat] : 'Stock', cat ? '#/stock' : '#/hub/procurement', `
+    <div class="hint">${cat === 'gift' ? 'Corporate gifts for external entities and guests. Log each gift given out with the entity and occasion.' : cat === 'store' ? `School merchandise for sale. Log each sale; total sales logged: QAR ${sales.toLocaleString('en')}.` : 'What the school holds: corporate gifts, PR store items, giveaways, stationery, certificates and trophies. Received items come from procurement requests; log what goes out.'}</div>
+    <div class="row">${['', ...Object.keys(STOCK_CATS)].map((k) => `<a class="btn ${k === cat ? 'primary' : ''}" href="#/stock${k ? '?c=' + k : ''}" style="flex:none;width:auto;padding:6px 10px;font-size:14px">${k ? STOCK_CATS[k] : 'All'}</a>`).join('')}</div>
     <input type="text" id="q" placeholder="Search items">
     <div class="list" id="sl" style="margin-top:8px"></div>
     <button class="btn" id="add" style="width:100%;margin-top:10px">+ Item</button>
     <button class="btn" id="csv" style="width:100%">Save inventory checklist (CSV)</button>`);
   const render = () => {
     const s = q.toLowerCase();
-    $('#sl', v).innerHTML = db.stock.filter((x) => !s || (x.name + ' ' + x.location).toLowerCase().includes(s)).map((x) => `<div class="item" data-id="${x.id}"><div class="main"><div class="t">${esc(x.name)}</div><div class="s">${esc([x.location, x.moves.length + ' movements'].filter(Boolean).join(' · '))}</div></div>
-      <b style="min-width:54px;text-align:right">${onHand(x)} ${esc(x.unit)}</b><button class="btn" data-m="-1" style="padding:4px 10px">Out</button><button class="btn" data-m="1" style="padding:4px 10px">In</button></div>`).join('') || '<div class="hint">No items yet.</div>';
+    $('#sl', v).innerHTML = xs().filter((x) => !s || (x.name + ' ' + x.location).toLowerCase().includes(s)).map((x) => { const low = x.min && onHand(x) <= x.min;
+      return `<div class="item" data-id="${x.id}"><div class="main"><div class="t">${esc(x.name)}</div><div class="s">${esc([!cat && STOCK_CATS[x.cat || 'other'], x.price && 'QAR ' + x.price, x.location, x.moves.length + ' movements'].filter(Boolean).join(' · '))}${low ? ' · <span style="color:var(--red)">below minimum</span>' : ''}</div></div>
+      <b style="min-width:54px;text-align:right">${onHand(x)} ${esc(x.unit)}</b><button class="btn" data-m="-1" style="padding:4px 10px">${x.cat === 'store' ? 'Sold' : x.cat === 'gift' ? 'Give' : 'Out'}</button><button class="btn" data-m="1" style="padding:4px 10px">In</button></div>`; }).join('') || '<div class="hint">No items yet.</div>';
     $$('#sl [data-m]', v).forEach((b) => (b.onclick = () => {
-      const x = db.stock.find((y) => y.id === b.closest('[data-id]').dataset.id);
-      const n = +prompt(`${+b.dataset.m > 0 ? 'How many came in' : 'How many went out'}? (${x.name})`, '1'); if (!n) return;
-      const note = prompt(+b.dataset.m > 0 ? 'From where?' : 'For what / to whom?', '') || '';
-      x.moves.push({ at: Date.now(), qty: n * +b.dataset.m, note }); save(); render();
+      const x = db.stock.find((y) => y.id === b.closest('[data-id]').dataset.id), out = +b.dataset.m < 0;
+      const n = +prompt(`${!out ? 'How many came in' : x.cat === 'store' ? 'How many sold' : 'How many went out'}? (${x.name})`, '1'); if (!n) return;
+      const note = prompt(!out ? 'From where?' : x.cat === 'gift' ? 'To which entity or guest, and for what occasion?' : x.cat === 'store' ? 'Sold to (optional)' : 'For what / to whom?', '') || '';
+      x.moves.push({ at: Date.now(), qty: n * +b.dataset.m, note, ...(out && x.cat === 'store' && x.price ? { price: +x.price } : {}) }); save(); render();
     }));
   };
   $('#q', v).oninput = (e) => { q = e.target.value; render(); };
-  $('#add', v).onclick = () => { const name = prompt('Item name'); if (!name) return; const qty = +prompt('How many now?', '0') || 0; db.stock.push({ id: uid('s'), name, unit: 'pcs', location: prompt('Where is it kept?', '') || '', reqId: '', moves: [{ at: Date.now(), qty, note: 'Opening count' }] }); save(); render(); };
+  $('#add', v).onclick = () => { const name = prompt('Item name'); if (!name) return; const qty = +prompt('How many now?', '0') || 0;
+    const c = cat || (prompt('Category: gift, store, giveaway or other', 'other') || 'other').trim().toLowerCase();
+    const it = { id: uid('s'), name, unit: 'pcs', cat: STOCK_CATS[c] ? c : 'other', location: prompt('Where is it kept?', '') || '', reqId: '', moves: [{ at: Date.now(), qty, note: 'Opening count' }] };
+    if (it.cat === 'store') it.price = +prompt('Price (QAR)', '') || 0;
+    if (it.cat === 'gift' || it.cat === 'store') it.min = +prompt('Minimum level (reorder below)', '') || 0;
+    db.stock.push(it); save(); render(); };
   $('#csv', v).onclick = () => {
-    const rows = [['Item', 'On hand', 'Unit', 'Location', 'Counted', 'Notes'], ...db.stock.map((x) => [x.name, onHand(x), x.unit, x.location, '', ''])];
-    shareFiles([new File(['﻿' + rows.map((r) => r.map((c) => (/[",\n]/.test(String(c)) ? `"${String(c).replace(/"/g, '""')}"` : c)).join(',')).join('\r\n')], `Inventory ${today()}.csv`, { type: 'text/csv' })]);
+    const rows = [['Item', 'Category', 'On hand', 'Minimum', 'Price', 'Unit', 'Location', 'Counted', 'Notes'], ...xs().map((x) => [x.name, STOCK_CATS[x.cat || 'other'], onHand(x), x.min || '', x.price || '', x.unit, x.location, '', ''])];
+    shareFiles([new File(['﻿' + rows.map((r) => r.map((c) => (/[",\n]/.test(String(c)) ? `"${String(c).replace(/"/g, '""')}"` : c)).join(',')).join('\r\n')], `${cat ? STOCK_CATS[cat] : 'Inventory'} ${today()}.csv`, { type: 'text/csv' })]);
   };
   render();
 }
@@ -3133,6 +3161,7 @@ const HUBS = {
     ['#/newreq?type=food', '🍽', 'Food & hospitality', 'Request form, caterer'],
     ['#/newreq?type=imprest', '💵', 'Cash imprest', 'Petty cash for the day'],
     ['#/certs', '🎖', 'Certificates', 'For winners and participants'],
+    ['#/photos', '📷', 'School photos', 'Photo days, absentees, parent notices'],
   ], links: ['Events calendar', 'Events folder (this year)', 'PUE events & NCC approval', 'Food services price lists'] },
   content: { title: 'Content & publications', parent: '#/', tiles: () => [
     ['#/social', '📱', 'Social posts', 'Stories, reels, posts, carousels'],
@@ -3140,11 +3169,14 @@ const HUBS = {
     ['#/edunation', '📰', 'PUE Edunation', `${db.subs.filter((s) => s.status === 'approved' && s.outlets.edunation && !s.sent.edunation).length} ready to send`],
     ['#/newreq?type=design', '🎨', 'Design or branding review', 'Brief → draft → approval'],
     ['#/consent', '📷', 'Media consent', 'Before anything goes out'],
+    ['#/projects', '🗂', 'Projects', 'Yearbook, annual report, newsletters'],
   ], links: ['Social media plan', 'School newsletter', 'Yearbook project', 'Annual report', 'Website', 'Brand guidelines'] },
   procurement: { title: 'Procurement & stock', parent: '#/', tiles: () => [
     ['#/newreq?type=procurement', '🛒', 'New purchase request', 'PRF, SOW, PUE process'],
     ['#/hub/procurement/open', '⏳', 'Open requests', `${db.requests.filter((r) => !r.closed && ['procurement', 'imprest'].includes(r.type)).length} open`],
     ['#/stock', '📦', 'Stock', `${db.stock.length} items`],
+    ['#/stock?c=gift', '🎁', 'Corporate gifts', `${db.stock.filter((x) => x.cat === 'gift').length} items`],
+    ['#/stock?c=store', '🛍', 'PR store', `${db.stock.filter((x) => x.cat === 'store').length} items`],
     ['#/entities?c=Supplier', '🏭', 'Suppliers', 'In the entities register'],
   ], links: ['Procurement folder', 'Procurement requests (this year)', 'PRF template', 'PUE procurement procedure'] },
 };
@@ -3173,7 +3205,7 @@ function hubView(key, sub) {
 // Paste a JSON of links (from the Drive file "TBZ PR portal links") into Settings.
 function importLinks(text) {
   const o = parseAnswer(text); let n = 0;
-  if (Array.isArray(o.requests)) { const k = importRequests(o); toast(`Added ${k.rq} request${k.rq === 1 ? '' : 's'}${k.ev ? ` and ${k.ev} event${k.ev > 1 ? 's' : ''}` : ''}${k.skip ? ` · ${k.skip} already here` : ''}`, 5000); return -1; }
+  if (Array.isArray(o.requests) || (Array.isArray(o.events) && o.events.length && o.events[0].titleEN)) { const k = importRequests(o); const pl = (n, w) => n ? `${n} ${w}${n > 1 ? 's' : ''}` : ''; toast('Added ' + ([pl(k.rq, 'request'), pl(k.ev, 'event'), pl(k.tk, 'task')].filter(Boolean).join(', ') || 'nothing new') + (k.skip ? ` · ${k.skip} already here` : ''), 5000); return -1; }
   if (o.masters && typeof o.masters === 'object') { db.prefs.masters = { ...(db.prefs.masters || {}), ...o.masters }; n++; }
   for (const [k, arr] of Object.entries(o)) if (Array.isArray(arr)) { const L = (db.prefs.links[k] ||= []); for (const l of arr) if (l.url && !L.some((x) => x.url === l.url)) { L.push({ name: l.name || 'Link', url: l.url }); n++; } }
   save(); return n;
@@ -3562,7 +3594,512 @@ function importRequests(o) {
     r.log = [...(q.log || []), { at: Date.now(), text: 'Imported' }];
     db.requests.push(r); rq++;
   }
-  save(); return { ev, rq, skip };
+  let tk = 0;
+  for (const t of o.tasks || []) { if (t.id && db.tasks.some((x) => x.id === t.id)) continue; db.tasks.push(newTask({ ...t, id: t.id || uid('t') })); tk++; }
+  save(); return { ev, rq, skip, tk };
+}
+
+// ---------- version history: one line per update, newest first. Add an entry with every release. ----------
+const VERSIONS = [
+  { v: '1.12', date: '2026-12-06', notes: ['Communicate on the home page: focal persons to ask for, focals to brief, points to clarify, photos to collect and entries to ask for, each with the people and a drafted email', 'Year events from the calendars: owner (Primary or Middle leadership), focal person, and a prep pack per event (PRF & SOW, approval, food, media coverage, social posts); a task when an event in the next 60 days has no focal', 'Official school photography: import the company roster (student ID, sitting ID, parent email, status), photos-ready and collect-at-reception notices, reminders for packs not collected, a reception desk with signature, and a collection log', 'Projects: Annual Report 2026–27, Yearbook 2026–27, Primary monthly letter, Middle newsletter, photography and video, social media, alumni and legacy, partnerships, corporate gifts, PR store, with requirements, milestones and entry counts', 'Stock by category: corporate gifts (who received what) and PR store (prices and sales)', 'PRF: the Director’s approval can be an email (or DocuSign)'] },
+  { v: '1.11', date: '2026-12-06', notes: ['Version history: the version on the home page, and what changed in each update', 'School photos: photo days by class, parent notices in English and Arabic (uniform, time, make-up day), tick who was photographed, absentees and retakes, notes for parents of absent students, photos-sent tracking', 'Imports can now also add tasks to Tasks & notes'] },
+  { v: '1.10', date: '2026-12-05', notes: ['To clarify: open points on each request (section or item, and who must answer)', 'Reminder emails list the open points; one email per person across requests', 'Import prepared requests from a file (Settings)'] },
+  { v: '1.9', date: '2026-12-05', notes: ['Requests: start a new event or supplier and come back to the request', 'Bring in information from pasted text, Word/Excel files, Gmail and Drive; keep or skip; fill with ChatGPT and review field by field', 'Create the SOW and PRF from the master templates'] },
+  { v: '1.8', date: '2026-12-05', notes: ['My work: request tracker with the reminder ladder', 'Procurement and stock, stories inbox and PUE Edunation, staff story form', 'Original certificate designs'] },
+  { v: '1.7', date: '2026-12-05', notes: ['Certificates: TBZ/QF design, campaigns, PDF and register', 'External relations register'] },
+  { v: '1.6', date: '2026-12-05', notes: ['Media consent badges, posts blocked without consent, consent by class, parent reminders', 'Privacy mode: no people lists kept on the phone'] },
+  { v: '1.5', date: '2026-12-05', notes: ["Story screen: pick who is in the clip from the student and staff lists"] },
+  { v: '1.4', date: '2026-12-05', notes: ['People lists linked to a Google Sheet, daily refresh, offline copy, save to Files'] },
+  { v: '1.3', date: '2026-12-05', notes: ['External engagement and Tasks & notes: routing, focal people, voice capture, ChatGPT sorting'] },
+  { v: '1.2', date: '2026-12-05', notes: ['QF panel animation, quick create (story, reel, post, carousel), people lists'] },
+  { v: '1.1', date: '2026-12-05', notes: ['iPhone app look, official brand element, video loading fixes and time limits'] },
+  { v: '1.0', date: '2026-12-05', notes: ['PR Portal: events, ChatGPT plans, stories, looks, Back/Home'] },
+  { v: '0.1', date: '2026-12-05', notes: ['Story Studio: on-brand Instagram stories on iPhone'] },
+];
+const APP_VERSION = VERSIONS[0].v;
+const verBadge = () => `<a href="#/versions" id="verBadge" style="margin-left:auto;text-align:right;text-decoration:none;font-size:13px;color:var(--text2);line-height:1.3">v${APP_VERSION}<br>${fmtDay(new Date(VERSIONS[0].date + 'T12:00').getTime())} ›</a>`;
+function whatsNew() {
+  if (db.prefs.seenVersion === APP_VERSION) return '';
+  const first = !db.prefs.seenVersion && !db.events.some((e) => !e.quick) && !(db.requests || []).length;
+  if (first) { db.prefs.seenVersion = APP_VERSION; save(); return ''; }
+  return `<div class="card" id="whatsNew"><div class="label">Updated to v${APP_VERSION}</div><div class="hint" style="margin:4px 0 6px">${VERSIONS[0].notes.map((n) => '• ' + esc(n)).join('<br>')}</div>
+    <div class="row"><a class="btn" href="#/versions">All versions</a><button class="btn primary" id="seenVer">Got it</button></div></div>`;
+}
+function versionsView() {
+  db.prefs.seenVersion = APP_VERSION; save();
+  show('Version history', '#/', `<div class="hint">This phone is on <b>v${APP_VERSION}</b>, updated ${esc(VERSIONS[0].date)}. The app updates itself when you open it online.</div>
+    ${VERSIONS.map((x, i) => `<h3>v${esc(x.v)} · ${esc(x.date)}${i === 0 ? ' · current' : ''}</h3><div class="card"><div class="hint" style="margin:0">${x.notes.map((n) => '• ' + esc(n)).join('<br>')}</div></div>`).join('')}`);
+}
+
+// ---------- school photos: photo days, by class ----------
+// Who has been photographed, who was absent, who needs a retake, and what parents were told.
+// Names come from the people lists; nothing about parents is stored. Notices are copied and sent through the usual school channels.
+db.shoots ||= [];
+const UNIFORMS = { school: ['School uniform', 'الزي المدرسي'], sports: ['Sports uniform', 'الزي الرياضي'], national: ['National dress', 'اللباس الوطني'], other: ['As advised', 'حسب التعليمات'] };
+const PH_ST = { done: ['✓ Photographed', 'ok'], absent: ['Absent', 'bad'], retake: ['Retake', 'warn'], excused: ['Not needed', 'warn'] };
+const newShoot = (o = {}) => ({ id: uid('ph'), name: '', company: '', contact: '', makeup: '', makeupTime: '', notes: '', classes: {}, st: {}, created: Date.now(), ...o });
+const shootById = (id) => db.shoots.find((s) => s.id === id);
+const phClass = (p) => [p.grade, p.section].filter(Boolean).join(' ').trim() || 'No class';
+function shootGroups() {
+  const g = new Map();
+  for (const l of db.lists) {
+    const staff = listKind(l) !== 'students';
+    for (const p of l.people) { const k = staff ? 'Staff' : phClass(p); if (!g.has(k)) g.set(k, []); g.get(k).push(p); }
+  }
+  const nat = (a, b) => (a === 'Staff') - (b === 'Staff') || a.localeCompare(b, 'en', { numeric: true });
+  return new Map([...g.entries()].sort((a, b) => nat(a[0], b[0])));
+}
+const shootClass = (s, k) => (s.classes[k] ||= { date: '', time: '', uniform: 'school', place: '', noticeAt: 0, reminderAt: 0, proofs: false, sent: false, extra: [] });
+function classPeople(s, k, groups = shootGroups()) { return [...(groups.get(k) || []), ...shootClass(s, k).extra]; }
+function classCount(s, k, groups) {
+  const ppl = classPeople(s, k, groups), c = { total: ppl.length, done: 0, absent: 0, retake: 0, excused: 0, todo: 0 };
+  for (const p of ppl) { const x = s.st[p.id]?.s; if (x) c[x]++; else c.todo++; }
+  return c;
+}
+const dayText = (iso, lang = 'en') => (iso ? new Date(iso + 'T12:00').toLocaleDateString(lang === 'ar' ? 'ar-QA' : 'en-GB', { weekday: 'long', day: 'numeric', month: 'long' }) : (lang === 'ar' ? '(التاريخ)' : '(date)'));
+function noticeText(s, k, { reminder = false } = {}) {
+  const c = shootClass(s, k), u = UNIFORMS[c.uniform] || UNIFORMS.school, staff = k === 'Staff';
+  const mk = s.makeup ? ` If your child is absent that day, the make-up session is on ${dayText(s.makeup)}${s.makeupTime ? ' at ' + s.makeupTime : ''}. Children photographed later cannot normally be added to the class group photo.` : '';
+  const mkA = s.makeup ? ` في حال غياب الطالب، سيكون التصوير التعويضي يوم ${dayText(s.makeup, 'ar')}${s.makeupTime ? ' الساعة ' + s.makeupTime : ''}، ولا يمكن عادةً إضافة الطلاب المصوَّرين لاحقًا إلى صورة الصف الجماعية.` : '';
+  if (staff) return `${reminder ? 'Reminder: ' : ''}Staff photos${s.name ? ' (' + s.name + ')' : ''} are on ${dayText(c.date)}${c.time ? ' at ' + c.time : ''}${c.place ? ', ' + c.place : ''}. Please come in ${u[0].toLowerCase()}.`;
+  return `${reminder ? 'Reminder · تذكير\n\n' : ''}Dear Parents of ${k},\nThe school photo session for ${k} is on ${dayText(c.date)}${c.time ? ' at ' + c.time : ''}. Please make sure your child comes to school in their ${u[0].toLowerCase()}, neat and ready for the photo.${mk}\nThank you,\nTariq Bin Ziad School\n\nأولياء أمور طلاب ${k} الكرام،\nموعد التصوير المدرسي لصف ${k} يوم ${dayText(c.date, 'ar')}${c.time ? ' الساعة ' + c.time : ''}. يرجى الحرص على حضور الطالب بـ${u[1]} وبمظهر مرتب.${mkA}\nشكرًا لكم،\nمدرسة طارق بن زياد`;
+}
+function absentText(s, k, p) {
+  const c = shootClass(s, k), u = UNIFORMS[c.uniform] || UNIFORMS.school, x = s.st[p.id] || {}, n = p.nameEN || p.nameAR || '', nA = p.nameAR || p.nameEN || '';
+  const why = x.s === 'retake' ? 'needs a retake' : 'was not photographed';
+  const whyA = x.s === 'retake' ? 'يحتاج إلى إعادة التصوير' : 'لم يتم تصويره';
+  return `Dear Parent of ${n} (${k}),\n${n} ${why} on ${dayText(c.date)}. ${s.makeup ? `The make-up photo session is on ${dayText(s.makeup)}${s.makeupTime ? ' at ' + s.makeupTime : ''}. Please send your child in the ${u[0].toLowerCase()}. This is the last chance to be included in the class group photo.` : 'We will let you know the make-up session date.'}\nThank you,\nTariq Bin Ziad School\n\nولي أمر الطالب ${nA} (${k}) الكريم،\nالطالب ${whyA} يوم ${dayText(c.date, 'ar')}. ${s.makeup ? `موعد التصوير التعويضي يوم ${dayText(s.makeup, 'ar')}${s.makeupTime ? ' الساعة ' + s.makeupTime : ''}، يرجى إرسال الطالب بـ${u[1]}. هذه آخر فرصة للظهور في صورة الصف الجماعية.` : 'سنبلغكم بموعد التصوير التعويضي.'}\nشكرًا لكم،\nمدرسة طارق بن زياد`;
+}
+async function shareText(t, label) { if (navigator.share) { try { await navigator.share({ text: t }); return; } catch (e) { if (e.name === 'AbortError') return; } } toast((await copyText(t)) ? label + ' copied' : 'Could not copy'); }
+
+function photosView() {
+  const v = show('School photos', '#/', `
+    <div class="hint">Photo days with the photography company: who is photographed, who was absent, and what parents were told. Names come from the people lists.</div>
+    <div class="list">${db.shoots.map((s) => { const g = shootGroups(); let t = 0, d = 0, a = 0; for (const k of Object.keys(s.classes)) { const c = classCount(s, k, g); t += c.total; d += c.done; a += c.absent + c.retake; } return `<a class="item" href="#/shoot/${s.id}"><span style="font-size:22px">📷</span><div class="main"><div class="t">${esc(s.name || 'Photo day')}</div><div class="s">${esc([s.company, `${d} of ${t} done`, a && a + ' to make up'].filter(Boolean).join(' · '))}</div></div><span class="chev">›</span></a>`; }).join('') || '<div class="hint">No photo days yet.</div>'}</div>
+    <button class="btn primary big" id="newShoot" style="width:100%;margin-top:10px">+ New photo day</button>
+    ${db.lists.length ? '' : '<div class="hint">Link the student and staff lists in People &amp; consent first, so classes appear here.</div>'}`);
+  $('#newShoot', v).onclick = () => { const s = newShoot({ name: 'School photos ' + new Date().getFullYear() }); db.shoots.push(s); save(); go('#/shoot/' + s.id); };
+}
+function shootView(id) {
+  const s = shootById(id); if (!s) return location.replace('#/photos');
+  const g = shootGroups(), keys = [...new Set([...g.keys(), ...Object.keys(s.classes)])];
+  const tot = { total: 0, done: 0, absent: 0, retake: 0, todo: 0 };
+  const rows = keys.map((k) => { const c = classCount(s, k, g), cl = s.classes[k]; for (const x in tot) tot[x] += c[x] || 0;
+    const bits = [cl?.date ? fmtDay(new Date(cl.date + 'T12:00').getTime()) + (cl.time ? ' ' + cl.time : '') : 'no date', cl ? UNIFORMS[cl.uniform]?.[0] : '', `${c.done}/${c.total}`, c.absent && `<span style="color:var(--red)">${c.absent} absent</span>`, c.retake && `${c.retake} retake`, cl?.noticeAt ? 'notice ✓' : cl?.date ? '<span style="color:var(--red)">notice not sent</span>' : '', cl?.sent ? 'photos sent ✓' : cl?.proofs ? 'photos received' : ''].filter(Boolean).join(' · ');
+    return `<a class="item" href="#/shoot/${s.id}/c/${encodeURIComponent(k)}"><div class="main"><div class="t">${esc(k)}</div><div class="s">${bits}</div></div><span class="chev">›</span></a>`; }).join('');
+  const v = show(s.name || 'Photo day', '#/photos', `
+    <div class="field"><div class="label">Name</div><input type="text" data-k="name">
+      <div class="label" style="margin-top:8px">Photography company</div><input type="text" data-k="company">
+      <div class="label" style="margin-top:8px">Company contact (phone or email)</div><input type="text" data-k="contact">
+      <div class="pair" style="margin-top:8px"><div><div class="label">Make-up day</div><input type="date" data-k="makeup"></div><div><div class="label">Make-up time</div><input type="text" data-k="makeupTime" placeholder="8:00 am"></div></div></div>
+    <div class="card"><div class="label">${tot.done} of ${tot.total} photographed · ${tot.absent} absent · ${tot.retake} retake · ${tot.todo} not marked</div></div>
+    <h3>Classes and staff</h3><div class="list">${rows || '<div class="hint">No classes: link the people lists first.</div>'}</div>
+    <div class="row" style="margin-top:10px"><button class="btn" id="mkList">Copy make-up list</button><button class="btn" id="csv">Save status (CSV)</button></div>
+    <div class="field" style="margin-top:10px"><div class="label">Notes</div><textarea rows="3" data-k="notes" placeholder="Agreement, prices, delivery date for the photos…"></textarea></div>
+    ${photoCollectHtml(s)}
+    <button class="btn danger" id="del" style="width:100%;margin-top:14px">Delete this photo day</button>`);
+  bind(v, s, () => save());
+  wirePhotoCollect(v, s);
+  const missed = () => keys.flatMap((k) => classPeople(s, k, g).filter((p) => ['absent', 'retake'].includes(s.st[p.id]?.s)).map((p) => ({ k, p })));
+  $('#mkList', v).onclick = async () => { const m = missed(); if (!m.length) return toast('Nobody absent or to retake'); toast((await copyText(`Make-up session${s.makeup ? ' ' + dayText(s.makeup) : ''}\n` + m.map(({ k, p }) => `${k}\t${p.nameEN || p.nameAR}\t${PH_ST[s.st[p.id].s][0]}${s.st[p.id].note ? ' (' + s.st[p.id].note + ')' : ''}`).join('\n'))) ? `${m.length} names copied` : 'Could not copy'); };
+  $('#csv', v).onclick = () => {
+    const q = (x) => `"${String(x ?? '').replace(/"/g, '""')}"`;
+    const lines = [['Class', 'Name (EN)', 'Name (AR)', 'Status', 'Note'].map(q).join(',')].concat(keys.flatMap((k) => classPeople(s, k, g).map((p) => [k, p.nameEN, p.nameAR, PH_ST[s.st[p.id]?.s]?.[0] || 'Not marked', s.st[p.id]?.note].map(q).join(','))));
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + lines.join('\n')], { type: 'text/csv' })); a.download = `${(s.name || 'photos').replace(/[^\w ]+/g, '')}.csv`; a.click();
+  };
+  $('#del', v).onclick = () => { if (confirm('Delete this photo day and its ticks?')) { db.shoots = db.shoots.filter((x) => x !== s); save(); go('#/photos'); } };
+}
+function shootClassView(id, kEnc) {
+  const s = shootById(id), k = decodeURIComponent(kEnc); if (!s) return location.replace('#/photos');
+  const c = shootClass(s, k), ppl = classPeople(s, k), staff = k === 'Staff';
+  const cnt = classCount(s, k);
+  const v = show(k, '#/shoot/' + s.id, `
+    <div class="field"><div class="pair"><div><div class="label">Date</div><input type="date" data-k="date"></div><div><div class="label">Time</div><input type="text" data-k="time" placeholder="9:30 am"></div></div>
+      <div class="label" style="margin-top:8px">${staff ? 'Dress' : 'Uniform'}</div><select data-k="uniform">${Object.entries(UNIFORMS).map(([u, n]) => `<option value="${u}">${n[0]} · ${n[1]}</option>`).join('')}</select>
+      <div class="label" style="margin-top:8px">Place</div><input type="text" data-k="place" placeholder="Library, sports hall…"></div>
+    <h3>${staff ? 'Notice to staff' : 'Notice to parents'}</h3>
+    <div class="card"><div class="hint" style="margin:0 0 6px">${c.noticeAt ? 'Notice sent ' + fmtDay(c.noticeAt) : 'Not sent yet'}${c.reminderAt ? ' · reminder sent ' + fmtDay(c.reminderAt) : ''}. Send it to the class teacher or the class group.</div>
+      <div class="row"><button class="btn primary" id="notice">Send notice</button><button class="btn" id="remind">Send reminder (day before)</button></div></div>
+    <h3>On the day: ${cnt.done} of ${cnt.total} photographed</h3>
+    <div class="hint">Tap a name to change: not marked → ✓ photographed → absent → retake → not needed.</div>
+    <div class="list" id="ppl">${ppl.map((p) => { const x = s.st[p.id]; const code = consentOf({ student: !staff, listId: p.id, consent: p.consent });
+      return `<div class="item" data-p="${esc(p.id)}" style="cursor:pointer"><div class="main"><div class="t">${esc(p.nameEN || p.nameAR || 'Unnamed')}</div><div class="s">${x ? `<span class="cons ${PH_ST[x.s][1]}">${PH_ST[x.s][0]}</span>` : 'Not marked'}${x?.note ? ' · ' + esc(x.note) : ''}${!staff && ['none', 'class'].includes(code) ? ' ' + consentBadge(code) : ''}</div></div>
+        ${x && ['absent', 'retake'].includes(x.s) ? `<button class="btn" data-msg="${esc(p.id)}" style="flex:none;width:auto;padding:4px 10px;font-size:15px">Note to parent</button>` : ''}<button class="btn" data-note="${esc(p.id)}" style="flex:none;width:auto;padding:4px 8px;font-size:15px">✎</button></div>`; }).join('') || '<div class="hint">Nobody in this class on the lists.</div>'}</div>
+    <div class="row" style="margin-top:8px"><button class="btn" id="restDone">Mark the rest ✓</button><button class="btn" id="addName">+ Add a name</button></div>
+    <h3>Photos</h3>
+    <div class="card"><label class="check"><input type="checkbox" data-k="proofs"> Photos received from the company</label><button class="btn" id="packs" style="width:100%;margin:6px 0">Photo packs for ${staff ? 'staff' : 'this class'} arrived (${ppl.filter((p) => s.pk?.[p.id]?.recv).length}/${ppl.length})</button><label class="check"><input type="checkbox" data-k="sent"> Sent to ${staff ? 'staff' : 'parents'}</label></div>`);
+  bind(v, c, () => save());
+  const cycle = ['', 'done', 'absent', 'retake', 'excused'];
+  $$('[data-p]', v).forEach((el) => (el.onclick = (e) => {
+    if (e.target.closest('button')) return;
+    const pid = el.dataset.p, cur = s.st[pid]?.s || '', nx = cycle[(cycle.indexOf(cur) + 1) % cycle.length];
+    if (nx) s.st[pid] = { ...(s.st[pid] || {}), s: nx, at: Date.now() }; else delete s.st[pid];
+    save(); const y = window.scrollY; route(); window.scrollTo(0, y);
+  }));
+  $$('[data-note]', v).forEach((b) => (b.onclick = () => { const pid = b.dataset.note; const t = prompt('Note (e.g. sick, travelling, glasses, sibling photo)', s.st[pid]?.note || ''); if (t == null) return; s.st[pid] = { s: s.st[pid]?.s || 'absent', ...(s.st[pid] || {}), note: t.trim() }; save(); const y = window.scrollY; route(); window.scrollTo(0, y); }));
+  $$('[data-msg]', v).forEach((b) => (b.onclick = () => { const p = ppl.find((x) => x.id === b.dataset.msg); s.st[p.id].told = Date.now(); save(); shareText(absentText(s, k, p), 'Note'); }));
+  $('#notice', v).onclick = () => { if (!c.date) return toast('Add the date first'); c.noticeAt = Date.now(); save(); shareText(noticeText(s, k), 'Notice'); setTimeout(route, 300); };
+  $('#remind', v).onclick = () => { if (!c.date) return toast('Add the date first'); c.reminderAt = Date.now(); save(); shareText(noticeText(s, k, { reminder: true }), 'Reminder'); setTimeout(route, 300); };
+  $('#packs', v).onclick = () => { let n = 0; for (const p of ppl) { const pk = phPk(s, p.id); if (!pk.recv && s.st[p.id]?.s !== 'excused') { pk.recv = Date.now(); n++; } } c.proofs = true; save(); toast(`${n} packs marked received`); route(); };
+  $('#restDone', v).onclick = () => { let n = 0; for (const p of ppl) if (!s.st[p.id]) { s.st[p.id] = { s: 'done', at: Date.now() }; n++; } save(); toast(`${n} marked ✓`); route(); };
+  $('#addName', v).onclick = () => { const n = prompt('Name (not on the lists)'); if (!n) return; c.extra.push({ id: uid('x'), nameEN: n.trim() }); save(); route(); };
+}
+
+// ================= year events: owner leadership, focal person, prep pack =================
+// Events come from the year calendars (imported from a Drive file). Each event belongs to Primary or Middle leadership,
+// who name a focal person. The prep pack turns an event into its requests: PRF & SOW, approval, food, media, social posts.
+const OWNERS = { primary: 'Primary leadership', middle: 'Middle leadership', both: 'Primary and Middle leadership' };
+const evOwner = (e) => e.owner || (/middle/i.test(e.school || '') && !/primary/i.test(e.school || '') ? 'middle' : /primary/i.test(e.school || '') && !/middle/i.test(e.school || '') ? 'primary' : 'both');
+const leadEmails = (o) => [o !== 'middle' && db.prefs.primaryLead, o !== 'primary' && db.prefs.middleLead].filter(Boolean).join(', ');
+const evTitle = (e) => e.titleEN || e.titleAR || 'Untitled event';
+const daysTo = (iso) => (iso ? Math.round((new Date(iso + 'T12:00') - new Date(today() + 'T12:00')) / 86400000) : 9999);
+const evWhen = (e) => (e.date ? dayText(e.date) + (e.dateTo && e.dateTo !== e.date ? ' – ' + dayText(e.dateTo) : '') : 'date to be confirmed');
+const withCc = (href, cc) => (cc ? href + '&cc=' + encodeURIComponent(cc).replace(/%2C/g, ',').replace(/%40/g, '@') : href);
+const signOff = () => `\n\nThank you,\n${db.prefs.myName || ''}`.trimEnd();
+const PREP = [
+  ['prf', '🛒', 'PRF & Scope of Work', 'procurement'],
+  ['approval', '✅', 'Event approval (PUE / NCC)', 'approval'],
+  ['food', '🍽', 'Food & hospitality', 'food'],
+  ['media', '🎥', 'Media coverage (photos, video, reels)', 'general'],
+  ['social', '📱', 'Social media posts', ''],
+];
+const prepReq = (e, key) => (db.requests || []).find((r) => r.eventId === e.id && r.prep === key);
+function prepDone(e) { return PREP.filter(([k]) => (k === 'social' ? e.stories.length : prepReq(e, k))).length; }
+function createPrep(e, key) {
+  const t = evTitle(e), school = /middle/i.test(e.school || '') && !/primary/i.test(e.school || '') ? 'Middle' : /primary/i.test(e.school || '') && !/middle/i.test(e.school || '') ? 'Primary' : e.school || '';
+  const base = { eventId: e.id, school, prep: key, needBy: e.date || '' };
+  const o = {
+    prf: { title: `${t} – PRF & SOW`, sow: { objective: e.description || '', scope: '', milestones: '', timeframe: evWhen(e) }, notes: e.sowDue ? `PUE calendar: SOW due ${e.sowDue}.` : '',
+      points: [{ section: 'Scope', text: 'What is needed (decor, printing, AV, activations, giveaways)? Agree with the focal person.', who: 'owner' }, { section: 'Items', text: 'Quantities and estimated prices', who: 'owner' }] },
+    approval: { title: `${t} – event approval` },
+    food: { title: `${t} – food & hospitality`, points: [{ section: 'Items', text: 'Number of guests, menu and serving time', who: 'owner' }] },
+    media: { title: `${t} – media coverage`, notes: 'Photographer / videographer booked · shot list · reels · consent check (who can appear) · photos filed for the yearbook and annual report within 48 hours.',
+      points: [{ section: 'Scope', text: 'Who covers it: in-house, the media provider or PUE media? How many reels?', who: 'owner' }] },
+  }[key];
+  const r = newRequest(PREP.find((p) => p[0] === key)[3], { ...base, ...o });
+  r.points = (o.points || []).map((p) => ({ id: uid('p'), section: p.section, text: p.text, who: p.who, status: 'open', answer: '', at: Date.now() }));
+  reqLog(r, 'Started from the event prep pack'); db.requests.push(r); save(); go('#/req/' + r.id);
+}
+function focalAskMail(e) {
+  const o = evOwner(e);
+  const body = `Dear ${OWNERS[o]},\n\nThe ${t2(e)} is on ${evWhen(e)}${e.place ? ' (' + e.place + ')' : ''}. Could you please name a focal person from your team for this event?\n\nThe focal person and I will prepare together:\n• the scope of work and PRF${e.sowDue ? ' (the PUE calendar asks for the SOW by ' + e.sowDue + ')' : ''}\n• the event approval, food and hospitality\n• media coverage and the social media posts.\n${e.description ? '\nAbout the event: ' + e.description + '\n' : ''}${e.audience ? 'Audience: ' + e.audience + '\n' : ''}${signOff()}`;
+  return { to: leadEmails(o), subject: `Focal person for ${evTitle(e)} (${e.date || 'date TBC'})`, body };
+}
+const t2 = (e) => evTitle(e).replace(/\s+[؀-ۿ].*$/, '');
+function focalBriefMail(e) {
+  const lines = PREP.map(([k, , label]) => { const r = k === 'social' ? null : prepReq(e, k); const done = k === 'social' ? e.stories.length > 0 : !!r; return `• ${label}: ${done ? (r ? reqStage(r)[1] : 'planned') : 'to start'}`; }).join('\n');
+  const body = `Dear ${e.focalName || 'colleague'},\n\nThank you for being the focal person for the ${t2(e)} on ${evWhen(e)}${e.place ? ' (' + e.place + ')' : ''}.\n\nWhat we need to prepare:\n${lines}\n\nCould you send me, by ${e.date ? fmtDay(new Date(addDays(e.date, -28) + 'T12:00').getTime()) : 'four weeks before the event'}:\n1. the programme / run of show\n2. what you need bought or printed (with quantities)\n3. guests and partners invited (VIPs need protocol)\n4. the students taking part, so I can check media consent\n5. what you would like posted on social media.${e.sowDue ? `\n\nThe PUE calendar asks for the scope of work by ${e.sowDue}.` : ''}${signOff()}`;
+  return { to: e.focalEmail || '', cc: leadEmails(evOwner(e)), subject: `${evTitle(e)}: preparation`, body };
+}
+const openMail = (m) => { location.href = withCc(mailHref(m.to, m.subject, m.body), m.cc); };
+// A task for every upcoming event (next 60 days) that has no focal person yet; done once a focal is named.
+function syncFocalTasks() {
+  let ch = false;
+  for (const e of realEvents()) {
+    const id = 'tf_' + e.id, t = db.tasks.find((x) => x.id === id), need = !e.focalName && e.date && daysTo(e.date) >= 0 && daysTo(e.date) <= 60;
+    if (need && !t) { db.tasks.push(newTask({ id, title: `Get a focal person for ${t2(e)} (${OWNERS[evOwner(e)]})`, notes: `Event on ${e.date}. Ask the leadership to name a focal person, then add the focal in the event (Owner & focal).`, due: addDays(e.date, -30) < today() ? today() : addDays(e.date, -30), important: true, eventId: e.id })); ch = true; }
+    if (t && e.focalName && t.status !== 'done') { t.status = 'done'; t.doneAt = Date.now(); ch = true; }
+  }
+  if (ch) save();
+}
+function ownerFocalHtml(e) {
+  return `<h3>Owner &amp; focal</h3>
+    <div class="field"><div class="label">Owner</div><select data-k="owner">${Object.entries(OWNERS).map(([k, n]) => `<option value="${k}" ${evOwner(e) === k ? 'selected' : ''}>${n}</option>`).join('')}</select>
+      <div class="label" style="margin-top:8px">Focal person (named by the leadership)</div><input type="text" data-k="focalName" placeholder="Not assigned yet">
+      <div class="pair" style="margin-top:6px"><input type="email" data-k="focalEmail" placeholder="Focal email"><input type="tel" data-k="focalPhone" placeholder="Focal phone"></div></div>
+    ${[e.audience && 'Audience: ' + esc(e.audience), e.vip && 'VIP / protocol: ' + esc(e.vip), e.place && 'Place: ' + esc(e.place), e.sowDue && 'SOW due (PUE): ' + esc(e.sowDue), e.calNote && 'Calendar note: ' + esc(e.calNote)].filter(Boolean).map((x) => `<div class="hint">${x}</div>`).join('')}
+    <div class="row"><button class="btn" id="askFocal">${e.focalAskAt ? 'Ask again for a focal' : 'Ask leadership for a focal'}</button><button class="btn" id="briefFocal">${e.briefAt ? 'Brief the focal again' : 'Brief the focal'}</button></div>
+    <h3>Prep pack · ${prepDone(e)} of ${PREP.length} started</h3>
+    <div class="list">${PREP.map(([k, ic, label]) => { const r = k === 'social' ? null : prepReq(e, k);
+      if (k === 'social') return e.stories.length ? `<a class="item" href="#/event/${e.id}/plan"><span style="font-size:22px">${ic}</span><div class="main"><div class="t">${label}</div><div class="s">${e.stories.length} planned · ${e.stories.filter((s) => s.status === 'done').length} done</div></div><span class="chev">›</span></a>` : `<a class="item" href="#/event/${e.id}/plan"><span style="font-size:22px">${ic}</span><div class="main"><div class="t">${label}</div><div class="s">Plan stories, reels and posts with ChatGPT</div></div><span class="chev">›</span></a>`;
+      return r ? reqRow(r) : `<div class="item"><span style="font-size:22px">${ic}</span><div class="main"><div class="t">${label}</div><div class="s">Not started</div></div><button class="btn" data-prep="${k}" style="flex:none;width:auto;padding:4px 10px;font-size:15px">Start</button></div>`; }).join('')}</div>`;
+}
+function wireOwnerFocal(v, e) {
+  $$('[data-k]', v).forEach((el) => { if (!['owner', 'focalName', 'focalEmail', 'focalPhone'].includes(el.dataset.k)) return; el.value = el.dataset.k === 'owner' ? evOwner(e) : e[el.dataset.k] || '';
+    el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', () => { e[el.dataset.k] = el.value.trim(); save(); syncFocalTasks(); }); });
+  $('#askFocal', v).onclick = () => { const m = focalAskMail(e); if (!m.to) toast('Add the leadership emails in Settings'); e.focalAskAt = Date.now(); save(); openMail(m); };
+  $('#briefFocal', v).onclick = () => { if (!e.focalName) return toast('Add the focal person first'); e.briefAt = Date.now(); save(); openMail(focalBriefMail(e)); };
+  $$('[data-prep]', v).forEach((b) => (b.onclick = () => createPrep(e, b.dataset.prep)));
+}
+
+// ================= Communicate: what needs to go out, with the people and a drafted email =================
+db.prefs.commsDone ||= {};
+const SNOOZE = 7 * 86400000;
+function commsItems() {
+  const out = [], snoozed = (id) => Date.now() - (db.prefs.commsDone[id] || 0) < SNOOZE;
+  for (const e of realEvents().filter((x) => x.date && daysTo(x.date) >= 0).sort((a, b) => a.date.localeCompare(b.date))) {
+    const d = daysTo(e.date), o = evOwner(e);
+    if (!e.focalName && d <= 60) out.push({ id: 'fa_' + e.id, icon: '🙋', title: `Focal person for ${t2(e)}`, sub: `${OWNERS[o]} · in ${d} days · ${e.focalAskAt ? 'asked ' + fmtDay(e.focalAskAt) : 'not asked yet'}`, people: [{ role: OWNERS[o], email: leadEmails(o) }], mail: () => focalAskMail(e), sent: () => { e.focalAskAt = Date.now(); }, href: '#/event/' + e.id, sn: e.focalAskAt && Date.now() - e.focalAskAt < SNOOZE });
+    else if (e.focalName && !e.briefAt && d <= 45) out.push({ id: 'fb_' + e.id, icon: '📋', title: `Brief the focal for ${t2(e)}`, sub: `${e.focalName} · in ${d} days · prep ${prepDone(e)}/${PREP.length}`, people: [{ role: 'Focal', name: e.focalName, email: e.focalEmail, phone: e.focalPhone }, { role: OWNERS[o], email: leadEmails(o) }], mail: () => focalBriefMail(e), sent: () => { e.briefAt = Date.now(); }, href: '#/event/' + e.id });
+  }
+  for (const g of ptsByPerson()) out.push({ id: 'pt_' + (g.person.email || g.role), icon: '❓', title: `${g.n} point${g.n > 1 ? 's' : ''} to clarify with ${g.person.name || roleName(g.role)}`, sub: g.reqs.map((r) => r.title).slice(0, 2).join(' · '), people: [{ role: roleName(g.role), ...g.person }], mail: () => { const m = ptsMail(g.role, g.reqs, g.person); return { to: g.person.email || '', subject: m.subject, body: m.body }; }, sent: () => {} });
+  for (const s of db.shoots || []) { const un = phUncollected(s); if (un.length) out.push({ id: 'ph_' + s.id, icon: '📷', title: `${un.length} photo pack${un.length > 1 ? 's' : ''} not collected`, sub: `${s.name || 'Photo day'} · remind parents to collect from reception`, people: [], mail: () => ({ to: '', bcc: un.map((x) => x.ro.email).filter(Boolean), subject: 'Your child’s school photos are waiting at reception · الصور المدرسية بانتظاركم', body: phText(s, 'uncollected') }), sent: () => { for (const x of un) phPk(s, x.p.id).reminded = Date.now(); }, href: '#/shoot/' + s.id + '/desk' }); }
+  for (const p of db.projects || []) for (const m of p.ms.filter((x) => x.ask && !x.done && x.due && daysTo(x.due) <= 7)) {
+    out.push({ id: 'ms_' + m.id, icon: '🗂', title: m.text, sub: `${p.name} · ${daysTo(m.due) < 0 ? `<span style="color:var(--red)">${-daysTo(m.due)} days late</span>` : 'due ' + fmtDay(new Date(m.due + 'T12:00').getTime())}`, people: [{ role: p.owner || 'Leadership', email: leadEmails(projOwner(p)) }], mail: () => msMail(p, m), sent: () => { m.askedAt = Date.now(); }, href: '#/project/' + p.id });
+  }
+  return out.filter((x) => !snoozed(x.id) && !x.sn);
+}
+const projOwner = (p) => (p.owner === 'Middle leadership' ? 'middle' : p.owner === 'Primary leadership' ? 'primary' : 'both');
+function msMail(p, m) {
+  return { to: leadEmails(projOwner(p)), subject: `${p.name}: ${m.text}`, body: `Dear colleagues,\n\nFor the ${p.name}, could you please send me ${m.ask === true ? 'the entries for this period' : m.ask}${p.feed ? ': what happened, the date, a few lines in English and/or Arabic, and the photo folder link (only students with media consent).\n\nYou can also send each item with the story form: ' + submitLink() : '.'}${signOff()}` };
+}
+function commsCard() {
+  const xs = commsItems(); if (!xs.length) return '';
+  return `<a class="card" href="#/comms" style="display:block;text-decoration:none;color:inherit"><div class="label">📣 Communicate · ${xs.length} pending</div><div class="hint" style="margin:4px 0 0">${xs.slice(0, 3).map((x) => '• ' + esc(x.title)).join('<br>')}${xs.length > 3 ? '<br>…and ' + (xs.length - 3) + ' more ›' : ''}</div></a>`;
+}
+function commsView() {
+  syncFocalTasks();
+  const xs = commsItems();
+  const v = show('Communicate', '#/', `
+    <div class="hint">What needs to go out: focal persons to name, focals to brief, points to clarify, photos to collect and entries to ask for. Tap one for the people and a drafted email. Sent items hide for a week, then come back if still pending.</div>
+    <div class="list">${xs.map((x, i) => `<div class="item" data-i="${i}" style="cursor:pointer;flex-wrap:wrap"><span style="font-size:22px">${x.icon}</span><div class="main"><div class="t">${esc(x.title)}</div><div class="s">${x.sub}</div></div><span class="chev">›</span>
+      <div class="cx" hidden style="flex-basis:100%;margin-top:8px">${x.people.map((p) => `<div class="hint" style="margin:2px 0">${esc(p.role)}${p.name ? ': ' + esc(p.name) : ''}${p.email ? ' · ' + esc(p.email) : p.role && !p.phone ? ' · <span style="color:var(--red)">no email yet (Settings)</span>' : ''}</div><div class="row">${contactLinks(p)}</div>`).join('')}
+        <div class="row"><button class="btn primary" data-mail="${i}">Draft email</button>${x.href ? `<a class="btn" href="${x.href}">Open</a>` : ''}<button class="btn" data-hide="${i}">Done for now</button></div></div></div>`).join('') || '<div class="hint">Nothing pending. 🎉</div>'}</div>
+    <h3>Leadership contacts</h3>
+    <div class="field"><div class="label">Primary leadership email(s)</div><input type="text" data-k="primaryLead" inputmode="email">
+      <div class="label" style="margin-top:8px">Middle leadership email(s)</div><input type="text" data-k="middleLead" inputmode="email"></div>
+    <div class="hint">Names and emails stay on this phone.</div>`);
+  bind(v, db.prefs);
+  $$('[data-i]', v).forEach((el) => (el.onclick = (ev) => { if (ev.target.closest('button,a,input')) return; const c = $('.cx', el); c.hidden = !c.hidden; }));
+  $$('[data-mail]', v).forEach((b) => (b.onclick = async () => {
+    const x = xs[+b.dataset.mail], m = x.mail();
+    if (m.bcc?.length) {
+      if (m.bcc.length > 40) { await copyText(m.bcc.join(', ')); toast(`${m.bcc.length} emails copied: paste them into BCC`, 5000); location.href = mailHref('', m.subject, m.body); }
+      else location.href = mailHref('', m.subject, m.body) + '&bcc=' + m.bcc.map(encodeURIComponent).join(',');
+    } else openMail(m);
+    x.sent(); db.prefs.commsDone[x.id] = Date.now(); save();
+  }));
+  $$('[data-hide]', v).forEach((b) => (b.onclick = () => { db.prefs.commsDone[xs[+b.dataset.hide].id] = Date.now(); save(); route(); }));
+}
+
+// ================= official school photography: roster, photos ready, reception collection log =================
+// The company's roster (name, student ID, sitting ID, parent email) is kept on this phone only.
+const phPk = (s, pid) => ((s.pk ||= {})[pid] ||= {});
+const phRo = (s, pid) => (s.ro ||= {})[pid] || {};
+function phAll(s, g = shootGroups()) { const keys = [...new Set([...g.keys(), ...Object.keys(s.classes)])]; return keys.flatMap((k) => classPeople(s, k, g).map((p) => ({ k, p, ro: phRo(s, p.id), pk: (s.pk || {})[p.id] || {} }))); }
+const phUncollected = (s) => phAll(s).filter((x) => x.pk.recv && !x.pk.col);
+const RO_COLS = { name: ['name', 'student name', 'full name', 'name en', 'student', 'subject name', 'first name'], last: ['last name', 'surname', 'family name'], sid: ['student id', 'student number', 'id', 'school id', 'student no', 'student no.'], sit: ['sitting id', 'sitting', 'setting id', 'session id', 'photo id', 'image id', 'reference', 'ref', 'code', 'access code', 'password'], email: ['parent email', 'email', 'guardian email', 'parent e-mail', 'father email', 'mother email', 'contact email'], cls: ['class', 'grade', 'homeroom', 'form', 'class name', 'section'], status: ['status', 'photographed', 'attended', 'taken', 'shot'] };
+function splitRows(text) { const rows = []; let row = [], cell = '', q = false; const delim = text.includes('\t') ? '\t' : text.split('\n')[0].includes(';') && !text.split('\n')[0].includes(',') ? ';' : ',';
+  for (let i = 0; i < text.length; i++) { const c = text[i]; if (q) { if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; } else if (c === '"') q = false; else cell += c; continue; }
+    if (c === '"') q = true; else if (c === delim) { row.push(cell); cell = ''; } else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; } else cell += c; }
+  row.push(cell); rows.push(row); return rows; }
+async function readRows(file) {
+  if (/\.(xlsx|xls|xlsm)$/i.test(file.name)) { const X = await loadXLSX(); const wb = X.read(await file.arrayBuffer(), { type: 'array' }); return X.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false }); }
+  return splitRows(await file.text());
+}
+const normName = (n) => String(n || '').toLowerCase().replace(/[^a-z؀-ۿ]+/g, ' ').trim();
+function importRoster(s, rows) {
+  rows = rows.filter((r) => r.some((c) => String(c ?? '').trim()));
+  const hi = rows.findIndex((r) => r.some((c) => RO_COLS.name.includes(String(c ?? '').trim().toLowerCase()))); if (hi < 0) throw new Error('No name column');
+  const head = rows[hi].map((h) => String(h ?? '').trim().toLowerCase()), ix = {};
+  for (const [k, ns] of Object.entries(RO_COLS)) ix[k] = head.findIndex((h) => ns.includes(h));
+  const get = (r, k) => (ix[k] >= 0 ? String(r[ix[k]] ?? '').trim() : '');
+  const g = shootGroups(), all = [...g.entries()].flatMap(([k, ps]) => ps.map((p) => ({ k, p })));
+  let matched = 0, added = 0, st = 0;
+  for (const r of rows.slice(hi + 1)) {
+    const name = [get(r, 'name'), get(r, 'last')].filter(Boolean).join(' '); if (!name) continue;
+    const n = normName(name), cls = get(r, 'cls');
+    let hit = all.filter(({ p }) => normName(p.nameEN) === n || normName(p.nameAR) === n);
+    if (hit.length > 1 && cls) hit = hit.filter(({ k }) => normName(k).includes(normName(cls)) || normName(cls).includes(normName(k)));
+    let pid;
+    if (hit.length === 1) { pid = hit[0].p.id; matched++; }
+    else { const k = cls || 'From the company'; const c = shootClass(s, k); let x = c.extra.find((e) => normName(e.nameEN) === n); if (!x) { x = { id: uid('x'), nameEN: name }; c.extra.push(x); added++; } pid = x.id; }
+    s.ro ||= {}; s.ro[pid] = { ...(s.ro[pid] || {}), sid: get(r, 'sid') || s.ro[pid]?.sid || '', sit: get(r, 'sit') || s.ro[pid]?.sit || '', email: get(r, 'email') || s.ro[pid]?.email || '' };
+    const sv = get(r, 'status');
+    if (sv) { const v = /absent|not|no\b|missed|^n$/i.test(sv) ? 'absent' : /retake|re-?shoot/i.test(sv) ? 'retake' : /yes|done|taken|photo|present|^y$/i.test(sv) ? 'done' : ''; if (v) { s.st[pid] = { ...(s.st[pid] || {}), s: v, at: Date.now() }; st++; } }
+  }
+  save(); return { matched, added, st };
+}
+function phText(s, kind) {
+  const pl = s.pickup || 'the school reception', plA = s.pickupAR || 'استقبال المدرسة';
+  if (kind === 'ready') return `Dear Parents,\n\nThe official school photos are ready.${s.orderUrl ? `\nView and order online: ${s.orderUrl}` : ''}${s.discount ? `\nOffer: ${s.discount}` : ''}${s.orderDeadline ? `\nOrder by ${dayText(s.orderDeadline)}.` : ''}\nYour child's photo pack will be available to collect from ${pl}. We will let you know when it arrives.\n\nThank you,\nTariq Bin Ziad School\n\nأولياء الأمور الكرام،\n\nالصور المدرسية الرسمية جاهزة.${s.orderUrl ? `\nللاطلاع والطلب عبر الإنترنت: ${s.orderUrl}` : ''}${s.discount ? `\nالعرض: ${s.discount}` : ''}${s.orderDeadline ? `\nآخر موعد للطلب: ${dayText(s.orderDeadline, 'ar')}.` : ''}\nسيكون بإمكانكم استلام صور أبنائكم من ${plA}، وسنبلغكم عند وصولها.\n\nشكرًا لكم،\nمدرسة طارق بن زياد`;
+  if (kind === 'collect') return `Dear Parents,\n\nYour child's school photo pack has arrived and is ready to collect from ${pl}${s.pickupHours ? ' (' + s.pickupHours + ')' : ''}. Please collect it in person; you will be asked to sign for it. If you would like your child to bring it home, please reply to this message.\n\nThank you,\nTariq Bin Ziad School\n\nأولياء الأمور الكرام،\n\nوصلت الصور المدرسية لأبنائكم، وهي جاهزة للاستلام من ${plA}${s.pickupHours ? ' (' + s.pickupHours + ')' : ''}. يُرجى استلامها شخصيًا مع التوقيع عند الاستلام، وفي حال رغبتكم في إرسالها مع الطالب يُرجى الرد على هذه الرسالة.\n\nشكرًا لكم،\nمدرسة طارق بن زياد`;
+  return `Dear Parents,\n\nYour child's school photo pack is still with us at ${pl}. Please come to collect it${s.pickupHours ? ' (' + s.pickupHours + ')' : ''} at your earliest convenience.\n\nThank you,\nTariq Bin Ziad School\n\nأولياء الأمور الكرام،\n\nما زالت الصور المدرسية لأبنائكم بانتظاركم في ${plA}. يُرجى التفضل باستلامها${s.pickupHours ? ' (' + s.pickupHours + ')' : ''} في أقرب وقت.\n\nشكرًا لكم،\nمدرسة طارق بن زياد`;
+}
+async function phSend(s, list, kind, subject) {
+  const em = [...new Set(list.map((x) => x.ro.email).filter(Boolean))], body = phText(s, kind);
+  if (em.length > 40) { await copyText(em.join(', ')); toast(`${em.length} parent emails copied: paste them into BCC`, 5000); location.href = mailHref('', subject, body); }
+  else if (em.length) location.href = mailHref('', subject, body) + '&bcc=' + em.map(encodeURIComponent).join(',');
+  else await shareText(body, 'Message');
+  return em.length ? 'email' : 'shared';
+}
+function photoCollectHtml(s) {
+  const all = phAll(s), recv = all.filter((x) => x.pk.recv), col = all.filter((x) => x.pk.col), told = recv.filter((x) => x.pk.notified), em = all.filter((x) => x.ro.email).length;
+  return `<h3>Photos to parents</h3>
+    <div class="card"><div class="label">${all.filter((x) => x.ro.sid || x.ro.sit || x.ro.email).length} on the company roster · ${em} parent emails · ${recv.length} packs received · ${told.length} parents told · ${col.length} collected · ${recv.length - col.length} waiting at reception</div></div>
+    <div class="field"><div class="label">Order online link (from the company)</div><input type="url" data-k="orderUrl">
+      <div class="pair" style="margin-top:8px"><div><div class="label">Order by</div><input type="date" data-k="orderDeadline"></div><div><div class="label">Discount / offer</div><input type="text" data-k="discount" placeholder="10% until …"></div></div>
+      <div class="pair" style="margin-top:8px"><div><div class="label">Collect from</div><input type="text" data-k="pickup" placeholder="the school reception"></div><div><div class="label">Collection hours</div><input type="text" data-k="pickupHours" placeholder="7:00–14:00"></div></div></div>
+    <div class="row"><label class="btn">Import company roster / log<input type="file" id="roster" accept=".csv,.txt,.xlsx,.xls" hidden></label><a class="btn primary" href="#/shoot/${s.id}/desk">Reception desk</a></div>
+    <div class="hint">Roster columns the app understands: Name, Class, Student ID, Sitting ID, Parent email, Status (photographed / absent). Parent emails stay on this phone.</div>
+    <div class="row"><button class="btn" id="sendReady">Photos ready: tell parents</button><button class="btn" id="sendCollect">Packs arrived: collect at reception</button></div>
+    <div class="row"><button class="btn" id="sendUn">Remind the ${recv.length - col.length} not collected</button><button class="btn" id="colCsv">Save collection log (CSV)</button></div>`;
+}
+function wirePhotoCollect(v, s) {
+  $('#roster', v).onchange = async (e) => { const f = e.target.files[0]; if (!f) return; try { const k = importRoster(s, await readRows(f)); toast(`Roster: ${k.matched} matched to the lists, ${k.added} added${k.st ? `, ${k.st} statuses` : ''}`, 5000); route(); } catch (err) { toast('Could not read the roster: ' + err.message); } };
+  $('#sendReady', v).onclick = async () => { await phSend(s, phAll(s), 'ready', 'Official school photos are ready · الصور المدرسية جاهزة'); s.readyAt = Date.now(); save(); };
+  $('#sendCollect', v).onclick = async () => { const l = phAll(s).filter((x) => x.pk.recv && !x.pk.col && !x.pk.notified); if (!l.length) return toast('Mark the packs received first (in each class)'); const how = await phSend(s, l, 'collect', 'School photos ready to collect · الصور المدرسية جاهزة للاستلام'); for (const x of l) Object.assign(phPk(s, x.p.id), { notified: Date.now(), how }); save(); setTimeout(route, 400); };
+  $('#sendUn', v).onclick = async () => { const l = phUncollected(s); if (!l.length) return toast('Nothing waiting'); await phSend(s, l, 'uncollected', 'Your child’s school photos are waiting at reception · الصور المدرسية بانتظاركم'); for (const x of l) phPk(s, x.p.id).reminded = Date.now(); save(); };
+  $('#colCsv', v).onclick = () => {
+    const q = (x) => `"${String(x ?? '').replace(/"/g, '""')}"`, f = (t) => (t ? new Date(t).toLocaleString('en-GB') : '');
+    const lines = [['Class', 'Name', 'Student ID', 'Sitting ID', 'Photo status', 'Pack received', 'Parent told', 'How', 'Reminded', 'Collected', 'Collected by', 'Relation', 'How collected', 'Desk staff', 'Signed'].map(q).join(',')]
+      .concat(phAll(s).map((x) => [x.k, x.p.nameEN || x.p.nameAR, x.ro.sid, x.ro.sit, PH_ST[s.st[x.p.id]?.s]?.[0] || '', f(x.pk.recv), f(x.pk.notified), x.pk.how, f(x.pk.reminded), f(x.pk.col?.at), x.pk.col?.by, x.pk.col?.rel, x.pk.col?.how, x.pk.col?.staff, x.pk.col?.sig ? 'Yes' : ''].map(q).join(',')));
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + lines.join('\n')], { type: 'text/csv' })); a.download = `${(s.name || 'photos').replace(/[^\w ]+/g, '')} collection log.csv`; a.click();
+  };
+}
+const RELS = ['Parent', 'Mother', 'Father', 'Guardian', 'Sibling', 'Driver', 'Student (sent home)', 'Staff member', 'Other'];
+function deskView(id) {
+  const s = shootById(id); if (!s) return location.replace('#/photos');
+  const all = phAll(s);
+  const v = show('Reception desk', '#/shoot/' + s.id, `
+    <div class="hint">${esc(s.name || 'School photos')}: find the student, hand over the pack and take a signature. Signatures stay on this phone.</div>
+    <input type="text" id="q" placeholder="Name, student ID or sitting ID" autocomplete="off">
+    <div class="list" id="res" style="margin-top:8px"></div>
+    <div class="field"><div class="label">Desk staff (you)</div><input type="text" id="deskName" value="${esc(db.prefs.deskName || '')}"></div>
+    <h3>Collected today</h3><div class="list" id="today"></div>`);
+  $('#deskName', v).oninput = (e) => { db.prefs.deskName = e.target.value.trim(); save(); };
+  const row = (x) => `<div class="item" data-pid="${esc(x.p.id)}"><div class="main"><div class="t">${esc(x.p.nameEN || x.p.nameAR)}</div><div class="s">${esc([x.k, x.ro.sid && 'ID ' + x.ro.sid, x.ro.sit && 'Sitting ' + x.ro.sit].filter(Boolean).join(' · '))} · ${x.pk.col ? `<span class="cons ok">Collected ${fmtDay(x.pk.col.at)} by ${esc(x.pk.col.by)}</span>` : x.pk.recv ? '<span class="cons warn">Pack here</span>' : 'Pack not received'}</div></div>
+    ${x.pk.col ? '' : `<button class="btn primary" data-give="${esc(x.p.id)}" style="flex:none;width:auto;padding:4px 10px;font-size:15px">Hand over</button>`}</div>`;
+  const render = () => {
+    const q = normName($('#q', v).value), qi = $('#q', v).value.trim().toLowerCase();
+    const hits = !qi ? all.filter((x) => x.pk.recv && !x.pk.col).slice(0, 15) : all.filter((x) => normName(x.p.nameEN + ' ' + x.p.nameAR).includes(q) || (x.ro.sid || '').toLowerCase() === qi || (x.ro.sit || '').toLowerCase() === qi).slice(0, 25);
+    $('#res', v).innerHTML = hits.map(row).join('') || '<div class="hint">No match.</div>';
+    $('#today', v).innerHTML = all.filter((x) => x.pk.col && new Date(x.pk.col.at).toDateString() === new Date().toDateString()).map(row).join('') || '<div class="hint">None yet.</div>';
+    $$('[data-give]', v).forEach((b) => (b.onclick = () => handOver(s, all.find((x) => x.p.id === b.dataset.give), render)));
+  };
+  $('#q', v).oninput = render; render();
+}
+function handOver(s, x, done) {
+  const box = document.createElement('div');
+  box.className = 'card'; box.style.cssText = 'position:fixed;left:8px;right:8px;bottom:8px;z-index:50;max-height:90vh;overflow:auto;box-shadow:0 8px 40px rgba(0,0,0,.35)';
+  box.innerHTML = `<div class="label">Hand over: ${esc(x.p.nameEN || x.p.nameAR)} (${esc(x.k)})</div>
+    <div class="label" style="margin-top:8px">Collected by (name)</div><input type="text" id="hBy">
+    <div class="pair" style="margin-top:8px"><select id="hRel">${RELS.map((r) => `<option>${r}</option>`).join('')}</select><select id="hHow"><option>In person at reception</option><option>Sent home with the student</option><option>Collected by driver</option><option>Other</option></select></div>
+    <div class="label" style="margin-top:8px">Signature</div><canvas id="hSig" width="600" height="200" style="width:100%;height:120px;background:#fff;border:1px solid var(--sep);border-radius:8px;touch-action:none"></canvas>
+    <div class="row"><button class="btn" id="hClr">Clear</button><button class="btn" id="hNo">Cancel</button><button class="btn primary" id="hOk">Save</button></div>`;
+  document.body.appendChild(box);
+  const cv = $('#hSig', box), cx = cv.getContext('2d'); let drawn = false, dn = false;
+  cx.lineWidth = 3; cx.lineCap = 'round'; cx.strokeStyle = '#002554';
+  const pt = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height]; };
+  cv.onpointerdown = (e) => { dn = true; cv.setPointerCapture(e.pointerId); cx.beginPath(); cx.moveTo(...pt(e)); };
+  cv.onpointermove = (e) => { if (!dn) return; cx.lineTo(...pt(e)); cx.stroke(); drawn = true; };
+  cv.onpointerup = () => { dn = false; };
+  $('#hClr', box).onclick = () => { cx.clearRect(0, 0, cv.width, cv.height); drawn = false; };
+  $('#hNo', box).onclick = () => box.remove();
+  $('#hRel', box).onchange = (e) => { if (/Student/.test(e.target.value)) $('#hHow', box).value = 'Sent home with the student'; };
+  $('#hOk', box).onclick = async () => {
+    const by = $('#hBy', box).value.trim(); if (!by) return toast('Who collected it?');
+    const how = $('#hHow', box).value; if (!drawn && how === 'In person at reception') return toast('Ask for a signature');
+    const sigId = drawn ? `ph_${s.id}_${x.p.id}` : '';
+    if (drawn) await sigPut(sigId, await new Promise((r) => cv.toBlob(r, 'image/png')));
+    const pk = phPk(s, x.p.id); pk.recv ||= Date.now();
+    pk.col = { at: Date.now(), by, rel: $('#hRel', box).value, how, staff: db.prefs.deskName || '', sig: sigId };
+    save(); box.remove(); toast('Collected ✓'); done();
+  };
+}
+
+// ================= strategic projects: yearbook, annual report, newsletters, media, partnerships, alumni, inventories =================
+db.projects ||= [];
+const AY = ['2026-09', '2026-10', '2026-11', '2026-12', '2027-01', '2027-02', '2027-03', '2027-04', '2027-05', '2027-06'];
+const monName = (ym) => new Date(ym + '-15T12:00').toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+const nextMon = (ym, d) => { const [y, m] = ym.split('-').map(Number); const n = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`; return `${n}-${String(d).padStart(2, '0')}`; };
+const lastDay = (ym) => { const [y, m] = ym.split('-').map(Number); return `${ym}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`; };
+const fromNow = (list) => list.filter((m) => m[1] >= '2026-12-01');
+const PROJ_TPL = [
+  { key: 'annual2627', name: 'Annual Report 2026–27', owner: 'PR (with Primary and Middle leadership)', feed: 'annual', icon: '📘',
+    desc: 'The school’s annual report for AY 2026–27, Primary and Middle, in English and Arabic. Built month by month from logged entries, not at the end of the year. The 2025–26 consolidated review (December 2026) found wrong-year dates, missing Arabic, missing photos and unverified consent; this plan prevents that.',
+    reqs: ['One entry per event, activity or achievement: reference, school (Primary / Middle), month, exact date (YYYY-MM-DD), English and Arabic title, English and Arabic report (60–120 words each), photo folder link, evidence (newsletter issue, post or document), review status', 'Use one shared entry log with the same columns as the 2025–26 Review sheet', 'Every date inside the reporting year (August 2026 – June 2027), checked against the newsletter or calendar', 'Photos only of students with media consent; 3–5 selected photos per entry', 'Both languages complete before an entry counts as ready (rewrite, not word-for-word translation)', 'No identifiable learning-support or personal information', 'Sections: Director’s message, Primary, Middle, partnerships and community, achievements and competitions, staff development, the year in numbers', 'Release: every held entry verified, photos approved, final bilingual review, Director sign-off'],
+    ms: [['Collect August–November 2026 entries (Primary and Middle) and check dates, languages and photos', '2026-12-15', 'the entries for August–November 2026'],
+      ...fromNow(AY.slice(3).map((ym) => [`Collect ${monName(ym)} entries (Primary and Middle)`, nextMon(ym, 5), `the entries for ${monName(ym)}`])),
+      ...fromNow(AY.slice(3).map((ym) => [`Bi-weekly check: entry log complete (dates, both languages, photos, consent)`, `${ym}-20`])),
+      ['Term 1 consolidated (August–December)', '2027-01-14'], ['Term 2 consolidated (January–March)', '2027-04-08'],
+      ['Director’s and principals’ messages requested', '2027-05-13', 'the message for the annual report (English and Arabic) and a recent photo'], ['Year in numbers collected (students, events, partners, media reach)', '2027-06-10'],
+      ['Term 3 consolidated (April–June)', '2027-06-24'], ['Final bilingual draft to leadership', '2027-06-28'], ['Design, Director sign-off and publish', '2027-09-30']] },
+  { key: 'yearbook2627', name: 'Yearbook 2026–27', owner: 'PR (with Primary and Middle leadership)', feed: 'yearbook', icon: '📗',
+    desc: 'The printed yearbook for AY 2026–27, following last year’s outline: covers, national leadership pages, messages, Primary and Middle sections with class pages and event pages.',
+    reqs: ['Covers (outside and inside, front and back) with the school brand elements; back cover with tagline and contacts for both schools', 'HH the Amir and HH the late Father Amir pages with the approved wording (Arabic on top, English below)', 'Director’s message and principals’ messages: photo, Arabic and English in two columns', 'Primary: split page, lower and upper primary group photos, a class page per class (group photo, teachers, students in rows, names Arabic then English), activities photos, event pages (2 pages per event, 12–15 photos per page)', 'Middle: split page, group photo, class pages, event pages', 'Official photos of every student and teacher, including the make-up day (from School photos)', 'Names in English and Arabic checked by each class teacher', 'Event photos chosen every month into the yearbook folder, consent checked', 'Page list for the designer, one proof round and a corrections list'],
+    ms: [['Agree the theme and page list (Outline & Tracker)', '2026-12-20'], ['Official photos complete, including make-up and group photos', '2027-01-31'],
+      ...fromNow(AY.slice(3).map((ym) => [`Event photos for ${monName(ym)} chosen into the yearbook folder`, lastDay(ym)])),
+      ['Name lists (English and Arabic) checked with class teachers', '2027-03-11', 'the class name lists checked (English and Arabic spelling)'], ['Director’s and principals’ messages and photos received', '2027-03-31', 'the yearbook message (English and Arabic) and a recent photo'],
+      ['Page list and all content to the designer', '2027-04-15'], ['First proof checked: every name, photo and page', '2027-05-06'], ['Corrections done and final approval', '2027-05-27'], ['Printed', '2027-06-03'], ['Handed out before the last day', '2027-06-17']] },
+  { key: 'nlP', name: 'Primary monthly letter to the community', owner: 'Primary leadership', feed: 'newsletter', icon: '✉️',
+    desc: 'A monthly letter from the Primary Principal / Director to the school community. Staff send entries; each month’s entries are also logged for the yearbook and the annual report.',
+    reqs: ['Entries from every grade team and department by the 20th', 'Letter drafted by the 25th, approved by the Principal, sent by the end of the month', 'Bilingual, with consent-checked photos', 'Every entry logged for the yearbook and annual report'],
+    ms: fromNow(AY.slice(3).flatMap((ym) => [[`${monName(ym)} letter: entries in from staff`, `${ym}-20`, `your entries for the ${monName(ym)} letter`], [`${monName(ym)} letter: draft to the Principal`, `${ym}-25`], [`${monName(ym)} letter sent to parents`, lastDay(ym)]])) },
+  { key: 'nlM', name: 'Middle School newsletter (Akhbarna)', owner: 'Middle leadership', feed: 'newsletter', icon: '📰',
+    desc: 'The Middle School newsletter, run by the Middle School secretary. PR checks every two weeks that issues go out and that the entries reach the yearbook and annual report logs.',
+    reqs: ['Issues sent on schedule by the Middle School secretary', 'Every item logged as an entry (date, both languages, photo folder)', 'Consent checked before photos are used'],
+    ms: fromNow(AY.slice(3).flatMap((ym) => [[`Bi-weekly check: issues sent and entries logged`, `${ym}-01`, 'the latest newsletter issues and their photo folders'], [`Bi-weekly check: issues sent and entries logged`, `${ym}-15`, 'the latest newsletter issues and their photo folders']])) },
+  { key: 'media2627', name: 'Photography & videography services', owner: 'PR', icon: '🎥',
+    desc: 'Photo and video coverage for the year’s events: who covers what, the service agreement, and filing for the yearbook and annual report.',
+    reqs: ['Coverage plan from the events calendar (which events need a photographer, videographer, reels)', 'Service PRF and scope of work for external coverage', 'Shot list and consent check for every event', 'Photos delivered to Drive within 48 hours, filed by month and event'],
+    ms: [['Coverage plan for Term 2 events', '2026-12-20'], ['Service PRF / SOW for Terms 2–3', '2027-01-10'], ...fromNow(AY.slice(3).map((ym) => [`${monName(ym)} photos filed and tagged`, nextMon(ym, 3)]))] },
+  { key: 'social2627', name: 'Social media content', owner: 'PR', icon: '📱',
+    desc: 'Monthly content plan from the events calendar, bilingual captions, consent-checked media and a monthly report.',
+    reqs: ['Content calendar each month from the events calendar', 'At least 3 posts a week; stories on event days', 'Bilingual captions, brand look, consent checked', 'Monthly report: posts, reach, top content'],
+    ms: fromNow(AY.slice(3).flatMap((ym) => [[`Content calendar for ${monName(nextMon(ym, 1).slice(0, 7))}`, `${ym}-25`], [`${monName(ym)} social report`, nextMon(ym, 3)]])) },
+  { key: 'alumni', name: 'Alumni engagement & legacy', owner: 'PR (with leadership)', icon: '🎓',
+    desc: 'Keep graduates connected and build the school’s legacy: donations, alumni expertise, and cultural legacy.',
+    reqs: ['Alumni register with consent to contact', 'Donation and giving ideas (named gifts, library, scholarships) through the approved route', 'Alumni expertise: speakers, mentors and judges at school events', 'Cultural legacy: heritage items, stories and the school archive'],
+    ms: [['Alumni register set up (consent to contact)', '2027-01-31'], ['Legacy and giving ideas paper to the Director', '2027-02-28'], ['First alumni speaker or judge at an event', '2027-04-22'], ['Alumni invited to end-of-year events', '2027-06-01']] },
+  { key: 'partners2627', name: 'Partnerships & sponsorship', owner: 'PR', icon: '🤝',
+    desc: 'Partners and sponsors for the year’s sponsored events, kept in the entities register, with appreciation afterwards.',
+    reqs: ['Entities register up to date (contacts, status, history)', 'A partner or sponsor for each sponsored event, confirmed 8 weeks before', 'Approval route before any agreement', 'Appreciation after each event: certificate, gift, thank-you post'],
+    ms: [['Family Sports Day sponsor confirmed', '2026-12-13'], ['STEM Fair sponsor confirmed', '2027-02-25'], ['Middle Visual Arts Exhibition sponsor confirmed', '2027-03-04'], ['Primary STEAM & Visual Arts sponsor confirmed', '2027-03-10'], ['School Play sponsor confirmed', '2027-04-04'], ['Grade 5 and PS4 promotion sponsors confirmed', '2027-04-14'], ['Thank-you round for all partners of the year', '2027-06-24']] },
+  { key: 'gifts', name: 'Corporate gifts inventory', owner: 'PR', icon: '🎁', stock: 'gift',
+    desc: 'Corporate gifts for external entities and guests: what we hold, minimum levels, and who received what.',
+    reqs: ['Every gift item in Stock under “Corporate gifts”, with a minimum level', 'Each gift given out logged with the entity and occasion', 'Reorder through a PRF before the stock runs out'],
+    ms: [['Count gifts and set minimum levels', '2026-12-15'], ['Order gifts for Term 2 events (PRF)', '2027-01-10'], ...fromNow(AY.slice(3).map((ym) => [`${monName(ym)} gift count`, lastDay(ym)]))] },
+  { key: 'store', name: 'PR store', owner: 'PR', icon: '🛍', stock: 'store',
+    desc: 'School merchandise for sale: items, prices, stock and sales.',
+    reqs: ['Item list and prices approved', 'Every item in Stock under “PR store”, with the price', 'Each sale logged; monthly count and reconciliation with the money received'],
+    ms: [['Item list and prices approved', '2027-01-31'], ...fromNow(AY.slice(3).map((ym) => [`${monName(ym)} store count and reconciliation`, lastDay(ym)]))] },
+];
+const projById = (id) => db.projects.find((p) => p.id === id);
+function projFromTpl(t) {
+  return { id: uid('pj'), key: t.key, name: t.name, owner: t.owner, feed: t.feed || '', stock: t.stock || '', icon: t.icon, desc: t.desc, folder: '', status: 'active',
+    reqs: t.reqs.map((x) => ({ id: uid('r'), text: x, done: false })), ms: t.ms.map(([text, due, ask]) => ({ id: uid('m'), text, due, done: false, ask: ask || false })).sort((a, b) => a.due.localeCompare(b.due)), created: Date.now() };
+}
+const msLate = (p) => p.ms.filter((m) => !m.done && m.due < today()).length;
+const msNext = (p) => p.ms.filter((m) => !m.done).sort((a, b) => a.due.localeCompare(b.due))[0];
+function projectsView() {
+  const missing = PROJ_TPL.filter((t) => !db.projects.some((p) => p.key === t.key));
+  const v = show('Projects', '#/', `
+    <div class="hint">The year’s strategic projects with their requirements and milestones. Entries from staff (stories inbox) feed the newsletters, the yearbook and the annual report.</div>
+    <div class="list">${db.projects.map((p) => { const n = msNext(p), late = msLate(p); return `<a class="item" href="#/project/${p.id}"><span style="font-size:22px">${p.icon || '🗂'}</span><div class="main"><div class="t">${esc(p.name)}</div><div class="s">${esc(p.owner)}${late ? ` · <span style="color:var(--red)">${late} late</span>` : ''}${n ? ' · next: ' + esc(n.text) + ' (' + fmtDay(new Date(n.due + 'T12:00').getTime()) + ')' : ' · all milestones done'}</div></div><span class="chev">›</span></a>`; }).join('') || '<div class="hint">No projects yet.</div>'}</div>
+    ${missing.length ? `<button class="btn primary big" id="addStd" style="width:100%;margin-top:10px">Add the standard 2026–27 projects (${missing.length})</button><div class="hint">${missing.map((t) => esc(t.name)).join(' · ')}</div>` : ''}
+    <button class="btn" id="addOwn" style="width:100%;margin-top:8px">+ Other project</button>`);
+  if ($('#addStd', v)) $('#addStd', v).onclick = () => { for (const t of missing) db.projects.push(projFromTpl(t)); save(); toast(`Added ${missing.length} projects`); route(); };
+  $('#addOwn', v).onclick = () => { const name = prompt('Project name'); if (!name) return; const p = projFromTpl({ key: uid('k'), name, owner: 'PR', icon: '🗂', desc: '', reqs: [], ms: [] }); db.projects.push(p); save(); go('#/project/' + p.id); };
+}
+function projectView(id) {
+  const p = projById(id); if (!p) return location.replace('#/projects');
+  const subs = p.feed ? db.subs.filter((s) => s.outlets?.[p.feed]) : [];
+  const byMon = {}; for (const s of subs) { const ym = (s.date || '').slice(0, 7) || 'no date'; const sc = /middle/i.test(s.school) ? 'M' : /primary/i.test(s.school) ? 'P' : '?'; (byMon[ym] ||= { P: 0, M: 0, '?': 0 })[sc]++; }
+  const showAll = location.hash.endsWith('?all');
+  const ms = p.ms.slice().sort((a, b) => a.due.localeCompare(b.due)), open = ms.filter((m) => !m.done), shown = showAll ? ms : open.slice(0, 8);
+  const v = show(p.name, '#/projects', `
+    <div class="field"><div class="label">Owner</div><input type="text" data-k="owner"><div class="label" style="margin-top:8px">Project folder (Drive link)</div><input type="url" data-k="folder">
+      ${p.folder ? `<a class="btn" href="${esc(p.folder)}" target="_blank" style="display:block;text-align:center;margin-top:6px">Open folder</a>` : ''}</div>
+    <div class="hint">${esc(p.desc)}</div>
+    ${p.stock ? `<a class="btn" href="#/stock?c=${p.stock}" style="display:block;text-align:center">Open ${esc(STOCK_CATS[p.stock])} in Stock</a>` : ''}
+    <h3>Milestones · ${ms.filter((m) => m.done).length}/${ms.length} done${msLate(p) ? ` · <span style="color:var(--red)">${msLate(p)} late</span>` : ''}</h3>
+    <div class="list">${shown.map((m) => `<div class="item ${m.done ? 'done' : ''}"><input type="checkbox" data-ms="${m.id}" ${m.done ? 'checked' : ''} style="width:24px;height:24px;accent-color:var(--green);flex:0 0 auto"><div class="main"><div class="t">${esc(m.text)}</div><div class="s">${!m.done && m.due < today() ? `<span style="color:var(--red)">due ${esc(m.due)}</span>` : esc(m.due)}${m.ask ? ' · ask by email' + (m.askedAt ? ' (asked ' + fmtDay(m.askedAt) + ')' : '') : ''}</div></div>${m.ask && !m.done ? `<button class="btn" data-ask="${m.id}" style="flex:none;width:auto;padding:4px 10px;font-size:15px">Ask</button>` : ''}</div>`).join('') || '<div class="hint">No milestones.</div>'}</div>
+    <div class="row"><a class="btn" href="#/project/${p.id}${showAll ? '' : '?all'}">${showAll ? 'Show open only' : `Show all ${ms.length}`}</a><button class="btn" id="addMs">+ Milestone</button></div>
+    ${p.feed ? `<h3>Entries logged (${subs.length})</h3><div class="card"><div class="hint" style="margin:0">${Object.keys(byMon).sort().map((k) => `${k === 'no date' ? 'No date' : monName(k)}: Primary ${byMon[k].P} · Middle ${byMon[k].M}${byMon[k]['?'] ? ' · not set ' + byMon[k]['?'] : ''}`).join('<br>') || 'None yet. Tag stories in the inbox with “' + esc(OUTLETS.find((o) => o[0] === p.feed)?.[1] || p.feed) + '”.'}</div></div>
+      <div class="row"><a class="btn" href="#/inbox">Stories inbox</a><button class="btn" id="addEntry">+ Entry</button></div>` : ''}
+    <h3>Requirements</h3>
+    <div class="list">${p.reqs.map((r) => `<label class="item check" style="margin:0"><input type="checkbox" data-rq="${r.id}" ${r.done ? 'checked' : ''}><span style="flex:1">${esc(r.text)}</span></label>`).join('')}</div>
+    <button class="btn" id="addRq" style="width:100%;margin-top:8px">+ Requirement</button>
+    <button class="btn danger" id="del" style="width:100%;margin-top:14px">Delete this project</button>`);
+  bind(v, p);
+  $$('[data-ms]', v).forEach((c) => (c.onchange = () => { const m = p.ms.find((x) => x.id === c.dataset.ms); m.done = c.checked; m.doneAt = c.checked ? Date.now() : 0; save(); route(); }));
+  $$('[data-rq]', v).forEach((c) => (c.onchange = () => { p.reqs.find((x) => x.id === c.dataset.rq).done = c.checked; save(); }));
+  $$('[data-ask]', v).forEach((b) => (b.onclick = () => { const m = p.ms.find((x) => x.id === b.dataset.ask); m.askedAt = Date.now(); db.prefs.commsDone['ms_' + m.id] = Date.now(); save(); openMail(msMail(p, m)); }));
+  $('#addMs', v).onclick = () => { const text = prompt('Milestone'); if (!text) return; const due = prompt('Due date (YYYY-MM-DD)', today()); if (!/^\d{4}-\d\d-\d\d$/.test(due || '')) return toast('Use YYYY-MM-DD'); p.ms.push({ id: uid('m'), text, due, done: false, ask: false }); save(); route(); };
+  $('#addRq', v).onclick = () => { const text = prompt('Requirement'); if (!text) return; p.reqs.push({ id: uid('r'), text, done: false }); save(); route(); };
+  if ($('#addEntry', v)) $('#addEntry', v).onclick = () => { const s = newSub({ status: 'approved', outlets: { [p.feed]: true, ...(p.feed === 'newsletter' ? { yearbook: true, annual: true } : {}) } }); db.subs.push(s); save(); go('#/sub/' + s.id); };
+  $('#del', v).onclick = () => { if (confirm('Delete this project and its milestones?')) { db.projects = db.projects.filter((x) => x !== p); save(); go('#/projects'); } };
 }
 
 // ================= boot =================

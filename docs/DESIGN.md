@@ -211,3 +211,28 @@ The existing designs (Kafu, Quran, Math Day, Appreciation, QF generic) are kept 
 - **Follow-ups carry the questions.** The nudge emails and WhatsApp messages list the open points for the person the request is waiting on. "Ask …" on a request emails one role all their open points. In My work → Waiting on others, "To clarify, by person" sends each person one email covering all their open points across requests.
 - **ChatGPT fill** can propose open points (things the sources leave undecided). They are shown with the other proposed fields and only added if ticked.
 - **Import requests:** Settings → Linked folders & sheets takes a requests file (`{events:[…], requests:[…]}`) as well as the links file, pasted or picked from Files/Drive. Events and requests already on the phone are skipped. Role labels only in these files; names are added on the phone.
+
+## v1.11–1.12: version history, photography, year events, Communicate, projects
+
+- **Version history.** `VERSIONS` in app.js is the release log, newest first. The home hero shows the current version (top right, links to `#/versions`) and a "what's new" card until it is dismissed. Add an entry with every release.
+- **Year events.** These are imported from a Drive JSON file (`events` array), built from the PUE events calendar and the TBZ events-only calendar. Each event has an `owner` (primary / middle / both leadership), a focal person (name, email and phone, entered on the phone), `sowDue`, audience, VIP and calendar notes. Events in the next 60 days with no focal get a task (`tf_<eventId>`). The task closes once a focal is named.
+- **Prep pack.** Starts the event's requests with `prep` keys: `prf` (procurement, SOW objective pre-filled), `approval`, `food` and `media`. Social posts use the event's ChatGPT plan.
+- **Communicate (`#/comms`, home card).** Pending items, each with the people involved and a drafted email:
+  - focal to ask for
+  - focal to brief (cc leadership)
+  - open points by person
+  - photo packs not collected
+  - project milestones that ask for input
+  "Done for now" snoozes an item for 7 days.
+- **Official school photography.**
+  - The company roster (Name, Class, Student ID, Sitting ID, Parent email, Status) is matched to the people lists by name; unmatched names are added to their class.
+  - The roster stays in `shoot.ro` on the phone only.
+  - Packs: `shoot.pk[personId] = {recv, notified, how, reminded, col:{at, by, rel, how, staff, sig}}`.
+  - Parent notices (photos ready, collect at reception, uncollected) go by BCC email, or are shared.
+  - Reception desk (`#/shoot/:id/desk`): search by name, ID or sitting ID; hand over with a signature canvas. Signatures are stored in IndexedDB (`sigs`) and never leave the phone.
+  - The collection log exports as CSV.
+- **Projects (`#/projects`).** Standard 2026–27 templates: annual report, yearbook, Primary monthly letter, Middle newsletter, photo/video, social, alumni & legacy, partnerships, corporate gifts and PR store. Each has requirements and dated milestones.
+  - Milestones marked `ask` show in Communicate.
+  - Projects with a `feed` count stories-inbox entries tagged for that outlet, by month and school.
+- **Stock categories.** `gift`, `store` (price, sales), `giveaway` and `other`, with a minimum level for reorder.
+- **PRF.** The Director stage accepts an approval email or DocuSign.
