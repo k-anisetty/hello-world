@@ -1,5 +1,6 @@
 // TBZ PR Portal — phase 1: structure (events, plans, stories, looks, navigation).
 import { renderFrame, LOOKS, FORMATS, TEMPLATES } from './render.js';
+import { drawCertificate, CERT_TYPES, pageSize, makePDF, canvasToJpeg } from './cert.js';
 
 // ================= storage =================
 const LS = 'tbz.portal.v1';
@@ -85,8 +86,8 @@ async function loadFonts() {
 }
 function idb() {
   return new Promise((res, rej) => {
-    const r = indexedDB.open('tbz-story', 1);
-    r.onupgradeneeded = () => r.result.createObjectStore('fonts');
+    const r = indexedDB.open('tbz-story', 2);
+    r.onupgradeneeded = () => { for (const n of ['fonts', 'sigs']) if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n); };
     r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
   });
 }
@@ -98,6 +99,9 @@ async function idbAll() {
     cur.onerror = () => res(out);
   });
 }
+// Signature images stay on this phone only (never in the repo or Drive).
+async function sigGet(id) { const d = await idb(); return new Promise((res) => { const q = d.transaction('sigs').objectStore('sigs').get(id); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); }); }
+async function sigPut(id, blob) { const d = await idb(); return new Promise((res) => { const tx = d.transaction('sigs', 'readwrite'); const st = tx.objectStore('sigs'); blob ? st.put(blob, id) : st.delete(id); tx.oncomplete = res; }); }
 async function idbPut(key, val) { const d = await idb(); return new Promise((res) => { const tx = d.transaction('fonts', 'readwrite'); tx.objectStore('fonts').put(val, key); tx.oncomplete = res; }); }
 function weightFromName(n) {
   n = n.toLowerCase();
@@ -356,6 +360,13 @@ const ROUTES = [
   [/^#\/task\/(\w+)$/, taskView],
   [/^#\/engage$/, engageListView],
   [/^#\/engage\/(\w+)$/, engageView],
+  [/^#\/certs$/, certsView],
+  [/^#\/certs\/register$/, registerView],
+  [/^#\/certs\/signers$/, signersView],
+  [/^#\/cert\/(\w+)$/, certView],
+  [/^#\/relations$/, relationsView],
+  [/^#\/entities(?:\?.*)?$/, entitiesView],
+  [/^#\/entity\/([\w-]+)$/, entityView],
 ];
 function route() {
   if (leave) { leave(); leave = null; }
@@ -372,8 +383,9 @@ function homeView() {
     ${offlineNote()}
     <div class="tiles">
       <a class="tile" href="#/tasks"><span class="ic">✓</span><b>Tasks &amp; notes</b><span>${(() => { const o = (db.tasks || []).filter((t) => t.status !== 'done'); const d = o.filter((t) => t.important && (t.urgent || (t.due && t.due <= new Date().toISOString().slice(0, 10)))).length; return o.length ? `${o.length} open${d ? ' · ' + d + ' to do now' : ''}` : 'Capture by voice'; })()}</span></a>
-      <a class="tile" href="#/engage"><span class="ic">🤝</span><b>External engagement</b><span>${(db.engagements || []).filter((g) => !['done', 'declined'].includes(g.status)).length} open</span></a>
       <a class="tile" href="#/social"><span class="ic">📱</span><b>Social content</b><span>Stories, reels, posts, carousels</span></a>
+      <a class="tile" href="#/certs"><span class="ic">🎖</span><b>Certificates</b><span>${(() => { const n = (db.certs?.campaigns || []).reduce((a, c) => a + (c.issued || []).length, 0); return n ? n + ' issued' : 'Appreciation, Kafu, Akhlaquna…'; })()}</span></a>
+      <a class="tile" href="#/relations"><span class="ic">🏛</span><b>External relations</b><span>${(() => { const r = db.entities?.rows || []; const o = (db.engagements || []).filter((g) => !['done', 'declined'].includes(g.status)).length; return r.length ? `${r.filter((e) => (e.status || 'Not contacted') === 'Not contacted').length} to reach · ${o} open` : `Entities, media, donors · ${o} open`; })()}</span></a>
       <a class="tile" href="#/people"><span class="ic">👥</span><b>People lists</b><span>${db.lists.length ? db.lists.reduce((n, l) => n + l.people.length, 0) + ' people · ' + listsAge() : 'Staff and students'}</span></a>
       ${consentLists().length ? `<a class="tile" href="#/consent"><span class="ic">📷</span><b>Media consent</b><span>${(() => { const s = consentStats(consentStudents()); return `${s.public} of ${s.total} ready · ${s.pending} no reply`; })()}</span></a>` : ''}
       <a class="tile" href="#/settings"><span class="ic">⚙︎</span><b>Settings</b><span>Font, handle, data</span></a>
@@ -867,7 +879,7 @@ function taskView(id) {
 function engageListView() {
   const order = ['new', 'routed', 'focal', 'active', 'done', 'declined'];
   const gs = [...db.engagements].sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status) || (a.due || '9').localeCompare(b.due || '9'));
-  const v = show('External engagement', '#/', `
+  const v = show('Opportunities', '#/relations', `
     <button class="btn primary big" id="new">+ Log an opportunity</button>
     ${order.map((s) => { const xs = gs.filter((g) => g.status === s); return xs.length ? `<h3>${statusName(s)}</h3><div class="list">${xs.map((g) => {
       const open = db.tasks.filter((t) => t.engagementId === g.id && t.status !== 'done').length;
@@ -2103,6 +2115,500 @@ async function ensureElements() {
   }));
 }
 
+// ================= certificates =================
+// One locked design (cert.js), two frames: School (TBZ) and Official (QF). Campaigns hold the occasion and recipients;
+// every certificate issued is logged to the Certificate Register in Drive (through the people feed) for reports.
+db.certs ||= { campaigns: [], queue: [] };
+db.prefs.signers ||= [];
+const CERT_ASSETS = {};
+async function certAssets() {
+  if (!CERT_ASSETS.qf) [CERT_ASSETS.lockup, CERT_ASSETS.disc, CERT_ASSETS.qf] = await Promise.all([loadImg('assets/logo-color.png'), loadImg('assets/logo-disc.png'), loadImg('assets/qf-logo.png')]);
+  CERT_ASSETS.sigs ||= new Map();
+  for (const g of db.prefs.signers) if (!CERT_ASSETS.sigs.has(g.id)) { const b = await sigGet(g.id); CERT_ASSETS.sigs.set(g.id, b ? await loadImg(URL.createObjectURL(b)) : null); }
+  return CERT_ASSETS;
+}
+const campById = (id) => db.certs.campaigns.find((c) => c.id === id);
+function newCampaign(type) {
+  const T = CERT_TYPES[type] || CERT_TYPES.custom;
+  return {
+    id: uid('c'), type, frame: T.frame, lang: 'both', created: Date.now(), date: new Date().toISOString().slice(0, 10),
+    titleEN: T.titleEN, titleAR: T.titleAR, hero: !!T.hero, leadEN: T.leadEN, leadAR: T.leadAR, reasonLeadEN: T.reasonEN, reasonLeadAR: T.reasonAR,
+    phraseEN: T.phraseEN || '', phraseAR: T.phraseAR || '', occasionEN: '', occasionAR: '', positionEN: '', positionAR: '', reasonEN: '', reasonAR: '',
+    signerIds: db.prefs.signers.slice(0, 1).map((g) => g.id), recipients: [], issued: [],
+  };
+}
+const fmtCertDate = (iso) => { const [y, m, d] = String(iso || '').split('-'); return d ? `${d}/${m}/${y}` : ''; };
+const gradeLine = (p) => { const r = studentRole(p); return { lineEN: r.roleEN.replace(/ student$/, '').replace(/^Student$/, ''), lineAR: r.roleAR }; };
+function recipientFrom(p, list, kind) {
+  if (kind === 'parent') {
+    const g = gradeLine(p);
+    return { id: uid('r'), kind: 'parent', listId: p.id, childEN: p.nameEN, childAR: p.nameAR, nameEN: '', nameAR: '', lineEN: g.lineEN, lineAR: g.lineAR, grade: p.grade, section: p.section };
+  }
+  if (listKind(list) === 'students') return { id: uid('r'), kind: 'student', listId: p.id, nameEN: p.nameEN, nameAR: p.nameAR, ...gradeLine(p), grade: p.grade, section: p.section };
+  return { id: uid('r'), kind: 'staff', listId: p.id, nameEN: p.nameEN, nameAR: p.nameAR, lineEN: p.roleEN, lineAR: p.roleAR, email: p.email };
+}
+// What is printed for one person: the campaign, then anything set for this person.
+function certFor(c, r, serial = '') {
+  const pick = (k) => (r[k] != null && r[k] !== '' ? r[k] : c[k]);
+  let nameEN = r.nameEN, nameAR = r.nameAR, lineEN = r.lineEN, lineAR = r.lineAR;
+  if (r.kind === 'parent') {
+    if (!nameEN && !nameAR) { nameEN = r.childEN ? `Parent of ${r.childEN}` : ''; nameAR = r.childAR ? `ولي أمر ${r.childAR}` : ''; }
+    else { lineEN = [r.childEN && `Parent of ${r.childEN}`, r.lineEN].filter(Boolean).join(' · '); lineAR = [r.childAR && `ولي أمر ${r.childAR}`, r.lineAR].filter(Boolean).join(' · '); }
+  }
+  const signers = c.signerIds.map((id) => db.prefs.signers.find((g) => g.id === id)).filter(Boolean).map((g) => ({ ...g, img: CERT_ASSETS.sigs?.get(g.id) || null }));
+  return {
+    frame: c.frame, lang: c.lang, hero: c.hero, titleEN: c.titleEN, titleAR: c.titleAR, leadEN: c.leadEN, leadAR: c.leadAR,
+    occasionEN: c.occasionEN, occasionAR: c.occasionAR, nameEN, nameAR, lineEN, lineAR,
+    positionEN: pick('positionEN'), positionAR: pick('positionAR'), reasonLeadEN: pick('reasonEN') ? c.reasonLeadEN : '', reasonLeadAR: pick('reasonAR') ? c.reasonLeadAR : '',
+    reasonEN: pick('reasonEN'), reasonAR: pick('reasonAR'), phraseEN: c.phraseEN, phraseAR: c.phraseAR,
+    date: fmtCertDate(c.date), serial, signers,
+  };
+}
+const certSerial = (c) => `${String(new Date().getFullYear()).slice(2)}${String(new Date().getMonth() + 1).padStart(2, '0')}-${crypto.getRandomValues(new Uint32Array(1))[0].toString(36).toUpperCase().slice(0, 5).padStart(5, '0')}`;
+const recName = (r) => r.nameEN || r.nameAR || (r.kind === 'parent' ? `Parent of ${r.childEN || r.childAR}` : 'Unnamed');
+
+// ---------- feed (the same Google script as the people lists) ----------
+function feedBase() {
+  const l = db.lists.find((x) => x.sourceUrl && isScript(x.sourceUrl));
+  const raw = l?.sourceUrl || (db.prefs.sheetUrl ? withKey(db.prefs.sheetUrl) : '');
+  if (!raw) return null;
+  const u = new URL(raw); u.searchParams.delete('sheet'); u.searchParams.delete('_');
+  return u;
+}
+async function feedGet(params) {
+  const u = feedBase(); if (!u) throw new Error('Link the people feed first (People lists)');
+  for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
+  u.searchParams.set('_', Date.now());
+  const j = JSON.parse(await fetchJSON(u.href));
+  if (j.error) throw new Error(j.error);
+  return j;
+}
+// POST as text/plain: Google scripts accept it without a CORS preflight.
+async function feedPost(body) {
+  const u = feedBase(); if (!u) throw new Error('Link the people feed first (People lists)');
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), SYNC_TIMEOUT * 3);
+  try {
+    const r = await fetch(u.href, { method: 'POST', body: JSON.stringify({ key: u.searchParams.get('key'), ...body }), headers: { 'Content-Type': 'text/plain;charset=utf-8' }, signal: ctl.signal });
+    const j = JSON.parse(await r.text());
+    if (j.error) throw new Error(j.error);
+    return j;
+  } finally { clearTimeout(t); }
+}
+// Issued certificates wait here until the register in Drive has them.
+async function flushCertQueue() {
+  const q = db.certs.queue; if (!q.length || !feedBase()) return;
+  try { const j = await feedPost({ action: 'certlog', rows: q }); db.certs.queue = q.slice(j.logged ?? q.length); db.prefs.registerUrl = j.url || db.prefs.registerUrl; save(); }
+  catch (e) { db.certs.lastLogError = whyFailed(e); save(); }
+}
+
+function certsView() {
+  const camps = [...db.certs.campaigns].sort((a, b) => b.created - a.created);
+  const v = show('Certificates', '#/', `
+    <div class="hint">Every certificate uses the same locked design: <b>School</b> (TBZ) or <b>Official</b> (QF standard). Pick a kind to start.</div>
+    <div class="tiles small">${Object.entries(CERT_TYPES).map(([k, t]) => `<button class="tile" data-t="${k}"><b>${esc(t.label)}</b><span>${t.frame === 'official' ? 'Official (QF)' : 'School (TBZ)'}</span></button>`).join('')}</div>
+    ${db.certs.queue.length ? `<div class="verify offline"><div class="label">${db.certs.queue.length} certificate(s) not in the register yet</div><div class="hint" style="margin:4px 0 0">${esc(db.certs.lastLogError || 'They are sent when the app is online and the feed is linked.')}</div><button class="btn" id="flush" style="margin-top:8px">Send now</button></div>` : ''}
+    <h3>Campaigns</h3>
+    <div class="list">${camps.map((c) => `<a class="item" href="#/cert/${c.id}"><div class="main"><div class="t">${esc(c.occasionEN || c.occasionAR || CERT_TYPES[c.type]?.label || 'Certificate')}</div>
+      <div class="s">${esc(CERT_TYPES[c.type]?.label || '')} · ${c.recipients.length} people · ${c.issued.length ? 'issued ' + fmtWhen(c.issued[c.issued.length - 1].at) : 'not issued'}</div></div><span class="chev">›</span></a>`).join('') || '<div class="hint">None yet.</div>'}</div>
+    <div class="list" style="margin-top:14px">
+      <a class="item" href="#/certs/register"><div class="main"><div class="t">Register &amp; reports</div><div class="s">Who received what, for award nominations</div></div><span class="chev">›</span></a>
+      <a class="item" href="#/certs/signers"><div class="main"><div class="t">Signatures</div><div class="s">${db.prefs.signers.length ? db.prefs.signers.map((g) => esc(g.nameEN || g.nameAR)).join(', ') : 'Add who signs'}</div></div><span class="chev">›</span></a>
+    </div>`);
+  $$('[data-t]', v).forEach((b) => (b.onclick = () => { const c = newCampaign(b.dataset.t); db.certs.campaigns.push(c); save(); go('#/cert/' + c.id); }));
+  if ($('#flush', v)) $('#flush', v).onclick = async () => { await flushCertQueue(); toast(db.certs.queue.length ? 'Still not sent: ' + (db.certs.lastLogError || '') : 'Register updated ✓'); route(); };
+}
+
+function signersView() {
+  const v = show('Signatures', '#/certs', `
+    <div class="hint">Who signs certificates. The signature picture is kept only on this phone (not in the app’s code or online). Use a photo or scan on white paper: the white is removed.</div>
+    <div id="sg"></div>
+    <button class="btn" id="addSg" style="width:100%">+ Add a signer</button>`);
+  const render = async () => {
+    await certAssets();
+    $('#sg', v).innerHTML = db.prefs.signers.map((g) => `<div class="card" data-id="${g.id}">
+      <div class="pair"><input type="text" data-f="nameEN" placeholder="Name in English" value="${esc(g.nameEN)}"><input type="text" dir="rtl" data-f="nameAR" placeholder="الاسم بالعربية" value="${esc(g.nameAR)}">
+      <input type="text" data-f="titleEN" placeholder="Title, e.g. School Principal" value="${esc(g.titleEN)}"><input type="text" dir="rtl" data-f="titleAR" placeholder="المسمى، مثل: مدير المدرسة" value="${esc(g.titleAR)}"></div>
+      <div class="row" style="margin-top:8px;align-items:center">${CERT_ASSETS.sigs.get(g.id) ? `<img src="${CERT_ASSETS.sigs.get(g.id).src}" style="height:44px;background:#fff;border-radius:6px">` : '<span class="hint" style="margin:0">No signature picture</span>'}
+      <label class="btn">Signature picture<input type="file" accept="image/*" hidden></label><button class="btn danger" data-rm>Remove</button></div></div>`).join('') || '<div class="hint">No signers yet.</div>';
+    $$('#sg .card', v).forEach((card) => {
+      const g = db.prefs.signers.find((x) => x.id === card.dataset.id);
+      $$('[data-f]', card).forEach((i) => (i.oninput = () => { g[i.dataset.f] = i.value.trim(); save(); }));
+      $('input[type=file]', card).onchange = async (e) => { const f = e.target.files[0]; if (!f) return; const b = await cleanSignature(f); if (!b) return toast('Could not read that picture'); await sigPut(g.id, b); CERT_ASSETS.sigs.delete(g.id); render(); };
+      $('[data-rm]', card).onclick = async () => { if (!confirm('Remove this signer?')) return; db.prefs.signers = db.prefs.signers.filter((x) => x !== g); await sigPut(g.id, null); save(); render(); };
+    });
+  };
+  $('#addSg', v).onclick = () => { db.prefs.signers.push({ id: uid('g'), nameEN: '', nameAR: '', titleEN: '', titleAR: '' }); save(); render(); };
+  render();
+}
+// Make the paper white transparent and crop to the ink.
+async function cleanSignature(file) {
+  const img = await loadImg(URL.createObjectURL(file)); if (!img) return null;
+  const k = Math.min(1, 1600 / img.width); const c = document.createElement('canvas'); c.width = img.width * k; c.height = img.height * k;
+  const x = c.getContext('2d'); x.drawImage(img, 0, 0, c.width, c.height);
+  const d = x.getImageData(0, 0, c.width, c.height); const p = d.data; let x0 = c.width, y0 = c.height, x1 = 0, y1 = 0;
+  for (let i = 0; i < p.length; i += 4) {
+    const l = 0.3 * p[i] + 0.59 * p[i + 1] + 0.11 * p[i + 2];
+    const a = l > 200 ? 0 : l < 120 ? 255 : Math.round((200 - l) * 255 / 80);
+    p[i + 3] = a;
+    if (a > 40) { const n = i / 4, xx = n % c.width, yy = (n / c.width) | 0; if (xx < x0) x0 = xx; if (xx > x1) x1 = xx; if (yy < y0) y0 = yy; if (yy > y1) y1 = yy; }
+  }
+  x.putImageData(d, 0, 0);
+  if (x1 <= x0) return null;
+  const o = document.createElement('canvas'); o.width = x1 - x0 + 20; o.height = y1 - y0 + 20; o.getContext('2d').drawImage(c, x0 - 10, y0 - 10, o.width, o.height, 0, 0, o.width, o.height);
+  return new Promise((res) => o.toBlob(res, 'image/png'));
+}
+
+function certPrompt(c, withNames) {
+  const T = CERT_TYPES[c.type] || CERT_TYPES.custom;
+  const people = c.recipients.map((r, i) => `${i + 1}. ${withNames ? (r.kind === 'parent' ? 'parent of ' + (r.childEN || '').split(' ')[0] : (r.nameEN || '').split(' ')[0] || '(name)') + ', ' : ''}${r.kind}${r.lineEN ? ', ' + r.lineEN : ''}${r.note ? ' — what they did: ' + r.note : ''}`).join('\n');
+  return `You write the short reason line on school certificates for Tariq Bin Ziad School (Qatar Foundation), in English and Arabic.
+Certificate: ${c.titleEN} / ${c.titleAR}${c.occasionEN || c.occasionAR ? `\nOccasion: ${c.occasionEN} ${c.occasionAR}` : ''}
+The line follows "${c.reasonLeadEN}" in English and "${c.reasonLeadAR}" in Arabic, so do not repeat those words.
+${c.reasonEN || c.reasonAR ? `General reason (adapt it per person): ${c.reasonEN} / ${c.reasonAR}\n` : ''}Rules: formal and warm, at most 16 words each, no names, no emojis. Arabic: Modern Standard Arabic${withNames ? ', masculine or feminine to match each first name' : ', in a form that suits a boy or a girl'}.
+I will tell you below or in the chat what each person did; ask me if anything is unclear.
+
+People:
+${people}
+
+Answer with JSON only:
+{"recipients":[{"n":1,"reasonEN":"...","reasonAR":"...","positionEN":"","positionAR":""}]}
+Use positionEN/positionAR only for a place or rank (e.g. "First Place" / "المركز الأول").`;
+}
+
+function certView(id) {
+  const c = campById(id); if (!c) return location.replace('#/certs');
+  const T = CERT_TYPES[c.type] || CERT_TYPES.custom;
+  let previewId = c.recipients[0]?.id || null, pickKind = null;
+  const v = show(T.label, '#/certs', `
+    <div class="field"><div class="label">Occasion (optional)</div><div class="pair"><input type="text" data-k="occasionEN" placeholder="e.g. Math Day Competition 2026"><input type="text" dir="rtl" data-k="occasionAR" placeholder="مثل: مسابقة يوم الرياضيات 2026"></div></div>
+    <div class="field"><div class="label">Reason for everyone (change it per person below)</div><div class="pair"><textarea rows="2" data-k="reasonEN" placeholder="${esc(c.reasonLeadEN)} …"></textarea><textarea rows="2" dir="rtl" data-k="reasonAR" placeholder="${esc(c.reasonLeadAR)} …"></textarea></div>
+      <div class="pair" style="margin-top:6px"><input type="text" data-k="positionEN" placeholder="Place or rank for everyone (optional)"><input type="text" dir="rtl" data-k="positionAR" placeholder="المركز (اختياري)"></div></div>
+    <div class="field"><div class="label">Date on the certificate</div><input type="date" data-k="date"></div>
+    <div class="field"><div class="label">Signed by</div><div class="chips" id="sgn"></div><a href="#/certs/signers" style="font-size:15px">Add or edit signers</a></div>
+    <h3>Design</h3>
+    <div class="seg" id="frame"><button data-v="school">School (TBZ)</button><button data-v="official">Official (QF)</button></div>
+    <div class="seg" id="lang" style="margin-top:8px"><button data-v="both">Both</button><button data-v="ar">Arabic</button><button data-v="en">English</button></div>
+    <details class="more"><summary>Wording</summary><div class="in">
+      <div class="pair"><input type="text" data-k="titleEN" placeholder="Title"><input type="text" dir="rtl" data-k="titleAR" placeholder="العنوان">
+      <input type="text" data-k="leadEN" placeholder="is awarded to"><input type="text" dir="rtl" data-k="leadAR" placeholder="تمنح إلى">
+      <input type="text" data-k="reasonLeadEN" placeholder="for"><input type="text" dir="rtl" data-k="reasonLeadAR" placeholder="وذلك">
+      <input type="text" data-k="phraseEN" placeholder="Closing phrase (optional)"><input type="text" dir="rtl" data-k="phraseAR" placeholder="عبارة ختامية (اختياري)"></div>
+      <label class="check"><input type="checkbox" data-k="hero"> Big title (as on Kafu)</label></div></details>
+    <div class="card" style="padding:8px"><canvas id="prev" style="width:100%;display:block;border-radius:6px;box-shadow:0 0 0 1px var(--sep)"></canvas><div class="hint" id="prevWho" style="margin:6px 0 0;text-align:center"></div></div>
+
+    <h3>Who receives it (<span id="nrec">${c.recipients.length}</span>)</h3>
+    <div class="seg" id="addKind"><button data-v="students">Students</button><button data-v="staff">Staff</button><button data-v="parent">Parent of…</button><button data-v="other">Other</button></div>
+    <div id="addBox"></div>
+    <div class="list" id="recs"></div>
+
+    <details class="more"><summary>Personalise reasons with ChatGPT</summary><div class="in">
+      <div class="hint" style="margin:0 0 8px">Add “what they did” to each person (tap a name), then copy the prompt. Names are not sent unless you tick the box.</div>
+      <label class="check"><input type="checkbox" id="withNames"> Include first names (helps Arabic grammar)</label>
+      <button class="btn" id="aiGo" style="width:100%">Open ChatGPT with the prompt</button>
+      <textarea id="aiAns" rows="4" placeholder="Paste ChatGPT’s answer here" style="margin-top:8px"></textarea>
+      <button class="btn" id="aiUse" style="width:100%;margin-top:6px">Use the answer</button></div></details>
+
+    <h3>Make</h3>
+    <div class="seg" id="mode"><button data-v="school">Print at school</button><button data-v="shop">Print shop</button></div>
+    <div class="hint" id="modeHint"></div>
+    <button class="btn primary big" id="pdf">Make PDF</button>
+    <button class="btn" id="png" style="width:100%">Make images (PNG)</button>
+    <div class="hint" id="prog"></div>
+    ${c.issued.length ? `<div class="hint">Issued: ${c.issued.map((x) => `${fmtWhen(x.at)} (${x.count})`).join(' · ')}</div>` : ''}
+    <button class="btn danger" id="del" style="width:100%;margin-top:18px">Delete campaign</button>`);
+  bind(v, c, () => draw());
+  const segs = () => {
+    $$('#frame button', v).forEach((b) => { b.classList.toggle('on', b.dataset.v === c.frame); b.onclick = () => { c.frame = b.dataset.v; save(); segs(); draw(); }; });
+    $$('#lang button', v).forEach((b) => { b.classList.toggle('on', b.dataset.v === c.lang); b.onclick = () => { c.lang = b.dataset.v; save(); segs(); draw(); }; });
+    const m = db.prefs.certMode || 'school';
+    $$('#mode button', v).forEach((b) => { b.classList.toggle('on', b.dataset.v === m); b.onclick = () => { db.prefs.certMode = b.dataset.v; save(); segs(); }; });
+    $('#modeHint', v).textContent = m === 'shop' ? 'A4 with 3 mm bleed and crop marks, 300 dpi. Send the PDF to the print company and ask them to trim to A4.' : 'Exact A4, 200 dpi, nothing near the paper edge. Print at 100% (“Actual size”), not “Fit to page”.';
+    $('#sgn', v).innerHTML = db.prefs.signers.map((g) => `<button data-g="${g.id}" class="${c.signerIds.includes(g.id) ? 'on' : ''}">${esc(g.nameEN || g.nameAR || 'Signer')}<small>${esc(g.titleEN || '')}</small></button>`).join('') || '<span class="hint" style="margin:0">No signers yet.</span>';
+    $$('#sgn button', v).forEach((b) => (b.onclick = () => { const g = b.dataset.g; c.signerIds = c.signerIds.includes(g) ? c.signerIds.filter((x) => x !== g) : [...c.signerIds, g].slice(-2); save(); segs(); draw(); }));
+  };
+  let drawing = null;
+  const draw = async () => {
+    await certAssets();
+    clearTimeout(drawing);
+    drawing = setTimeout(() => {
+      const r = c.recipients.find((x) => x.id === previewId) || c.recipients[0] || { kind: 'student', nameEN: 'Name', nameAR: 'الاسم' };
+      drawCertificate($('#prev', v), certFor(c, r, 'XXXX-XXXXX'), CERT_ASSETS, { mode: 'school', pxPerMm: 2.6 });
+      $('#prevWho', v).textContent = c.recipients.length ? `Preview: ${recName(r)}${c.recipients.length > 1 ? ' (tap a name to preview it)' : ''}` : 'Preview with sample text';
+    }, 60);
+  };
+  const recs = () => {
+    $('#nrec', v).textContent = c.recipients.length;
+    $('#recs', v).innerHTML = c.recipients.map((r) => `<div class="item rec" data-id="${r.id}"><div class="main"><div class="t">${esc(recName(r))}${r.nameAR && r.nameEN ? ` <span dir="rtl" class="ar">${esc(r.nameAR)}</span>` : ''}</div>
+      <div class="s">${esc([r.kind === 'parent' ? 'Parent of ' + (r.childEN || r.childAR) : '', r.lineEN, r.positionEN, r.reasonEN ? '✎ own reason' : ''].filter(Boolean).join(' · '))}${!(r.nameAR || r.childAR) && c.lang !== 'en' ? ' · <span style="color:var(--orange)">no Arabic name</span>' : ''}</div>
+      <div class="edit" hidden><div class="pair">
+        <input type="text" data-f="nameEN" placeholder="${r.kind === 'parent' ? 'Parent’s name (optional)' : 'Name in English'}" value="${esc(r.nameEN)}"><input type="text" dir="rtl" data-f="nameAR" placeholder="${r.kind === 'parent' ? 'اسم ولي الأمر (اختياري)' : 'الاسم بالعربية'}" value="${esc(r.nameAR)}">
+        <input type="text" data-f="lineEN" placeholder="Class, role or organisation" value="${esc(r.lineEN)}"><input type="text" dir="rtl" data-f="lineAR" placeholder="الصف أو الصفة أو الجهة" value="${esc(r.lineAR)}">
+        <input type="text" data-f="positionEN" placeholder="Place (optional)" value="${esc(r.positionEN || '')}"><input type="text" dir="rtl" data-f="positionAR" placeholder="المركز" value="${esc(r.positionAR || '')}">
+        <textarea rows="2" data-f="reasonEN" placeholder="Own reason (else the general one)">${esc(r.reasonEN || '')}</textarea><textarea rows="2" dir="rtl" data-f="reasonAR" placeholder="سبب خاص">${esc(r.reasonAR || '')}</textarea></div>
+        <input type="text" data-f="note" placeholder="What they did (for ChatGPT, not printed)" value="${esc(r.note || '')}" style="margin-top:6px">
+        <div class="row" style="margin-top:6px"><button class="btn" data-one>PDF for this person</button><button class="btn danger" data-rm>Remove</button></div></div></div></div>`).join('') || '<div class="hint">Nobody yet.</div>';
+    $$('#recs .rec', v).forEach((row) => {
+      const r = c.recipients.find((x) => x.id === row.dataset.id);
+      $('.main', row).addEventListener('click', (e) => { if (e.target.closest('.edit')) return; previewId = r.id; draw(); const ed = $('.edit', row); ed.hidden = !ed.hidden; });
+      $$('[data-f]', row).forEach((i) => (i.oninput = () => { r[i.dataset.f] = i.value.trim(); save(); draw(); }));
+      $('[data-rm]', row).onclick = () => { c.recipients = c.recipients.filter((x) => x !== r); save(); recs(); draw(); };
+      $('[data-one]', row).onclick = () => issue([r], 'pdf');
+    });
+  };
+  const picked = (p) => c.recipients.some((r) => r.listId === p.id && (pickKind === 'parent') === (r.kind === 'parent'));
+  const addKind = () => {
+    $$('#addKind button', v).forEach((b) => { b.classList.toggle('on', b.dataset.v === pickKind); b.onclick = () => { pickKind = pickKind === b.dataset.v ? null : b.dataset.v; addKind(); }; });
+    const box = $('#addBox', v);
+    if (!pickKind) { box.innerHTML = ''; return; }
+    if (pickKind === 'other') {
+      box.innerHTML = `<div class="card"><div class="pair"><input type="text" id="oEN" placeholder="Name in English"><input type="text" dir="rtl" id="oAR" placeholder="الاسم بالعربية"><input type="text" id="oL" placeholder="Organisation or role (optional)"><input type="text" dir="rtl" id="oLA" placeholder="الجهة أو الصفة"></div>
+        <button class="btn" id="oAdd" style="width:100%;margin-top:6px">Add</button>
+        <div class="label" style="margin-top:12px">Or paste a list</div><textarea id="paste" rows="4" placeholder="One per line: student IDs, or names as in the lists"></textarea><button class="btn" id="pasteGo" style="width:100%;margin-top:6px">Add the list</button></div>`;
+      $('#oAdd', box).onclick = () => { const r = { id: uid('r'), kind: 'external', nameEN: $('#oEN', box).value.trim(), nameAR: $('#oAR', box).value.trim(), lineEN: $('#oL', box).value.trim(), lineAR: $('#oLA', box).value.trim() }; if (!r.nameEN && !r.nameAR) return toast('Type a name'); c.recipients.push(r); save(); recs(); draw(); $$('#addBox input', v).forEach((i) => (i.value = '')); };
+      $('#pasteGo', box).onclick = async (e) => { e.target.disabled = true; const n = await addPasted(c, $('#paste', box).value); e.target.disabled = false; toast(n.msg, 7000); recs(); draw(); };
+      return;
+    }
+    personPicker(box, (p, list) => {
+      const isParent = pickKind === 'parent';
+      const had = c.recipients.find((r) => r.listId === p.id && isParent === (r.kind === 'parent'));
+      if (had) c.recipients = c.recipients.filter((r) => r !== had);
+      else { const r = recipientFrom(p, list, isParent ? 'parent' : ''); c.recipients.push(r); previewId = r.id; }
+      save(); recs(); draw();
+    }, { kind: pickKind === 'parent' ? 'students' : pickKind, isPicked: picked });
+  };
+  $('#aiGo', v).onclick = () => { if (!c.recipients.length) return toast('Add people first'); openAI(certPrompt(c, $('#withNames', v).checked), 'chatgpt'); };
+  $('#aiUse', v).onclick = () => {
+    try {
+      const o = parseAnswer($('#aiAns', v).value); const arr = o.recipients || o.stories || [];
+      let n = 0;
+      for (const x of arr) { const r = c.recipients[(+x.n || 0) - 1]; if (!r) continue; for (const k of ['reasonEN', 'reasonAR', 'positionEN', 'positionAR']) if (x[k]) r[k] = String(x[k]).trim(); n++; }
+      save(); recs(); draw(); toast(n ? `Updated ${n} people. Check them before printing.` : 'Nothing matched in that answer');
+    } catch (e) { toast('Could not read that: ' + e.message, 6000); }
+  };
+  const issue = async (list, kind) => {
+    if (!list.length) return toast('Add people first');
+    if (!c.signerIds.length && !confirm('No signer chosen. Make it anyway?')) return;
+    const mode = db.prefs.certMode || 'school', pxPerMm = mode === 'shop' ? 11.811 : 7.874;
+    const P = pageSize(mode); const prog = $('#prog', v);
+    $('#pdf', v).disabled = $('#png', v).disabled = true;
+    try {
+      await certAssets();
+      const at = Date.now(), pages = [], files = [], rows = [];
+      const cv = document.createElement('canvas');
+      for (const [i, r] of list.entries()) {
+        prog.textContent = `Making ${i + 1} of ${list.length}…`; await new Promise((res) => setTimeout(res, 0));
+        const serial = certSerial(c); const cert = certFor(c, r, serial);
+        drawCertificate(cv, cert, CERT_ASSETS, { mode, pxPerMm });
+        if (kind === 'pdf') pages.push({ jpeg: await canvasToJpeg(cv, 0.9), w: cv.width, h: cv.height });
+        else files.push(new File([await new Promise((res) => cv.toBlob(res, 'image/png'))], `${safeName(recName(r))} ${serial}.png`, { type: 'image/png' }));
+        r.serial = serial; r.issuedAt = at;
+        rows.push({ serial, issuedAt: new Date(at).toISOString(), campaign: c.occasionEN || c.occasionAR || T.label, type: T.label, frame: c.frame, kind: r.kind, nameEN: cert.nameEN, nameAR: cert.nameAR, grade: r.grade || '', section: r.section || '', parentOf: r.childEN || '', position: cert.positionEN || cert.positionAR || '', reasonEN: cert.reasonEN || '', reasonAR: cert.reasonAR || '', signedBy: cert.signers.map((g) => g.nameEN || g.nameAR).join(', '), print: mode });
+      }
+      const label = `${safeName(c.occasionEN || T.label)} ${c.date}`;
+      if (kind === 'pdf') files.push(new File([makePDF(pages, P.w, P.h, label)], `${label}${list.length === 1 ? ' ' + safeName(recName(list[0])) : ''}.pdf`, { type: 'application/pdf' }));
+      c.issued.push({ at, count: list.length, mode }); db.certs.queue.push(...rows); save();
+      prog.textContent = `Made ${list.length} certificate${list.length > 1 ? 's' : ''} ✓`;
+      await shareFiles(files);
+      flushCertQueue().then(() => { prog.textContent += db.certs.queue.length ? ' · register: will retry' : ' · logged in the register ✓'; });
+    } catch (e) { prog.textContent = 'Failed: ' + e.message; }
+    finally { $('#pdf', v).disabled = $('#png', v).disabled = false; }
+  };
+  $('#pdf', v).onclick = () => issue(c.recipients, 'pdf');
+  $('#png', v).onclick = () => issue(c.recipients, 'png');
+  $('#del', v).onclick = () => { if (confirm('Delete this campaign from the phone? The register in Drive keeps what was issued.')) { db.certs.campaigns = db.certs.campaigns.filter((x) => x !== c); save(); go('#/certs'); } };
+  segs(); recs(); addKind(); draw();
+}
+const safeName = (s) => String(s || '').replace(/[\\/:*?"<>|]+/g, '').replace(/\s+/g, ' ').trim().slice(0, 60) || 'certificate';
+async function shareFiles(files) {
+  if (navigator.canShare?.({ files })) { try { await navigator.share({ files }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  for (const f of files) { const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 8000); }
+}
+// Paste: lines of student IDs (looked up inside Google, IDs never stored) or names from the lists.
+async function addPasted(c, text) {
+  const lines = text.split(/\n+/).map((s) => s.trim()).filter(Boolean);
+  const ids = lines.filter((s) => /^\d{4,12}$/.test(s)), names = lines.filter((s) => !/^\d{4,12}$/.test(s));
+  let added = 0, unknown = [];
+  const all = db.lists.flatMap((l) => l.people.map((p) => [p, l]));
+  for (const n of names) {
+    const q = n.toLowerCase();
+    const hits = all.filter(([p]) => (p.nameEN || '').toLowerCase() === q || (p.nameAR || '') === n);
+    const hit = hits.length === 1 ? hits[0] : all.filter(([p]) => (p.nameEN || '').toLowerCase().includes(q)).length === 1 ? all.find(([p]) => (p.nameEN || '').toLowerCase().includes(q)) : null;
+    if (hit) { if (!c.recipients.some((r) => r.listId === hit[0].id)) { c.recipients.push(recipientFrom(hit[0], hit[1])); added++; } }
+    else unknown.push(n);
+  }
+  if (ids.length) {
+    try {
+      const j = await feedGet({ action: 'lookup', ids: ids.join(',') });
+      for (const s of j.students || []) {
+        const p = all.find(([x]) => x.nameEN === s.name && x.grade === s.grade);
+        if (p && c.recipients.some((r) => r.listId === p[0].id && r.kind !== 'parent')) continue;
+        c.recipients.push(p ? recipientFrom(p[0], p[1]) : { id: uid('r'), kind: 'student', nameEN: s.name, nameAR: s.nameAR, ...gradeLine(s), grade: s.grade, section: s.section }); added++;
+      }
+      if (j.notFound) unknown.push(`${j.notFound} ID${j.notFound > 1 ? 's' : ''} not found`);
+    } catch (e) { unknown.push(`${ids.length} IDs (${whyFailed(e)})`); }
+  }
+  save();
+  return { msg: `Added ${added}.${unknown.length ? ' Not found: ' + unknown.slice(0, 6).join(', ') + (unknown.length > 6 ? '…' : '') + '. Add them with “Other” or fix the spelling.' : ''}` };
+}
+
+async function registerView() {
+  const v = show('Register & reports', '#/certs', `<div class="hint" id="st">Loading the Certificate Register from Drive…</div><div id="rg"></div>`);
+  let rows = [];
+  try { rows = (await feedGet({ action: 'certs' })).rows || []; $('#st', v).innerHTML = `${rows.length} certificates in the register.${db.prefs.registerUrl ? ` <a href="${esc(db.prefs.registerUrl)}" target="_blank">Open in Drive</a>` : ''}`; }
+  catch (e) { $('#st', v).textContent = `Could not load the register (${whyFailed(e)}). Showing what this phone issued.`; rows = db.certs.campaigns.flatMap((c) => c.recipients.filter((r) => r.serial).map((r) => ({ ...certFor(c, r, r.serial), type: CERT_TYPES[c.type]?.label, campaign: c.occasionEN || CERT_TYPES[c.type]?.label, kind: r.kind, grade: r.grade, section: r.section, issuedAt: new Date(r.issuedAt).toISOString() }))); }
+  const types = [...new Set(rows.map((r) => r.type))].sort();
+  let type = '', min = 2, q = '';
+  $('#rg', v).innerHTML = `
+    <div class="card"><div class="label">By kind</div>${types.map((t) => `<div class="hint" style="margin:2px 0">${esc(t)}: <b>${rows.filter((r) => r.type === t).length}</b></div>`).join('') || '<div class="hint">Nothing yet.</div>'}</div>
+    <h3>Nominations: who received the most</h3>
+    <div class="chips" id="ty"><button data-v="" class="on">All kinds</button>${types.map((t) => `<button data-v="${esc(t)}">${esc(t)}</button>`).join('')}</div>
+    <div class="row" style="align-items:center;margin-top:6px"><span class="hint" style="margin:0">At least</span><input type="number" id="min" value="2" min="1" style="width:70px"><span class="hint" style="margin:0">certificates</span></div>
+    <div class="list" id="top"></div>
+    <h3>Look up a person</h3><input type="text" id="q" placeholder="Name in English or Arabic"><div class="list" id="hits"></div>
+    <button class="btn" id="csv" style="width:100%;margin-top:14px">Save the report to Files (CSV)</button>`;
+  const key = (r) => `${r.nameEN || r.nameAR}|${r.grade || ''}${r.section || ''}`;
+  const top = () => {
+    const xs = rows.filter((r) => !type || r.type === type); const m = new Map();
+    xs.forEach((r) => { const k = key(r); const e = m.get(k) || { r, n: 0, kinds: new Set() }; e.n++; e.kinds.add(r.campaign); m.set(k, e); });
+    const list = [...m.values()].filter((e) => e.n >= min).sort((a, b) => b.n - a.n).slice(0, 100);
+    $('#top', v).innerHTML = list.map((e) => `<div class="item"><div class="main"><div class="t">${esc(e.r.nameEN || e.r.nameAR)}</div><div class="s">${esc([e.r.kind, e.r.grade && gradeLabel(e.r.grade) + (e.r.section || '')].filter(Boolean).join(' · '))} · ${esc([...e.kinds].slice(0, 3).join(', '))}</div></div><b>${e.n}</b></div>`).join('') || '<div class="hint">Nobody yet at that number.</div>';
+  };
+  const hits = () => {
+    const s = q.trim().toLowerCase();
+    $('#hits', v).innerHTML = s.length < 2 ? '' : rows.filter((r) => (r.nameEN || '').toLowerCase().includes(s) || (r.nameAR || '').includes(q.trim())).slice(0, 60)
+      .map((r) => `<div class="item"><div class="main"><div class="t">${esc(r.nameEN || r.nameAR)}</div><div class="s">${esc([r.type, r.campaign, r.position, (r.issuedAt || '').slice(0, 10), r.serial].filter(Boolean).join(' · '))}</div></div></div>`).join('') || '<div class="hint">No certificates found.</div>';
+  };
+  $$('#ty button', v).forEach((b) => (b.onclick = () => { type = b.dataset.v; $$('#ty button', v).forEach((x) => x.classList.toggle('on', x === b)); top(); }));
+  $('#min', v).oninput = (e) => { min = Math.max(1, +e.target.value || 1); top(); };
+  $('#q', v).oninput = (e) => { q = e.target.value; hits(); };
+  $('#csv', v).onclick = () => {
+    const H = ['serial', 'issuedAt', 'type', 'campaign', 'kind', 'nameEN', 'nameAR', 'grade', 'section', 'parentOf', 'position', 'reasonEN', 'reasonAR', 'signedBy'];
+    const qq = (x) => (/[",\n]/.test(String(x ?? '')) ? '"' + String(x).replace(/"/g, '""') + '"' : String(x ?? ''));
+    const csv = '﻿' + [H, ...rows.map((r) => H.map((k) => r[k]))].map((r) => r.map(qq).join(',')).join('\r\n');
+    shareFiles([new File([csv], `Certificate register ${new Date().toISOString().slice(0, 10)}.csv`, { type: 'text/csv' })]);
+  };
+  top();
+}
+
+// ================= external relations: entities register =================
+// The register lives in a Google Sheet in Drive ("TBZ PR – External Entities Register"). The app reads it through
+// the feed, keeps a copy for offline use, and sends edits back. Edits made offline wait in a queue.
+db.entities ||= { rows: [], synced: 0, error: '', queue: [] };
+const ENT_STATUS = ['Not contacted', 'Contacted', 'In conversation', 'Relationship established', 'Active partner', 'Paused'];
+const ENT_CLS = { 'Not contacted': 'bad', Contacted: 'warn', 'In conversation': 'warn', 'Relationship established': 'ok', 'Active partner': 'ok', Paused: '' };
+const ENT_FIELDS = [['name', 'Entity', 'text'], ['nameAR', 'الاسم بالعربية', 'rtl'], ['category', 'Category', 'text'], ['why', 'Why reach out', 'text'], ['web', 'Website', 'url'],
+  ['email', 'General email', 'email'], ['phone', 'General phone', 'tel'], ['focal', 'Focal person', 'text'], ['focalRole', 'Focal role', 'text'], ['focalEmail', 'Focal email', 'email'], ['focalPhone', 'Focal phone', 'tel'],
+  ['next', 'Next step', 'text'], ['notes', 'Notes', 'area']];
+const entById = (id) => db.entities.rows.find((e) => e.id === id);
+const entActivities = (e) => db.engagements.filter((g) => g.entityId === e.id || (g.org && g.org.trim().toLowerCase() === (e.name || '').trim().toLowerCase()));
+async function syncEntities(force = false) {
+  if (!feedBase()) return false;
+  if (!force && Date.now() - (db.entities.synced || 0) < 3600000) return false;
+  try {
+    await flushEntityQueue();
+    const j = await feedGet({ action: 'entities' });
+    if (!Array.isArray(j.rows)) throw new Error('No register found');
+    const waiting = new Map(db.entities.queue.map((x) => [x.id, x]));
+    db.entities.rows = j.rows.map((r) => waiting.get(r.id) || r);
+    db.entities.url = j.url || db.entities.url; db.entities.synced = Date.now(); db.entities.error = '';
+  } catch (e) { db.entities.error = whyFailed(e); }
+  save();
+  return true;
+}
+async function flushEntityQueue() {
+  while (db.entities.queue.length) {
+    const e = db.entities.queue[0];
+    const j = await feedPost({ action: 'entity', e });
+    if (j.id && j.id !== e.id) { const row = entById(e.id); if (row) row.id = j.id; db.engagements.forEach((g) => { if (g.entityId === e.id) g.entityId = j.id; }); }
+    db.entities.queue.shift(); save();
+  }
+}
+function saveEntity(e) {
+  e.updated = new Date().toISOString();
+  db.entities.queue = [...db.entities.queue.filter((x) => x.id !== e.id), { ...e }];
+  save();
+  flushEntityQueue().catch((err) => { db.entities.error = whyFailed(err); save(); });
+}
+
+function relationsView() {
+  const rows = db.entities.rows, open = db.engagements.filter((g) => !['done', 'declined'].includes(g.status)).length;
+  const est = rows.filter((e) => ['Relationship established', 'Active partner'].includes(e.status)).length;
+  show('External relations', '#/', `
+    <div class="tiles">
+      <a class="tile" href="#/entities"><span class="ic">🏛</span><b>Entities register</b><span>${rows.length ? `${est} of ${rows.length} with a relationship` : 'Who to reach'}</span></a>
+      <a class="tile" href="#/engage"><span class="ic">🤝</span><b>Opportunities</b><span>${open} open</span></a>
+      <a class="tile" href="#/entities?c=Media"><span class="ic">📰</span><b>Media contacts</b><span>${rows.filter((e) => /^Media/.test(e.category)).length} outlets</span></a>
+      <a class="tile" href="#/certs"><span class="ic">🎖</span><b>Thank a partner</b><span>Official certificate</span></a>
+    </div>
+    <div class="hint">The register is a Google Sheet in your Drive, so it can be shared with the team. The app keeps a copy for when there’s no connection.</div>`);
+  syncEntities().then((did) => { if (did && location.hash === '#/relations') route(); });
+}
+
+function entitiesView() {
+  const qs = new URLSearchParams(location.hash.split('?')[1] || '');
+  let cat = qs.get('c') || '', st = '', q = '';
+  const v = show('Entities register', '#/relations', `
+    ${db.entities.error ? `<div class="verify offline"><div class="label">Using the copy on this phone</div><div class="hint" style="margin:4px 0 0">${esc(db.entities.error)}${db.entities.queue.length ? ` · ${db.entities.queue.length} change(s) waiting to be saved to Drive` : ''}</div><button class="btn" id="retry" style="margin-top:8px">Try again</button></div>` : ''}
+    <div class="card" id="sum"></div>
+    <input type="text" id="q" placeholder="Search entity, person or email">
+    <div class="chips" id="cats" style="margin-top:8px"></div>
+    <div class="chips" id="sts" style="margin-top:6px"></div>
+    <div class="list" id="ents" style="margin-top:8px"></div>
+    <button class="btn" id="add" style="width:100%;margin-top:10px">+ Add an entity</button>
+    <div class="hint">${db.entities.synced ? `Checked ${fmtWhen(db.entities.synced)}.` : ''}${db.entities.url ? ` <a href="${esc(db.entities.url)}" target="_blank">Open the sheet</a>` : ''}</div>`);
+  const render = () => {
+    const rows = db.entities.rows;
+    const n = (s) => rows.filter((e) => e.status === s).length;
+    $('#sum', v).innerHTML = `<div class="label">Relationships</div><div class="cbar">${[['Relationship established', '--green'], ['Active partner', '--green'], ['In conversation', '--orange'], ['Contacted', '--orange'], ['Not contacted', '--sep']].map(([s, c]) => (n(s) ? `<span style="flex:${n(s)};background:var(${c})"></span>` : '')).join('')}</div>
+      <div class="hint" style="margin:6px 0 0"><b>${n('Relationship established') + n('Active partner')}</b> established · <b>${n('In conversation') + n('Contacted')}</b> in progress · <b>${n('Not contacted')}</b> to reach · <b>${rows.filter((e) => e.focal).length}</b> with a focal person</div>`;
+    const cats = [...new Set(rows.map((e) => (e.category || 'Other').replace(/ - .*/, '')))].sort();
+    $('#cats', v).innerHTML = ['', ...cats].map((c) => `<button data-v="${esc(c)}" class="${c === cat ? 'on' : ''}">${esc(c || 'All')}</button>`).join('');
+    $('#sts', v).innerHTML = ['', ...ENT_STATUS].map((s) => `<button data-v="${esc(s)}" class="${s === st ? 'on' : ''}">${esc(s || 'Any status')}</button>`).join('');
+    $$('#cats button', v).forEach((b) => (b.onclick = () => { cat = b.dataset.v; render(); }));
+    $$('#sts button', v).forEach((b) => (b.onclick = () => { st = b.dataset.v; render(); }));
+    const s = q.trim().toLowerCase();
+    const xs = rows.filter((e) => (!cat || (e.category || 'Other').startsWith(cat)) && (!st || e.status === st) && (!s || [e.name, e.nameAR, e.focal, e.email, e.focalEmail, e.category].join(' ').toLowerCase().includes(s)))
+      .sort((a, b) => ENT_STATUS.indexOf(b.status) - ENT_STATUS.indexOf(a.status) || (a.name || '').localeCompare(b.name || ''));
+    $('#ents', v).innerHTML = xs.map((e) => { const acts = entActivities(e).length; return `<a class="item" href="#/entity/${esc(e.id)}"><div class="main"><div class="t">${esc(e.name || e.nameAR)}</div>
+      <div class="s"><span class="cons ${ENT_CLS[e.status] || ''}">${esc(e.status || 'Not contacted')}</span> ${esc([e.category, e.focal ? 'focal: ' + e.focal : '', acts ? acts + ' activit' + (acts > 1 ? 'ies' : 'y') : '', e.next].filter(Boolean).join(' · '))}</div></div><span class="chev">›</span></a>`; }).join('')
+      || `<div class="hint">${rows.length ? 'Nothing matches.' : 'No register yet. Link the people feed (v4), then come back.'}</div>`;
+  };
+  $('#q', v).oninput = (e) => { q = e.target.value; render(); };
+  $('#add', v).onclick = () => { const e = { id: uid('new'), name: '', status: 'Not contacted', category: cat ? cat : '' }; db.entities.rows.push(e); save(); go('#/entity/' + e.id); };
+  if ($('#retry', v)) $('#retry', v).onclick = async () => { await syncEntities(true); route(); };
+  render();
+  syncEntities().then((did) => { if (did && location.hash.startsWith('#/entities')) render(); });
+}
+
+function entityView(id) {
+  const e = entById(id); if (!e) return location.replace('#/entities');
+  const acts = entActivities(e);
+  const link = (kind, val) => (val ? `<a class="btn" href="${kind}${esc(kind === 'https://' ? val.replace(/^https?:\/\//, '') : val)}" ${kind === 'https://' ? 'target="_blank"' : ''}>${kind === 'mailto:' ? 'Email' : kind === 'tel:' ? 'Call' : 'Website'}</a>` : '');
+  const v = show(e.name || 'New entity', '#/entities', `
+    <div class="field"><div class="label">Relationship</div><select id="status">${ENT_STATUS.map((s) => `<option ${s === (e.status || 'Not contacted') ? 'selected' : ''}>${s}</option>`).join('')}</select>
+      <div class="hint" style="margin:6px 0 0">Last contact: ${esc(e.last || 'never')}</div>
+      <button class="btn" id="contacted" style="width:100%;margin-top:6px">I contacted them today</button></div>
+    <div class="row">${link('mailto:', e.focalEmail || e.email)}${link('tel:', e.focalPhone || e.phone)}${link('https://', e.web)}</div>
+    <div class="field">${ENT_FIELDS.map(([k, label, t]) => t === 'area' ? `<div class="label">${label}</div><textarea rows="3" data-e="${k}">${esc(e[k] || '')}</textarea>`
+      : `<div class="label">${label}</div><input type="${t === 'rtl' ? 'text' : t}" ${t === 'rtl' ? 'dir="rtl"' : ''} data-e="${k}" value="${esc(e[k] || '')}">`).join('')}</div>
+    <h3>Activities (${acts.length})</h3>
+    <div class="list">${acts.map((g) => `<a class="item" href="#/engage/${g.id}"><div class="main"><div class="t">${esc(g.title || 'Untitled')}</div><div class="s">${esc(statusName(g.status))}${g.due ? ' · ' + esc(g.due) : ''}</div></div><span class="chev">›</span></a>`).join('') || '<div class="hint">None logged yet.</div>'}</div>
+    <button class="btn" id="log" style="width:100%">+ Log an activity or opportunity</button>
+    <button class="btn primary big" id="save">Save to Drive</button>
+    <div class="hint" id="saved">${db.entities.queue.some((x) => x.id === e.id) ? 'Changes waiting to be saved to Drive.' : ''}</div>`);
+  let dirty = false;
+  $$('[data-e]', v).forEach((i) => (i.oninput = () => { e[i.dataset.e] = i.value.trim(); dirty = true; save(); }));
+  $('#status', v).onchange = (x) => { e.status = x.target.value; dirty = true; save(); };
+  $('#contacted', v).onclick = () => { e.last = new Date().toISOString().slice(0, 10); if (e.status === 'Not contacted') e.status = 'Contacted'; saveEntity(e); route(); };
+  $('#log', v).onclick = () => { const g = newEngagement({ org: e.name, entityId: e.id }); db.engagements.push(g); e.activities = String(acts.length + 1); saveEntity(e); go('#/engage/' + g.id); };
+  $('#save', v).onclick = async () => {
+    if (!e.name && !e.nameAR) return toast('Give it a name first');
+    e.activities = String(acts.length); saveEntity(e); dirty = false;
+    try { await flushEntityQueue(); $('#saved', v).textContent = 'Saved to Drive ✓'; } catch (err) { $('#saved', v).textContent = `Saved on this phone; Drive will be updated when online (${whyFailed(err)}).`; }
+  };
+  leave = () => { if (dirty) saveEntity(e); };
+}
+
 // ================= boot =================
 (async function boot() {
   [assets.disc, assets.discWhiteText, assets.white, assets.color] = await Promise.all([
@@ -2121,7 +2627,8 @@ async function ensureElements() {
   route();
   syncAll();
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncAll(); });
-  window.addEventListener('online', () => { if (db.lists.some((l) => l.sourceUrl && l.error)) syncAll(true); });
+  window.addEventListener('online', () => { if (db.lists.some((l) => l.sourceUrl && l.error)) syncAll(true); flushCertQueue().catch(() => {}); flushEntityQueue().catch(() => {}); });
+  flushCertQueue().catch(() => {}); flushEntityQueue().catch(() => {});
   document.fonts.addEventListener?.('loadingdone', () => { thumbCache.clear(); cur?.draw(); });
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

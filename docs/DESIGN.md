@@ -159,3 +159,17 @@ Settings › *Don't keep linked people lists on this phone*. When it's on, peopl
 in `sessionStorage` while the app is open. They are fetched again from Drive each time the app opens, and the
 offline note says so when there's no connection. Lists added from a file, and people already added to events,
 are still saved.
+
+## Certificates
+- One locked design in `cert.js`, two frames: **School** (TBZ: navy/gold, light line pattern, turquoise and yellow accents) and **Official** (QF standard: white, QF green, QF logo, qf.org.qa).
+- Kinds: Appreciation, Kafu, Akhlaquna, Academic excellence, Achievement/winner, Participation, Parent appreciation, Completion (official), Partner thanks (official), Custom. Kinds only change the wording; the layout never changes.
+- Bilingual: English left, Arabic right. A single language is centred. Each campaign has an occasion, a reason for everyone, an optional place or rank, and per-person overrides. Parents print as "Parent of …" unless their own name is added.
+- Print: **School** is exact A4 at 200 dpi, with nothing near the edge (print at 100%, "Actual size"). **Print shop** is A4 plus 3 mm bleed and crop marks at 300 dpi.
+- Signers are entered in the app. Signature pictures stay in this phone's IndexedDB (`sigs` store), never in the repo or Drive.
+- Every issued certificate gets a serial (YYMM-XXXXX). It is logged to the "TBZ PR – Certificate Register" Sheet in Drive through the feed (`doPost` action `certlog`). It waits in a queue while offline. Register & reports counts certificates by kind and by person, for Akhlaquna and excellence nominations.
+- ChatGPT: the prompt contains roles and "what they did", not names, unless "first names" is ticked.
+
+## External relations
+- Home → External relations → Entities register (the Drive Sheet "TBZ PR – External Entities Register") and Opportunities (engagements).
+- Status: Not contacted → Contacted → In conversation → Relationship established → Active partner (or Paused). Activities are counted from the engagements logged against the entity.
+- Edits go back to the Sheet through the feed (`doPost` action `entity`). A copy is kept on the phone, and edits made offline are queued.

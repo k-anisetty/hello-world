@@ -74,7 +74,7 @@ h3 { font-size: 13px; font-weight: 400; text-transform: uppercase; color: var(--
 
 /* forms */
 .field { background: var(--cell); border-radius: 10px; padding: 12px 16px; margin: 0 0 10px; }
-input[type=text], input[type=time], input[type=date], textarea, select {
+input[type=text], input[type=url], input[type=email], input[type=tel], input[type=number], input[type=time], input[type=date], textarea, select {
   width: 100%; background: var(--fill); color: var(--text); border: 0; border-radius: 8px; padding: 10px 12px;
   font: inherit; font-size: 17px; min-height: 44px; }
 textarea { resize: vertical; display: block; }
@@ -151,3 +151,6 @@ details.more h3 { margin-left: 0; }
 .cbar { display: flex; height: 6px; border-radius: 3px; overflow: hidden; margin-top: 6px; background: var(--sep); gap: 1px; }
 .chips button.nocons { background: var(--red); border-color: var(--red); }
 pre.mail { white-space: pre-wrap; font: inherit; font-size: 14px; margin: 6px 0 0; color: var(--text2); }
+.tiles.small .tile { min-height: 84px; padding: 12px; } .tiles.small .tile .ic { font-size: 22px; } .tiles.small .tile b { font-size: 15px; }
+.item.rec { flex-wrap: wrap; } .item.rec .edit { flex-basis: 100%; } .ar { color: var(--text2); font-size: 15px; }
+canvas.certprev { width: 100%; height: auto; border-radius: 8px; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.15); }
