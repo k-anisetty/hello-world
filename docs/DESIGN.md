@@ -55,7 +55,14 @@ Carousel: up to 20 slides (4:5), each with its own photo, layout and text; share
 Imported from Excel/CSV files (Files, Drive, OneDrive) or pasted from a spreadsheet; stored on the phone, work offline.
 Each list shows when it was last updated; a failed update keeps the previous list and says why. Lists over 30 days old are flagged.
 In an event: Speakers & people › **From people lists** (search, filter by list and grade). Complete bilingual entries count as checked.
-Automatic sync from Drive is a later step (needs Google sign-in set up).
+
+### Linked source (one place for all lists)
+- One Google Sheet, one tab per list. A small Apps Script (copied from the app, with a random key made on the phone) is deployed as a web app; the app reads `…/exec?key=…&sheet=<tab>`.
+- The app keeps its own copy on the phone and checks again when opened (or brought back) if the last download is over 24 hours old. iPhone web apps can't run in the background, so there is no check while the app is closed.
+- On failure (no internet, 20-second timeout, sign-in page, wrong key, missing tab), the copy on the phone stays in use. Home, People lists and the people picker say "Using the offline copy", with the date and reason, and offer Try again. It retries by itself when the connection comes back.
+- Before replacing a list: an empty download is rejected; a download under half the size of a list of 10+ is held back ("Use the new download anyway"). Each update records how many were added and removed (with names); rows with no name are counted and reported.
+- Privacy: anyone with the full link and key can read the lists. Keep it private; change the key and redeploy if it leaks. For student data, Google sign-in (needs school IT / Google Cloud setup) would be stronger.
+- Any other link that returns CSV or JSON also works, as one list. Lists from files still work and don't update by themselves.
 
 ## Animation (QF-style reference)
 Translucent panel rises from the bottom, thin guide lines frame the shot, Arabic lines then English fade up one by one,

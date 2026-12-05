@@ -137,3 +137,5 @@ details.more h3 { margin-left: 0; }
 .quad.q-quick { border-left: 4px solid var(--orange); } .quad.q-later { border-left: 4px solid var(--text2); }
 .quad .list .item { padding: 9px 12px; }
 .card .row .btn { min-height: 40px; font-size: 15px; }
+.steps { padding-left: 20px; margin: 6px 0; font-size: 15px; line-height: 1.45; } .steps li { margin: 8px 0; } .steps .btn { padding: 6px 12px; min-height: 0; margin-right: 6px; }
+.offline { border-left-color: var(--red); }

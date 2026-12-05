@@ -321,6 +321,7 @@ window.addEventListener('hashchange', route);
 function homeView() {
   show('TBZ PR Portal', null, `
     <div class="hero"><img src="icons/icon-192.png" alt="" style="border-radius:12px"><div><h1>PR Portal</h1><div class="hint">Tariq Bin Ziad School</div></div></div>
+    ${offlineNote()}
     <div class="tiles">
       <a class="tile" href="#/tasks"><span class="ic">✓</span><b>Tasks &amp; notes</b><span>${(() => { const o = (db.tasks || []).filter((t) => t.status !== 'done'); const d = o.filter((t) => t.important && (t.urgent || (t.due && t.due <= new Date().toISOString().slice(0, 10)))).length; return o.length ? `${o.length} open${d ? ' · ' + d + ' to do now' : ''}` : 'Capture by voice'; })()}</span></a>
       <a class="tile" href="#/engage"><span class="ic">🤝</span><b>External engagement</b><span>${(db.engagements || []).filter((g) => !['done', 'declined'].includes(g.status)).length} open</span></a>
@@ -328,6 +329,7 @@ function homeView() {
       <a class="tile" href="#/people"><span class="ic">👥</span><b>People lists</b><span>${db.lists.length ? db.lists.reduce((n, l) => n + l.people.length, 0) + ' people · ' + listsAge() : 'Staff and students'}</span></a>
       <a class="tile" href="#/settings"><span class="ic">⚙︎</span><b>Settings</b><span>Font, handle, data</span></a>
     </div>`);
+  wireOfflineNote($('#view'));
 }
 
 // Pieces made without an event live in one hidden "quick" event (keeps one code path).
@@ -910,6 +912,7 @@ function listsAge() {
   return days <= 0 ? 'updated today' : `oldest update ${days} day${days === 1 ? '' : 's'} ago`;
 }
 const fmtDate = (ms) => (ms ? new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
+const fmtWhen = (ms) => (ms ? new Date(ms).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'never');
 const STALE_DAYS = 30;
 
 // Column names we recognise (English or Arabic headers, any case).
@@ -933,10 +936,13 @@ function parseRows(rows) {
   // Fallback: an Arabic-looking unnamed column is the Arabic name.
   if (idx.nameEN < 0 && idx.nameAR < 0) throw new Error('No “Name” column found. Headers seen: ' + rows[0].join(', '));
   const get = (r, k) => (idx[k] >= 0 ? String(r[idx[k]] ?? '').trim() : '');
-  return rows.slice(1).map((r) => ({
+  const all = rows.slice(1).map((r) => ({
     id: uid('m'), nameEN: get(r, 'nameEN'), nameAR: get(r, 'nameAR'), roleEN: get(r, 'roleEN'), roleAR: get(r, 'roleAR'),
     grade: get(r, 'grade'), section: get(r, 'section'), dept: get(r, 'dept'), email: get(r, 'email'), phone: get(r, 'phone'),
-  })).filter((p) => p.nameEN || p.nameAR);
+  }));
+  const people = all.filter((p) => p.nameEN || p.nameAR);
+  people.skipped = all.length - people.length; // rows with other data but no name
+  return people;
 }
 function parseDelimited(text) {
   const delim = text.includes('\t') ? '\t' : text.split('\n')[0].includes(';') && !text.split('\n')[0].includes(',') ? ';' : ',';
@@ -970,28 +976,186 @@ function importInto(list, people, sourceName) {
   // Keep ids of people already known (by English or Arabic name), so events that use them stay linked.
   const key = (p) => (p.nameEN || p.nameAR).trim().toLowerCase();
   const old = new Map(list.people.map((p) => [key(p), p.id]));
+  const now = new Set(people.map(key));
+  const removed = list.people.filter((p) => !now.has(key(p))).map((p) => p.nameEN || p.nameAR);
+  const added = people.filter((p) => !old.has(key(p))).length;
+  if (list.people.length) list.change = { at: Date.now(), added, removed: removed.length, removedNames: removed.slice(0, 12) };
   list.people = people.map((p) => ({ ...p, id: old.get(key(p)) || p.id }));
-  list.updated = Date.now(); list.source = sourceName; list.error = '';
+  list.skipped = people.skipped || 0;
+  list.updated = Date.now(); list.source = sourceName; list.error = ''; list.pending = null;
   save();
+}
+
+// ---------- linked source: one place the lists come from, copy kept on the phone ----------
+const SYNC_EVERY = 24 * 3600000;
+const SYNC_TIMEOUT = 20000;
+const syncing = new Set();
+const isScript = (u) => /script\.google(usercontent)?\.com/.test(u || '');
+function sourceHref(l) {
+  const u = new URL(l.sourceUrl.trim());
+  if (isScript(l.sourceUrl)) {
+    if (db.prefs.sheetKey && !u.searchParams.has('key')) u.searchParams.set('key', db.prefs.sheetKey);
+    if (l.sheet) u.searchParams.set('sheet', l.sheet);
+  }
+  u.searchParams.set('_', Date.now()); // never a stale copy from a cache on the way
+  return u.href;
+}
+function rowsFromObjects(arr) {
+  const keys = [...new Set(arr.flatMap((o) => Object.keys(o || {})))];
+  return [keys, ...arr.map((o) => keys.map((k) => o?.[k] ?? ''))];
+}
+function parseSource(text) {
+  const t = text.trim();
+  if (!t) throw new Error('The source sent back nothing');
+  if (/^<(!doctype|html)/i.test(t)) throw new Error('Got a web page instead of the list. The link may need sign-in: set the script’s access to “Anyone” and use the link ending in /exec');
+  if (t[0] === '{' || t[0] === '[') {
+    let j; try { j = JSON.parse(t); } catch { throw new Error('The download was cut off or is not valid data'); }
+    if (j && j.error) throw new Error('The sheet says: ' + j.error);
+    const body = Array.isArray(j) ? j : j.rows || j.people || j.values || j.data;
+    if (!Array.isArray(body)) throw new Error(j && j.sheets ? 'Choose a tab. This sheet has: ' + j.sheets.join(', ') : 'No list found in the download');
+    return parseRows(Array.isArray(body[0]) ? body : rowsFromObjects(body));
+  }
+  return parseDelimited(text);
+}
+function whyFailed(err) {
+  if (!navigator.onLine) return 'No internet connection';
+  if (err.name === 'AbortError') return `No reply within ${SYNC_TIMEOUT / 1000} seconds (weak signal or the source is slow)`;
+  if (err.name === 'TypeError') return 'Could not reach the source (no internet, or the link is wrong or blocked)';
+  return err.message;
+}
+// Fetch, check, then replace. Never swaps a good list for an empty or much smaller one.
+async function syncList(l, { force = false } = {}) {
+  if (!l.sourceUrl || syncing.has(l.id)) return;
+  if (!force && Date.now() - (l.synced || 0) < SYNC_EVERY) return;
+  if (!force && l.error && l.lastTry && Date.now() - l.lastTry < 10 * 60000) return; // failed a moment ago
+  syncing.add(l.id); l.lastTry = Date.now();
+  const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), SYNC_TIMEOUT);
+  try {
+    const r = await fetch(sourceHref(l), { signal: ctl.signal, cache: 'no-store', redirect: 'follow' });
+    if (!r.ok) throw new Error(`The source answered “${r.status} ${r.statusText || 'error'}”`);
+    const people = parseSource(await r.text());
+    const before = l.people.length;
+    if (before >= 10 && people.length < before * 0.5) {
+      l.pending = { people, skipped: people.skipped || 0, at: Date.now() };
+      throw new Error(`The new download has only ${people.length} people; the list had ${before}. The old list is kept in case the sheet was half-edited`);
+    }
+    importInto(l, people, 'linked source');
+    l.synced = Date.now();
+  } catch (err) {
+    l.error = whyFailed(err);
+  } finally {
+    clearTimeout(timer); syncing.delete(l.id); save();
+  }
+}
+// Script for the user's own Google Sheet: hands the tabs to the app, only with the right key.
+function sheetScript(key) {
+  return `// TBZ PR Portal: people lists link.
+// Paste into the Google Sheet: Extensions > Apps Script. Then Deploy > New deployment > Web app.
+// The key below must match the one in the app. Anyone with the full link (including the key) can read the lists.
+const KEY = '${key}';
+
+function doGet(e) {
+  const p = (e && e.parameter) || {};
+  if (p.key !== KEY) return out({ error: 'Wrong key' });
+  const ss = SpreadsheetApp.getActive();
+  if (!p.sheet) return out({ sheets: ss.getSheets().map(function (s) { return s.getName(); }) });
+  const sh = ss.getSheetByName(p.sheet);
+  if (!sh) return out({ error: 'No tab called ' + p.sheet });
+  return out({ sheet: p.sheet, at: new Date().toISOString(), rows: sh.getDataRange().getDisplayValues() });
+}
+
+function out(o) {
+  return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+}
+`;
+}
+function sheetKey() {
+  if (!db.prefs.sheetKey) {
+    const a = crypto.getRandomValues(new Uint8Array(18));
+    db.prefs.sheetKey = btoa(String.fromCharCode(...a)).replace(/[+/=]/g, (c) => ({ '+': 'x', '/': 'y', '=': '' })[c]);
+    save();
+  }
+  return db.prefs.sheetKey;
+}
+// Keep the key inside each list's link, so the link alone is enough (e.g. after reinstalling).
+function withKey(url) {
+  try { const u = new URL(url.trim()); if (isScript(url) && !u.searchParams.has('key')) u.searchParams.set('key', sheetKey()); return u.href; } catch { return url.trim(); }
+}
+async function fetchJSON(url) {
+  const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), SYNC_TIMEOUT);
+  try {
+    const r = await fetch(url, { signal: ctl.signal, cache: 'no-store' });
+    if (!r.ok) throw new Error(`The link answered “${r.status}”`);
+    return await r.text();
+  } finally { clearTimeout(timer); }
+}
+async function syncAll(force = false) {
+  const linked = db.lists.filter((l) => l.sourceUrl);
+  if (!linked.length) return;
+  await Promise.all(linked.map((l) => syncList(l, { force })));
+  // Refresh the screen only where it shows list status, and not while typing.
+  const h = location.hash || '#/';
+  if ((h === '#/' || h.startsWith('#/people')) && !document.activeElement?.matches?.('input,textarea')) route();
+}
+// Shown wherever lists are used, so an old copy is never used without knowing.
+function offlineNote(lists = db.lists) {
+  const bad = lists.filter((l) => l.sourceUrl && l.error);
+  if (!bad.length) return '';
+  return `<div class="verify offline"><div class="label">Using the offline copy</div>${bad.map((l) =>
+    `<div class="hint" style="margin:4px 0 0"><b>${esc(l.name)}</b> from ${fmtWhen(l.synced || l.updated)}: ${esc(l.error)}.</div>`).join('')}
+    <button class="btn" data-sync-all style="margin-top:8px">Try again</button></div>`;
+}
+function wireOfflineNote(root) {
+  $$('[data-sync-all]', root).forEach((b) => (b.onclick = async () => {
+    b.disabled = true; b.textContent = 'Checking…';
+    await syncAll(true);
+    toast(db.lists.some((l) => l.sourceUrl && l.error) ? 'Still failing: using the copy on this phone' : 'Lists are up to date ✓');
+  }));
 }
 
 function peopleView() {
   const v = show('People lists', '#/', `
+    ${offlineNote()}
     <div class="hint">Staff and student lists, kept on this phone so they work without Wi-Fi. Pick people from them when you film.</div>
     <div class="list">${db.lists.map((l) => {
       const stale = l.updated && Date.now() - l.updated > STALE_DAYS * 86400000;
+      const state = l.sourceUrl
+        ? (l.error ? '<span style="color:var(--red)">offline copy · update failed</span>' : `linked · checked ${fmtWhen(l.synced)}`)
+        : `updated ${fmtDate(l.updated)}${stale ? ' · <span style="color:var(--orange)">over a month old</span>' : ''}${l.error ? ' · <span style="color:var(--red)">last update failed</span>' : ''}`;
       return `<a class="item" href="#/people/${l.id}"><div class="main"><div class="t">${esc(l.name)}</div>
-        <div class="s">${l.people.length} people · updated ${fmtDate(l.updated)}${stale ? ' · <span style="color:var(--orange)">over a month old</span>' : ''}${l.error ? ' · <span style="color:var(--red)">last update failed</span>' : ''}</div></div><span class="chev">›</span></a>`;
+        <div class="s">${l.people.length} people · ${state}</div></div><span class="chev">›</span></a>`;
     }).join('') || '<div class="hint">No lists yet.</div>'}</div>
-    <h3>Add a list</h3>
+    ${db.lists.some((l) => l.sourceUrl) ? '<button class="btn" id="syncNow" style="width:100%">Check for updates now</button>' : ''}
+
+    <h3>Link to one source (recommended)</h3>
+    <div class="field">
+      <div class="hint" style="margin:0 0 8px">Keep all lists in one Google Sheet, one tab per list. The app downloads them, keeps a copy on this phone, and checks again once a day when you open it.</div>
+      <input type="url" id="srcUrl" placeholder="Paste the web app link (ends in /exec)" value="${esc(db.prefs.sheetUrl || '')}">
+      <button class="btn primary" id="connect" style="width:100%;margin-top:8px">Connect</button>
+      <div id="tabs"></div>
+      <details class="more" style="margin-top:10px"><summary>How to set up the Google Sheet (once)</summary><div class="in">
+        <ol class="steps">
+          <li>Put each list on its own tab (e.g. “Primary staff”, “Middle staff”, “Students G4”) with a header row: Name, Arabic name, Position, Arabic position; for students also Grade, Section.</li>
+          <li><button class="btn" id="copyScript">Copy script</button> It has a private key made for this phone.</li>
+          <li>In the Sheet: <b>Extensions › Apps Script</b>. Delete what’s there, paste, tap Save.</li>
+          <li><b>Deploy › New deployment</b> › type <b>Web app</b>. Execute as: <b>Me</b>. Who has access: <b>Anyone</b>. Deploy, then allow access.</li>
+          <li>Copy the <b>Web app URL</b>, paste it above, tap Connect, and tick the tabs to use.</li>
+        </ol>
+        <div class="hint">Only someone with the full link and key can read the lists; it isn’t listed anywhere. Keep the link private. If it ever leaks, change the key in the script and deploy again.</div>
+        <div class="hint">Other sources: any link that returns CSV or JSON also works (it is added as one list).</div>
+      </div></details>
+    </div>
+
+    <h3>Or add a list from a file</h3>
     <div class="field">
       <input type="text" id="lname" placeholder="List name, e.g. Primary staff">
-      <div class="row"><label class="btn primary">Choose file<input type="file" id="lfile" accept=".csv,.tsv,.txt,.xlsx,.xls,text/csv,text/plain" hidden></label><button class="btn" id="lpaste">Paste</button></div>
+      <div class="row"><label class="btn">Choose file<input type="file" id="lfile" accept=".csv,.tsv,.txt,.xlsx,.xls,text/csv,text/plain" hidden></label><button class="btn" id="lpaste">Paste</button></div>
       <textarea id="ltext" rows="4" placeholder="Or copy the cells in Google Sheets / Excel (with the header row) and paste here" hidden></textarea>
       <button class="btn" id="lpasteGo" hidden style="width:100%;margin-top:8px">Add pasted list</button>
-      <div class="hint" style="margin:8px 0 0">Columns: Name, Arabic name, Position, Arabic position; for students also Grade, Section. Excel or CSV files from Files, Google Drive or OneDrive.</div>
+      <div class="hint" style="margin:8px 0 0">Excel or CSV files from Files, Google Drive or OneDrive. File lists don’t update by themselves.</div>
     </div>
     <div class="hint">Student names: post them only where the school's consent rules allow.</div>`);
+  wireOfflineNote(v);
   const add = (people, src) => {
     const name = $('#lname', v).value.trim() || src.replace(/\.[a-z]+$/i, '') || 'List';
     const l = { id: uid('l'), name, people: [], updated: 0 };
@@ -1001,17 +1165,79 @@ function peopleView() {
   $('#lfile', v).onchange = async (e) => { const f = e.target.files[0]; if (!f) return; try { add(await parseFile(f), f.name); } catch (err) { toast(err.message, 6000); } };
   $('#lpaste', v).onclick = () => { $('#ltext', v).hidden = $('#lpasteGo', v).hidden = false; $('#ltext', v).focus(); };
   $('#lpasteGo', v).onclick = () => { try { add(parseDelimited($('#ltext', v).value), 'pasted'); } catch (err) { toast(err.message, 6000); } };
+  if ($('#syncNow', v)) $('#syncNow', v).onclick = async (e) => { e.target.disabled = true; e.target.textContent = 'Checking…'; await syncAll(true); toast(db.lists.some((l) => l.sourceUrl && l.error) ? 'Some lists failed: using the offline copy' : 'All lists up to date ✓'); route(); };
+  $('#copyScript', v).onclick = async (e) => {
+    const text = sheetScript(sheetKey());
+    try { await navigator.clipboard.writeText(text); toast('Script copied. Paste it in Apps Script.'); }
+    catch { // show it so it can be copied by hand
+      const ta = document.createElement('textarea'); ta.rows = 8; ta.readOnly = true; ta.value = text;
+      e.target.closest('li').append(ta); ta.select(); toast('Select all and copy the script below.');
+    }
+  };
+  $('#connect', v).onclick = async (e) => {
+    const raw = $('#srcUrl', v).value.trim();
+    if (!/^https:\/\//.test(raw)) return toast('Paste the full link, starting with https://');
+    const url = withKey(raw);
+    e.target.disabled = true; e.target.textContent = 'Connecting…';
+    let text;
+    try { text = await fetchJSON(url); } catch (err) { e.target.disabled = false; e.target.textContent = 'Connect'; return toast('Could not connect: ' + whyFailed(err), 7000); }
+    e.target.disabled = false; e.target.textContent = 'Connect';
+    let j = null; try { j = JSON.parse(text); } catch { /* CSV */ }
+    if (j?.error) return toast('The sheet says: ' + j.error + (j.error === 'Wrong key' ? '. Copy the script again and deploy it as a new version.' : ''), 8000);
+    if (j?.sheets) {
+      db.prefs.sheetUrl = raw; save();
+      const linked = new Set(db.lists.filter((l) => l.sourceUrl === url).map((l) => l.sheet));
+      $('#tabs', v).innerHTML = `<div class="card" style="margin-top:10px"><div class="label">Tabs in this sheet</div>
+        ${j.sheets.map((t, i) => `<label class="check"><input type="checkbox" data-t="${i}" ${linked.has(t) ? 'disabled' : 'checked'}> ${esc(t)}${linked.has(t) ? ' (already linked)' : ''}</label>`).join('')}
+        <button class="btn primary" id="addTabs" style="width:100%;margin-top:8px">Add ticked tabs</button></div>`;
+      $('#addTabs', v).onclick = async (b) => {
+        const tabs = $$('#tabs input:checked', v).map((c) => j.sheets[+c.dataset.t]);
+        if (!tabs.length) return toast('Tick at least one tab');
+        b.target.disabled = true; b.target.textContent = 'Downloading…';
+        const made = tabs.map((t) => ({ id: uid('l'), name: t, people: [], updated: 0, sourceUrl: url, sheet: t }));
+        db.lists.push(...made); save();
+        await Promise.all(made.map((l) => syncList(l, { force: true })));
+        const bad = made.filter((l) => l.error);
+        toast(bad.length ? `${bad.length} tab(s) failed: ${bad[0].name}: ${bad[0].error}` : `Linked ${made.length} list(s): ${made.reduce((n, l) => n + l.people.length, 0)} people`, 7000);
+        route();
+      };
+      return;
+    }
+    // Any other CSV/JSON link: one list.
+    try {
+      const people = parseSource(text);
+      const l = { id: uid('l'), name: $('#lname', v).value.trim() || 'Linked list', people: [], updated: 0, sourceUrl: url };
+      importInto(l, people, 'linked source'); l.synced = Date.now(); db.lists.push(l); save();
+      toast(`Linked: ${people.length} people`); go(`#/people/${l.id}`);
+    } catch (err) { toast(err.message, 7000); }
+  };
 }
 
 function listView(id) {
   const l = db.lists.find((x) => x.id === id); if (!l) return location.replace('#/people');
   const v = show(l.name, '#/people', `
     <div class="field"><div class="label">Name</div><input type="text" data-k="name"></div>
+    ${l.sourceUrl ? `
+      <div class="card">
+        <div class="label">${l.error ? '<span style="color:var(--red)">Using the offline copy</span>' : 'Linked ✓'}</div>
+        <div class="hint" style="margin:4px 0">${l.people.length} people · ${l.sheet ? 'tab “' + esc(l.sheet) + '” · ' : ''}last download ${fmtWhen(l.synced)} · last try ${fmtWhen(l.lastTry)}</div>
+        ${l.error ? `<div class="hint" style="margin:4px 0;color:var(--red)">${esc(l.error)}.</div><div class="hint" style="margin:4px 0">The copy on this phone (from ${fmtWhen(l.synced || l.updated)}) is still used.</div>` : `<div class="hint" style="margin:4px 0">Checks again after ${fmtWhen((l.synced || 0) + SYNC_EVERY)}, the next time you open the app.</div>`}
+        ${l.pending ? `<button class="btn" id="usePending" style="width:100%">Use the new download anyway (${l.pending.people.length} people)</button>` : ''}
+        <button class="btn primary" id="refresh" style="width:100%;margin-top:8px">Refresh now</button>
+      </div>` : `
     <div class="hint">${l.people.length} people · updated ${fmtDate(l.updated)} from ${esc(l.source || '—')}</div>
-    ${l.error ? `<div class="verify"><div class="label">Last update failed</div><div class="hint" style="margin:0">${esc(l.error)}. The list from ${fmtDate(l.updated)} is still used.</div></div>` : ''}
-    <div class="row"><label class="btn primary">Update from file<input type="file" id="ufile" accept=".csv,.tsv,.txt,.xlsx,.xls,text/csv,text/plain" hidden></label><button class="btn" id="upaste">Update by paste</button></div>
+    ${l.error ? `<div class="verify"><div class="label">Last update failed</div><div class="hint" style="margin:0">${esc(l.error)}. The list from ${fmtDate(l.updated)} is still used.</div></div>` : ''}`}
+    ${l.skipped ? `<div class="verify"><div class="hint" style="margin:0">${l.skipped} row(s) in the source have no name and were left out. Fill in their Name to include them.</div></div>` : ''}
+    ${l.change && (l.change.added || l.change.removed) ? `<div class="hint">Last change (${fmtWhen(l.change.at)}): ${l.change.added} added, ${l.change.removed} removed${l.change.removedNames?.length ? ': ' + esc(l.change.removedNames.join(', ')) + (l.change.removed > l.change.removedNames.length ? '…' : '') : ''}.</div>` : ''}
+    <details class="more"><summary>${l.sourceUrl ? 'Source and manual update' : 'Update or link'}</summary><div class="in">
+    <div class="field"><div class="label">Link (CSV, JSON or Google Sheet script)</div><input type="url" id="srcEdit" value="${esc(l.sourceUrl || '')}" placeholder="https://…">
+      <div class="label" style="margin-top:10px">Sheet tab</div><input type="text" data-k="sheet" placeholder="Tab name (Google Sheet script only)">
+      <button class="btn" id="saveSrc" style="width:100%;margin-top:8px">${l.sourceUrl ? 'Save link' : 'Link and download'}</button>
+      ${l.sourceUrl ? '<button class="btn" id="unlink" style="width:100%;margin-top:8px">Unlink (keep this copy)</button>' : ''}</div>
+    <div class="row"><label class="btn">Update from file<input type="file" id="ufile" accept=".csv,.tsv,.txt,.xlsx,.xls,text/csv,text/plain" hidden></label><button class="btn" id="upaste">Update by paste</button></div>
     <textarea id="utext" rows="4" hidden placeholder="Paste the whole list again, with the header row"></textarea>
     <button class="btn" id="upasteGo" hidden style="width:100%">Replace with pasted list</button>
+    </div></details>
     <h3>People</h3>
     <input type="text" id="q" placeholder="Search">
     <div class="list" id="ppl" style="margin-top:8px"></div>
@@ -1030,6 +1256,24 @@ function listView(id) {
   $('#ufile', v).onchange = async (e) => { const f = e.target.files[0]; if (!f) return; let people; try { people = await parseFile(f); } catch (err) { return update(() => { throw err; }, f.name); } update(() => people, f.name); };
   $('#upaste', v).onclick = () => { $('#utext', v).hidden = $('#upasteGo', v).hidden = false; };
   $('#upasteGo', v).onclick = () => update(() => parseDelimited($('#utext', v).value), 'pasted');
+  if ($('#refresh', v)) $('#refresh', v).onclick = async (e) => {
+    e.target.disabled = true; e.target.textContent = 'Downloading…';
+    await syncList(l, { force: true });
+    toast(l.error ? 'Update failed: using the offline copy' : `Up to date: ${l.people.length} people ✓`, 5000); route();
+  };
+  if ($('#usePending', v)) $('#usePending', v).onclick = () => {
+    if (!confirm(`Replace ${l.people.length} people with the ${l.pending.people.length} just downloaded?`)) return;
+    const ppl = Object.assign(l.pending.people, { skipped: l.pending.skipped }); importInto(l, ppl, 'linked source'); l.synced = Date.now(); save(); toast('List replaced'); route();
+  };
+  $('#saveSrc', v).onclick = async (e) => {
+    const raw = $('#srcEdit', v).value.trim();
+    if (!/^https:\/\//.test(raw)) return toast('Paste the full link, starting with https://');
+    l.sourceUrl = withKey(raw); save();
+    e.target.disabled = true; e.target.textContent = 'Downloading…';
+    await syncList(l, { force: true });
+    toast(l.error ? 'Linked, but the download failed: ' + l.error : `Linked: ${l.people.length} people ✓`, 6000); route();
+  };
+  if ($('#unlink', v)) $('#unlink', v).onclick = () => { l.sourceUrl = ''; l.error = ''; l.pending = null; save(); toast('Unlinked. The copy stays on this phone.'); route(); };
   $('#del', v).onclick = () => { if (confirm('Delete this list from the phone?')) { db.lists = db.lists.filter((x) => x.id !== id); save(); go('#/people'); } };
 }
 
@@ -1037,7 +1281,7 @@ function listView(id) {
 function personPicker(box, onPick) {
   if (!db.lists.length) { box.innerHTML = '<div class="verify"><div class="hint" style="margin:0">No people lists yet. <a href="#/people">Add one</a> (staff or students) first.</div></div>'; return; }
   let listId = '', grade = '';
-  box.innerHTML = `<div class="card">
+  box.innerHTML = `${offlineNote()}<div class="card">
     <input type="text" id="pq" placeholder="Search name">
     <div class="chips" id="pl" style="margin-top:8px"></div>
     <div class="chips" id="pg" style="margin-top:6px"></div>
@@ -1054,6 +1298,7 @@ function personPicker(box, onPick) {
     $$('#pg button', box).forEach((b) => (b.onclick = () => { grade = b.dataset.v; render(); }));
     $$('#pr .item', box).forEach((b) => (b.onclick = () => onPick(...rows[+b.dataset.i])));
   };
+  wireOfflineNote(box);
   $('#pq', box).oninput = render; render(); $('#pq', box).focus();
 }
 
@@ -1612,9 +1857,12 @@ async function ensureElements() {
     } catch { /* offline first run */ }
   }
   route();
+  syncAll();
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncAll(); });
+  window.addEventListener('online', () => { if (db.lists.some((l) => l.sourceUrl && l.error)) syncAll(true); });
   document.fonts.addEventListener?.('loadingdone', () => { thumbCache.clear(); cur?.draw(); });
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
 
 // For automated checks.
-window.__tbz = { get db() { return db; }, get cur() { return cur; }, parseAnswer, applyPlan, planPrompt, storyPrompt };
+window.__tbz = { get db() { return db; }, get cur() { return cur; }, parseAnswer, applyPlan, planPrompt, storyPrompt, syncAll, syncList, sheetScript };
