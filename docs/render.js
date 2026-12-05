@@ -11,6 +11,7 @@ let K = 1; // logo scale for the current format
 export const FORMATS = {
   story: { label: 'Story', ratio: '9:16', h: 1920, top: 250, bottom: 340 },
   post:  { label: 'Post',  ratio: '4:5',  h: 1350, top: 90,  bottom: 110 },
+  reel:  { label: 'Reel',  ratio: '9:16', h: 1920, top: 220, bottom: 480 },
 };
 export function setFormat(name) {
   const f = FORMATS[name] || FORMATS.story;
@@ -27,6 +28,25 @@ export const BRAND = {
   gray: '#4C5156',      // Cool Gray 11C
   maroon: '#6F1D46',    // Pantone 222C
 };
+
+// Built-in looks. A look is the colour set a whole event uses.
+export const LOOKS = [
+  { id: 'tbz-classic', name: 'TBZ Classic', note: 'Navy, gold, white. Professional.', dark: true,
+    bg: '#002554', accent: '#BD9A5F', title: '#FFFFFF', nameColor: '#F3E3BC', scrim: '#002554' },
+  { id: 'tbz-light', name: 'TBZ Light', note: 'Light brand shades. Preschool / KG.', dark: false,
+    bg: '#EAF8F9', accent: '#1ECAD3', title: '#002554', nameColor: '#002554', scrim: '#F4FBFC' },
+  { id: 'nd-tbz', name: 'National Day: TBZ', note: 'TBZ layout, official maroon (check value).', dark: true,
+    bg: '#8A1538', accent: '#BD9A5F', title: '#FFFFFF', nameColor: '#F3E3BC', scrim: '#5E0E26' },
+  { id: 'nd-state', name: 'National Day: State', note: 'Committee guide colours (fill in from the guide).', dark: true,
+    bg: '#8A1538', accent: '#FFFFFF', title: '#FFFFFF', nameColor: '#FFFFFF', scrim: '#5E0E26' },
+];
+const hexRgb = (h) => { const n = parseInt(String(h || '#002554').slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
+let P = null;
+export function setLook(look) {
+  const l = look || LOOKS[0];
+  P = { ...l, scrim: hexRgb(l.scrim || l.bg) };
+}
+setLook(LOOKS[0]);
 
 export const FONT = '"QF", "Geeza Pro", "SF Arabic", system-ui, -apple-system, sans-serif';
 
@@ -90,14 +110,14 @@ function drawLines(ctx, lines, x, y, size, lh, align, color, { alpha = 1, shadow
   ctx.direction = rtl ? 'rtl' : 'ltr';
   ctx.textBaseline = 'alphabetic';
   if ('letterSpacing' in ctx) ctx.letterSpacing = tracking + 'px';
-  if (shadow) { ctx.shadowColor = 'rgba(0,15,40,0.45)'; ctx.shadowBlur = 18; ctx.shadowOffsetY = 2; }
+  if (shadow && P.dark) { ctx.shadowColor = 'rgba(0,15,40,0.45)'; ctx.shadowBlur = 18; ctx.shadowOffsetY = 2; }
   let yy = y;
   for (const l of lines) { yy += lh; ctx.fillText(l, x, yy - (lh - size) * 0.35); }
   ctx.restore();
   return yy;
 }
 
-function rule(ctx, x1, x2, y, color = BRAND.gold, w = 3, alpha = 1) {
+function rule(ctx, x1, x2, y, color = P.accent, w = 3, alpha = 1) {
   ctx.save(); ctx.globalAlpha *= alpha; ctx.strokeStyle = color; ctx.lineWidth = w;
   ctx.beginPath(); ctx.moveTo(x1, y); ctx.lineTo(x2, y); ctx.stroke(); ctx.restore();
 }
@@ -108,10 +128,11 @@ function vGradient(ctx, y0, y1, c0, c1, cMid = null) {
   ctx.fillStyle = g; ctx.fillRect(0, Math.min(y0, y1), W, Math.abs(y1 - y0));
 }
 
-const navyA = (a) => `rgba(0,37,84,${a})`;
+const navyA = (a) => `rgba(${P.scrim[0]},${P.scrim[1]},${P.scrim[2]},${a})`;
+const logoBig = (assets) => (P.dark ? assets.discWhiteText : assets.color);
 
 // Brand element: outline triangles + circle (TBZ graphic device), gold line art.
-function brandPattern(ctx, cx, cy, size, alpha = 0.35, color = BRAND.gold) {
+function brandPattern(ctx, cx, cy, size, alpha = 0.35, color = P.accent) {
   ctx.save();
   ctx.globalAlpha *= alpha; ctx.strokeStyle = color; ctx.lineWidth = 2.5;
   const tri = (x, y, s) => { ctx.beginPath(); ctx.moveTo(x, y - s); ctx.lineTo(x + s * 0.87, y + s * 0.5); ctx.lineTo(x - s * 0.87, y + s * 0.5); ctx.closePath(); ctx.stroke(); };
@@ -148,7 +169,7 @@ function logoBug(ctx, assets, a) {
 function handleLine(ctx, s, a) {
   if (!s.showHandle || !s.handle) return;
   setFont(ctx, 500, 30);
-  drawLines(ctx, [s.handle], W / 2, SAFE_BOTTOM + 40 * K, 30, 40, 'center', BRAND.paleGold, { alpha: a * 0.9, weight: 500 });
+  drawLines(ctx, [s.handle], W / 2, SAFE_BOTTOM + 40 * K, 30, 40, 'center', P.nameColor, { alpha: a * 0.9, weight: 500 });
 }
 
 // Two-column bilingual block (EN left, AR right) or single column.
@@ -173,7 +194,7 @@ function bilingualBlock(ctx, s, items, bottomY, a) {
   rows.forEach((r, i) => {
     const ai = a(i);
     const dy = (1 - ai) * 24;
-    if (r.rule) { rule(ctx, L, L + (R - L) * ai, y + r.h / 2, BRAND.gold, 3); y += r.h; return; }
+    if (r.rule) { rule(ctx, L, L + (R - L) * ai, y + r.h / 2, P.accent, 3); y += r.h; return; }
     const { it, en, ar } = r;
     if (both) {
       if (en) drawLines(ctx, en.lines, L, y + dy, en.size, r.lhEN, 'left', it.color, { alpha: ai, tracking: it.tracking || 0, weight: it.weight });
@@ -231,14 +252,14 @@ T.cover = (ctx, s, t, assets, hasMedia) => {
   }
   const a0 = anim(t, 0.1);
   const lh = 330 * K;
-  const lw = assets.discWhiteText ? assets.discWhiteText.width * lh / assets.discWhiteText.height : 0;
-  drawImageFit(ctx, assets.discWhiteText, (W - lw) / 2, SAFE_TOP - 10 * K + (1 - a0) * -20, lh, a0);
+  const lw = logoBig(assets) ? logoBig(assets).width * lh / logoBig(assets).height : 0;
+  drawImageFit(ctx, logoBig(assets), (W - lw) / 2, SAFE_TOP - 10 * K + (1 - a0) * -20, lh, a0);
 
   const items = [
-    { en: (s.kickerEN || '').toUpperCase(), ar: s.kickerAR, weight: 600, size: 32, color: BRAND.gold, tracking: 4, maxLines: 1, after: 22 },
-    { en: s.titleEN, ar: s.titleAR, weight: 700, size: 78, color: BRAND.white, maxLines: 3, minSize: 52, after: 4 },
+    { en: (s.kickerEN || '').toUpperCase(), ar: s.kickerAR, weight: 600, size: 32, color: P.accent, tracking: 4, maxLines: 1, after: 22 },
+    { en: s.titleEN, ar: s.titleAR, weight: 700, size: 78, color: P.title, maxLines: 3, minSize: 52, after: 4 },
     { rule: true, gap: 56 },
-    { en: s.subEN, ar: s.subAR, weight: 500, size: 36, color: BRAND.paleGold, maxLines: 2, after: 0 },
+    { en: s.subEN, ar: s.subAR, weight: 500, size: 36, color: P.nameColor, maxLines: 2, after: 0 },
   ].filter((it) => it.rule || it.en || it.ar);
   const maxW = W - 180;
   const h = measureStacked(ctx, s, items, maxW);
@@ -251,9 +272,9 @@ T.speaker = (ctx, s, t, assets, hasMedia) => {
   if (hasMedia) vGradient(ctx, H * 0.52, H, navyA(0), navyA(0.95), navyA(0.7));
   logoBug(ctx, assets, anim(t, 0.1));
   bilingualBlock(ctx, s, [
-    { en: s.nameEN, ar: s.nameAR, weight: 700, size: 56, color: BRAND.paleGold, maxLines: 2, minSize: 40, after: 0 },
+    { en: s.nameEN, ar: s.nameAR, weight: 700, size: 56, color: P.nameColor, maxLines: 2, minSize: 40, after: 0 },
     { rule: true, gap: 46 },
-    { en: s.roleEN, ar: s.roleAR, weight: 500, size: 34, color: BRAND.white, maxLines: 3, minSize: 26, after: 0 },
+    { en: s.roleEN, ar: s.roleAR, weight: 500, size: 34, color: P.title, maxLines: 3, minSize: 26, after: 0 },
   ], SAFE_BOTTOM, (i) => anim(t, 0.3 + i * 0.18));
   handleLine(ctx, s, anim(t, 0.9));
 };
@@ -267,11 +288,11 @@ T.caption = (ctx, s, t, assets, hasMedia) => {
   const blocks = [];
   if (s.kickerEN || s.kickerAR) {
     const k = lang === 'ar' ? s.kickerAR || s.kickerEN : (s.kickerEN || '').toUpperCase() || s.kickerAR;
-    blocks.push({ text: k, weight: 600, size: 30, color: BRAND.gold, rtl: isArabic(k), tracking: isArabic(k) ? 0 : 3, maxLines: 1, after: 18 });
+    blocks.push({ text: k, weight: 600, size: 30, color: P.accent, rtl: isArabic(k), tracking: isArabic(k) ? 0 : 3, maxLines: 1, after: 18 });
     blocks.push({ rule: true });
   }
-  if (lang !== 'en' && s.textAR) blocks.push({ text: s.textAR, weight: 600, size: 50, color: BRAND.white, rtl: true, maxLines: 4, after: 16 });
-  if (lang !== 'ar' && s.textEN) blocks.push({ text: s.textEN, weight: 500, size: 46, color: BRAND.white, rtl: false, maxLines: 4, after: 0 });
+  if (lang !== 'en' && s.textAR) blocks.push({ text: s.textAR, weight: 600, size: 50, color: P.title, rtl: true, maxLines: 4, after: 16 });
+  if (lang !== 'ar' && s.textEN) blocks.push({ text: s.textEN, weight: 500, size: 46, color: P.title, rtl: false, maxLines: 4, after: 0 });
   const laid = blocks.map((b) => {
     if (b.rule) return { ...b, h: 34 };
     const f = fitLines(ctx, b.text, b.weight, b.size, maxW, b.maxLines, 30);
@@ -281,7 +302,7 @@ T.caption = (ctx, s, t, assets, hasMedia) => {
   let y = SAFE_BOTTOM - laid.reduce((t2, b) => t2 + b.h, 0);
   laid.forEach((b, i) => {
     const ai = anim(t, 0.3 + i * 0.15); const dy = (1 - ai) * 24;
-    if (b.rule) { rule(ctx, b.rtl ? R - 120 * ai : L, b.rtl ? R : L + 120 * ai, y + 12, BRAND.gold, 3); y += b.h; return; }
+    if (b.rule) { rule(ctx, b.rtl ? R - 120 * ai : L, b.rtl ? R : L + 120 * ai, y + 12, P.accent, 3); y += b.h; return; }
     drawLines(ctx, b.f.lines, b.rtl ? R : L, y + dy, b.f.size, b.lh, b.rtl ? 'right' : 'left', b.color, { alpha: ai, rtl: b.rtl, tracking: b.tracking || 0, weight: b.weight });
     y += b.h;
   });
@@ -292,10 +313,10 @@ T.quote = (ctx, s, t, assets, hasMedia) => {
   if (hasMedia) vGradient(ctx, H * 0.36, H, navyA(0), navyA(0.55));
   logoBug(ctx, assets, anim(t, 0.1));
   const items = [
-    { en: s.textEN, ar: s.textAR, weight: 700, size: 54, color: BRAND.paleGold, maxLines: 5, minSize: 36, after: 10 },
+    { en: s.textEN, ar: s.textAR, weight: 700, size: 54, color: P.nameColor, maxLines: 5, minSize: 36, after: 10 },
     { rule: true, gap: 44 },
-    { en: s.nameEN, ar: s.nameAR, weight: 600, size: 32, color: BRAND.white, maxLines: 1, after: 2 },
-    { en: s.roleEN, ar: s.roleAR, weight: 400, size: 28, color: BRAND.gold, maxLines: 2, after: 0 },
+    { en: s.nameEN, ar: s.nameAR, weight: 600, size: 32, color: P.title, maxLines: 1, after: 2 },
+    { en: s.roleEN, ar: s.roleAR, weight: 400, size: 28, color: P.accent, maxLines: 2, after: 0 },
   ].filter((it) => it.rule || it.en || it.ar);
   const maxW = W - 260;
   const h = measureStacked(ctx, s, items, maxW);
@@ -304,29 +325,29 @@ T.quote = (ctx, s, t, assets, hasMedia) => {
   ctx.save(); ctx.globalAlpha *= a;
   ctx.fillStyle = navyA(0.9);
   roundRect(ctx, 70, boxY + (1 - a) * 30, W - 140, boxH, 28); ctx.fill();
-  ctx.strokeStyle = BRAND.gold; ctx.lineWidth = 2; ctx.globalAlpha *= 0.6;
+  ctx.strokeStyle = P.accent; ctx.lineWidth = 2; ctx.globalAlpha *= 0.6;
   roundRect(ctx, 86, boxY + 16 + (1 - a) * 30, W - 172, boxH - 32, 20); ctx.stroke();
   ctx.restore();
   setFont(ctx, 700, 150);
-  drawLines(ctx, ['“'], W / 2, boxY - 40, 150, 150, 'center', BRAND.gold, { alpha: a, shadow: false });
+  drawLines(ctx, ['“'], W / 2, boxY - 40, 150, 150, 'center', P.accent, { alpha: a, shadow: false });
   stackedCentered(ctx, s, items, boxY + 95, maxW, (i) => anim(t, 0.45 + i * 0.15));
   handleLine(ctx, s, anim(t, 0.9));
 };
 
 T.card = (ctx, s, t, assets, hasMedia) => {
   // navy card; media (if any) shows faintly through
-  ctx.fillStyle = hasMedia ? navyA(0.86) : BRAND.navy; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = hasMedia ? navyA(0.86) : P.bg; ctx.fillRect(0, 0, W, H);
   brandPattern(ctx, W - 60, H * 0.22, 260 * K, 0.22 * anim(t, 0.2));
   brandPattern(ctx, 80, H - 260 * K, 200 * K, 0.18 * anim(t, 0.3));
   const a0 = anim(t, 0.1);
   const lh = 300 * K;
-  const lw = assets.discWhiteText ? assets.discWhiteText.width * lh / assets.discWhiteText.height : 0;
-  drawImageFit(ctx, assets.discWhiteText, (W - lw) / 2, SAFE_TOP + 20 * K, lh, a0);
+  const lw = logoBig(assets) ? logoBig(assets).width * lh / logoBig(assets).height : 0;
+  drawImageFit(ctx, logoBig(assets), (W - lw) / 2, SAFE_TOP + 20 * K, lh, a0);
   const items = [
-    { en: (s.kickerEN || '').toUpperCase(), ar: s.kickerAR, weight: 600, size: 32, color: BRAND.gold, tracking: 4, maxLines: 1, after: 24 },
-    { en: s.titleEN, ar: s.titleAR, weight: 700, size: 74, color: BRAND.white, maxLines: 4, minSize: 48, after: 4 },
+    { en: (s.kickerEN || '').toUpperCase(), ar: s.kickerAR, weight: 600, size: 32, color: P.accent, tracking: 4, maxLines: 1, after: 24 },
+    { en: s.titleEN, ar: s.titleAR, weight: 700, size: 74, color: P.title, maxLines: 4, minSize: 48, after: 4 },
     { rule: true, gap: 56 },
-    { en: s.textEN || s.subEN, ar: s.textAR || s.subAR, weight: 500, size: 38, color: BRAND.paleGold, maxLines: 5, minSize: 28, after: 0 },
+    { en: s.textEN || s.subEN, ar: s.textAR || s.subAR, weight: 500, size: 38, color: P.nameColor, maxLines: 5, minSize: 28, after: 0 },
   ].filter((it) => it.rule || it.en || it.ar);
   const maxW = W - 200;
   const h = measureStacked(ctx, s, items, maxW);
@@ -350,10 +371,11 @@ function roundRect(ctx, x, y, w, h, r) {
 // slide: { template, lang, ...texts, view }  media: <img>|<video>|null  t: seconds or null (still)
 export function renderFrame(ctx, slide, media, assets, t = null, { safeGuides = false } = {}) {
   setFormat(slide.format);
+  setLook(slide.look);
   if (ctx.canvas.height !== H) ctx.canvas.height = H;
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.fillStyle = BRAND.navy; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = P.bg; ctx.fillRect(0, 0, W, H);
   const hasMedia = drawMedia(ctx, media, slide.view);
   (T[slide.template] || T.caption)(ctx, slide, t, assets, hasMedia);
   if (safeGuides) {

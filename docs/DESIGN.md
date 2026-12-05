@@ -52,6 +52,21 @@ The list follows the programme order (time slot).
 - **+ Unplanned story** inherits the event's name, date and look. Choose Coverage or Speaker, film, and get the text from ChatGPT with one paste (the prompt already includes the event context).
 - Then preview, Make, Send to Instagram (share sheet), copy caption. The story is marked done.
 
+## Story kinds
+- **Coverage** (default): footage of the event, bilingual captions on screen, no name card.
+  Optional **people in this clip**: tag who is speaking (name + position, AR + EN). Not shown as a name card,
+  but each name and title must be **confirmed** in both languages before the story can be made.
+- **Speaker**: the person talks to camera; name card with name and position. Usually an Instagram **Reel**.
+- Confirmed speakers stay confirmed for that event.
+
+## Looks (per event)
+A gallery of looks to pick from when creating an event; new looks can be made by copying one and changing colours.
+- **TBZ Classic**: navy, gold, white. Professional (e.g. Grade 5 promotion).
+- **TBZ Light**: lighter brand shades, light background, navy text (e.g. preschool / KG).
+- **National Day: TBZ**: TBZ layout and QF font, official Qatar maroon (not the TBZ maroon), committee slogan.
+- **National Day: State**: follows the National Day committee's own brand guide (colours, slogan).
+  The official maroon value is a placeholder until checked against the committee guide.
+
 ## Subtitles (phase 2)
 - **Transcribe** button with language: Auto-detect / Arabic / English.
 - Model per clip: **Fast** (~80 MB once, about real time) or **Accurate** (~250 MB once, slower, better Arabic).
@@ -62,7 +77,7 @@ The list follows the programme order (time slot).
 - Burned into the exported video.
 
 ## Platforms (phase 3)
-One central list of platform sizes, durations and safe zones. Capture framing and templates read from it,
+Instagram Story (9:16), Post (4:5) and Reel (9:16) are in phase 1. One central list of platform sizes, durations and safe zones. Capture framing and templates read from it,
 so adding TikTok / YouTube Shorts / X is a data change, not a rebuild.
 
 ## Phases
