@@ -559,28 +559,45 @@ const TEXT_FIELDS = {
   plain: [],
 };
 
-// iPhone Safari only decodes a video after play() and only if the element is in the page.
-async function openVideo(url) {
-  const el = document.createElement('video');
-  el.muted = true; el.playsInline = true; el.preload = 'auto';
-  el.setAttribute('playsinline', ''); el.setAttribute('muted', '');
-  el.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none';
-  document.body.appendChild(el);
-  el.src = url;
-  const wait = (ev, ms, msg) => new Promise((res, rej) => {
-    const tm = setTimeout(() => rej(new Error(msg)), ms);
-    el.addEventListener(ev, () => { clearTimeout(tm); res(); }, { once: true });
-    el.addEventListener('error', () => { clearTimeout(tm); rej(new Error('This video format could not be opened')); }, { once: true });
+// Opening a video on iPhone: Safari loads a video only when it is in the page and visible,
+// and play() can stay pending forever, so every step has a time limit, and a tap on the
+// video (a real user gesture) is offered as a fallback. Each step is logged on screen.
+function openVideo(url, box, log) {
+  return new Promise((resolve, reject) => {
+    const el = document.createElement('video');
+    el.muted = true; el.defaultMuted = true; el.playsInline = true; el.preload = 'auto';
+    el.setAttribute('playsinline', ''); el.setAttribute('webkit-playsinline', ''); el.setAttribute('muted', '');
+    el.style.cssText = 'width:140px;max-height:250px;border-radius:10px;display:block;margin:8px auto;background:#000';
+    box.innerHTML = ''; box.appendChild(el);
+    const t0 = performance.now();
+    const note = (m) => log(`${((performance.now() - t0) / 1000).toFixed(1)}s ${m}`);
+    let done = false;
+    const finish = (err) => {
+      if (done) return; done = true; clearInterval(poll); clearTimeout(giveUp);
+      if (err) { el.remove(); reject(err); return; }
+      el.pause();
+      // Keep it in the page (iPhone stops decoding detached videos), out of sight.
+      el.style.cssText = 'position:fixed;left:0;bottom:0;width:4px;height:4px;opacity:0.01;pointer-events:none;z-index:-1';
+      document.body.appendChild(el);
+      resolve(el);
+    };
+    ['loadstart', 'loadedmetadata', 'loadeddata', 'canplay', 'playing', 'stalled', 'suspend'].forEach((e) => el.addEventListener(e, () => note(e)));
+    el.addEventListener('error', () => finish(new Error('This video format could not be opened (' + (el.error?.code || '?') + ')')));
+    const tryPlay = (why) => {
+      note('play (' + why + ')');
+      try { const p = el.play(); p?.then(() => note('play ok'), (e) => note('play refused: ' + e.name)); } catch (e) { note('play error ' + e.name); }
+    };
+    // Tapping the video is a user gesture, which iPhone always allows.
+    el.addEventListener('click', () => tryPlay('tap'));
+    // Ready once a frame can be drawn.
+    const poll = setInterval(() => {
+      if (el.readyState >= 2 && el.videoWidth) { note(`ready ${el.videoWidth}x${el.videoHeight}, ${el.duration.toFixed(1)} s`); finish(); }
+    }, 150);
+    const giveUp = setTimeout(() => finish(new Error('The video did not open')), 60000);
+    el.src = url; el.load();
+    setTimeout(() => { if (!done && el.readyState < 2) tryPlay('auto'); }, 600);
+    setTimeout(() => { if (!done) { log('Not open yet. Tap the small video above to open it.'); } }, 4000);
   });
-  try {
-    if (el.readyState < 1) await wait('loadedmetadata', 30000, 'The video took too long to open');
-    try { await el.play(); } catch { /* still fine for drawing on most phones */ }
-    el.pause();
-    if (el.readyState < 2) await wait('loadeddata', 15000, 'The video took too long to open');
-    el.currentTime = 0.05;
-    await wait('seeked', 8000, 'The video could not be read').catch(() => {});
-    return el;
-  } catch (e) { el.remove(); throw e; }
 }
 
 function storyView(id, sid) {
@@ -597,7 +614,7 @@ function storyView(id, sid) {
     ${st.shot ? `<div class="shot"><b>Film:</b> ${esc(st.shot)}</div>` : ''}
     ${st.status === 'done' ? '<div class="hint">✓ Posted. You can still change it and make it again.</div>' : ''}
     <div id="pick">${fileInputs}<div class="hint">No photo? Skip this and the story is made as a coloured card.</div></div>
-    <div class="status" id="loading" hidden><span class="spinner"></span><span id="loadingText">Opening the video…</span></div>
+    <div class="status" id="loading" hidden><span class="spinner"></span><span id="loadingText">Opening the video…</span><div id="vbox"></div><div class="hint" id="vlog" style="white-space:pre-line;text-align:left"></div></div>
     <div class="stage-wrap"><canvas id="stage" width="1080" height="1920"></canvas>
       <div class="stage-tools">
         <button class="btn" id="play" hidden style="flex:0 0 auto;min-height:40px">▶︎ Play</button>
@@ -753,19 +770,22 @@ function storyView(id, sid) {
     const old = mediaFor.get(st.id);
     if (old) { URL.revokeObjectURL(old.url); if (old.kind === 'video') old.el.remove(); mediaFor.delete(st.id); }
     const url = URL.createObjectURL(file);
-    $('#pick', v).hidden = true; $('#loading', v).hidden = false;
+    $('#pick', v).hidden = true; $('#loading', v).hidden = false; $('#loading .spinner', v).hidden = false; $('#vlog', v).textContent = '';
     $('#loadingText', v).textContent = file.type.startsWith('video/') ? `Opening the video (${(file.size / 1048576).toFixed(0)} MB)…` : 'Opening the photo…';
     try {
       if (file.type.startsWith('video/') || /\.(mov|mp4|m4v)$/i.test(file.name)) {
-        const el = await openVideo(url);
+        $('#vlog', v).textContent = `${file.type || 'no type'} · ${file.name}`;
+        const el = await openVideo(url, $('#vbox', v), (m) => { $('#vlog', v).textContent += '\n' + m; });
         mediaFor.set(st.id, { kind: 'video', el, url, duration: el.duration, trim: { start: 0, end: Math.min(el.duration, 60) } });
       } else {
         const img = await loadImg(url); if (!img) throw new Error('Could not open this photo');
         mediaFor.set(st.id, { kind: 'image', el: img, url });
       }
     } catch (err) {
-      URL.revokeObjectURL(url); $('#loading', v).hidden = true; showSource();
-      toast(err.message + '. Try again, or use “Make text overlay only” under More options.', 6000); return;
+      URL.revokeObjectURL(url); showSource();
+      // Keep the step log on screen so it can be reported.
+      $('#loading .spinner', v).hidden = true;
+      $('#loadingText', v).textContent = err.message + '. Try again, or use “Make text overlay only” under More options.'; return;
     }
     $('#loading', v).hidden = true;
     if (st.template === 'card') { st.template = st.kind === 'speaker' ? 'speaker' : 'caption'; layouts(); fields(); }
