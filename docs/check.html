@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TBZ Story Studio · Phone check</title>
+<style>
+  body { margin: 0; padding: 16px; background: #002554; color: #fff; font: 16px/1.45 -apple-system, system-ui, sans-serif; max-width: 640px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 4px 0 4px; } p { color: #c9d3e3; margin: 6px 0; }
+  .step { background: #0b3168; border-radius: 14px; padding: 14px; margin: 14px 0; }
+  .step h2 { font-size: 16px; margin: 0 0 6px; color: #F3E3BC; }
+  button, label.btn { display: block; width: 100%; min-height: 48px; margin: 8px 0; border: 0; border-radius: 12px; background: #BD9A5F; color: #002554; font: inherit; font-weight: 700; text-align: center; padding: 12px; }
+  button.alt { background: #16407e; color: #fff; }
+  .log { font: 13px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; color: #e6ecf5; }
+  .ok { color: #7ee2a8; } .bad { color: #ff9aa8; }
+  video, img { max-width: 100%; max-height: 40vh; border-radius: 10px; display: block; margin: 8px auto; }
+  canvas { display: none; }
+</style>
+</head>
+<body>
+<h1>Phone check</h1>
+<p>Tests the four things the app depends on. Takes about a minute. Then tap <b>Copy results</b> and send them to Claude.</p>
+
+<div class="step"><h2>1 · What this phone supports</h2><div class="log" id="env"></div></div>
+
+<div class="step">
+  <h2>2 · Open a short video</h2>
+  <p>Pick any clip with sound (a few seconds is enough).</p>
+  <label class="btn">Choose a video<input type="file" id="vid" accept="video/*" hidden></label>
+  <div class="log" id="vidLog"></div>
+</div>
+
+<div class="step">
+  <h2>3 · Record a 5-second story with text on top</h2>
+  <button id="rec" disabled>Record test story</button>
+  <div class="log" id="recLog"></div>
+  <div id="recOut"></div>
+</div>
+
+<div class="step">
+  <h2>4 · Share to Instagram</h2>
+  <p>Tap a button, pick <b>Instagram</b> in the share sheet, then <b>Story</b>. Don't post: just check it opens, then come back and answer.</p>
+  <button id="shareImg">Share test photo</button>
+  <button id="shareVid" disabled>Share test video</button>
+  <div class="log" id="shareLog"></div>
+  <p>Did Instagram open the story editor with it?</p>
+  <button class="alt" data-ans="photo: yes">Photo worked</button>
+  <button class="alt" data-ans="video: yes">Video worked</button>
+  <button class="alt" data-ans="instagram not in share sheet">Instagram wasn't in the list</button>
+  <button class="alt" data-ans="instagram opened but failed">Instagram opened but failed</button>
+</div>
+
+<div class="step">
+  <h2>Results</h2>
+  <div class="log" id="all"></div>
+  <button id="copy">Copy results</button>
+</div>
+
+<canvas id="c" width="1080" height="1920"></canvas>
+<script>
+{
+  const $ = (s) => document.querySelector(s);
+  const lines = [];
+  const log = (el, msg, ok) => { lines.push(msg); const d = document.createElement('div'); if (ok === true) d.className = 'ok'; if (ok === false) d.className = 'bad'; d.textContent = (ok === true ? '✓ ' : ok === false ? '✗ ' : '· ') + msg; $(el).appendChild(d); $('#all').textContent = lines.join('\n'); };
+  const c = $('#c'), ctx = c.getContext('2d');
+  let video = null, videoFile = null, imgFile = null;
+
+  // 1. capabilities
+  const mimes = ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4', 'video/webm'];
+  const rec = window.MediaRecorder ? mimes.find((m) => MediaRecorder.isTypeSupported(m)) : null;
+  log('#env', 'Browser: ' + navigator.userAgent.replace(/^Mozilla\/5.0 /, ''));
+  log('#env', 'Opened from Home Screen: ' + (navigator.standalone || matchMedia('(display-mode: standalone)').matches ? 'yes' : 'no'));
+  log('#env', 'Video recording: ' + (rec || 'not supported'), !!rec);
+  log('#env', 'Canvas to video: ' + (c.captureStream ? 'yes' : 'no'), !!c.captureStream);
+  log('#env', 'Audio processing: ' + ((window.AudioContext || window.webkitAudioContext) ? 'yes' : 'no'), !!(window.AudioContext || window.webkitAudioContext));
+  const probe = new File([new Blob(['x'], { type: 'image/jpeg' })], 'probe.jpg', { type: 'image/jpeg' });
+  const canShare = !!(navigator.canShare && navigator.canShare({ files: [probe] }));
+  log('#env', 'Share files: ' + (canShare ? 'yes' : 'no'), canShare);
+
+  function drawFrame(src, t) {
+    ctx.fillStyle = '#002554'; ctx.fillRect(0, 0, 1080, 1920);
+    if (src) { const w = src.videoWidth || 1080, h = src.videoHeight || 1920, s = Math.max(1080 / w, 1920 / h); ctx.drawImage(src, (1080 - w * s) / 2, (1920 - h * s) / 2, w * s, h * s); }
+    const g = ctx.createLinearGradient(0, 1100, 0, 1920); g.addColorStop(0, 'rgba(0,37,84,0)'); g.addColorStop(1, 'rgba(0,37,84,.95)'); ctx.fillStyle = g; ctx.fillRect(0, 1100, 1080, 820);
+    ctx.fillStyle = '#F3E3BC'; ctx.font = '700 64px -apple-system, system-ui, sans-serif'; ctx.fillText('TBZ phone check', 90, 1440);
+    ctx.strokeStyle = '#BD9A5F'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(90, 1480); ctx.lineTo(990, 1480); ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.font = '500 40px -apple-system, system-ui, sans-serif'; ctx.fillText(t == null ? 'Test photo' : 'Test video · ' + t.toFixed(1) + ' s', 90, 1550);
+    ctx.textAlign = 'right'; ctx.direction = 'rtl'; ctx.fillText('اختبار الهاتف', 990, 1640); ctx.textAlign = 'left'; ctx.direction = 'ltr';
+  }
+
+  // test photo is ready at load
+  drawFrame(null, null);
+  c.toBlob((b) => { imgFile = new File([b], 'tbz-check.jpg', { type: 'image/jpeg' }); }, 'image/jpeg', 0.92);
+
+  // 2. open video
+  $('#vid').addEventListener('change', async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    $('#vidLog').textContent = '';
+    video = document.createElement('video'); video.playsInline = true; video.setAttribute('playsinline', ''); video.src = URL.createObjectURL(f);
+    try {
+      await new Promise((res, rej) => { video.onloadeddata = res; video.onerror = () => rej(new Error('cannot decode')); });
+      log('#vidLog', `Video opened: ${video.videoWidth}×${video.videoHeight}, ${video.duration.toFixed(1)} s, ${(f.size / 1e6).toFixed(1)} MB, ${f.type || 'unknown type'}`, true);
+      $('#rec').disabled = false;
+    } catch (err) { log('#vidLog', 'Video could not be opened: ' + err.message, false); }
+  });
+
+  // 3. record
+  $('#rec').addEventListener('click', async () => {
+    $('#rec').disabled = true; $('#recOut').innerHTML = '';
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext; const ac = new AC(); await ac.resume();
+      if (!video._src) { video._src = ac.createMediaElementSource(video); }
+      const dest = ac.createMediaStreamDestination(); video._src.connect(dest);
+      const stream = new MediaStream([...c.captureStream(30).getVideoTracks(), ...dest.stream.getAudioTracks()]);
+      const r = new MediaRecorder(stream, { mimeType: rec, videoBitsPerSecond: 10e6 });
+      const chunks = []; r.ondataavailable = (ev) => ev.data.size && chunks.push(ev.data);
+      const done = new Promise((res) => (r.onstop = res));
+      video.currentTime = 0; video.muted = false; await video.play(); r.start(500);
+      const t0 = performance.now(), dur = Math.min(5, video.duration);
+      await new Promise((res) => { const tick = () => { const t = video.currentTime; drawFrame(video, t); $('#recLog').textContent = 'Recording… ' + t.toFixed(1) + ' s'; if (t >= dur || video.ended) return res(); requestAnimationFrame(tick); }; requestAnimationFrame(tick); });
+      video.pause(); r.stop(); await done;
+      const secs = ((performance.now() - t0) / 1000).toFixed(1);
+      const type = rec.split(';')[0]; const blob = new Blob(chunks, { type });
+      videoFile = new File([blob], 'tbz-check.' + (type === 'video/mp4' ? 'mp4' : 'webm'), { type });
+      $('#recLog').textContent = '';
+      log('#recLog', `Recorded ${type}, ${(blob.size / 1e6).toFixed(1)} MB in ${secs} s`, blob.size > 50000);
+      log('#recLog', 'Audio track captured: ' + (dest.stream.getAudioTracks().length ? 'yes' : 'no'), dest.stream.getAudioTracks().length > 0);
+      const v = document.createElement('video'); v.src = URL.createObjectURL(blob); v.controls = true; v.playsInline = true; $('#recOut').appendChild(v);
+      $('#recOut').insertAdjacentHTML('beforeend', '<p>Play it: is the text on top, and can you hear the sound?</p><button class="alt" data-ans="recording plays with sound">Plays, with sound</button><button class="alt" data-ans="recording plays, no sound">Plays, no sound</button><button class="alt" data-ans="recording does not play">Doesn\'t play</button>');
+      bindAnswers();
+      $('#shareVid').disabled = false;
+    } catch (err) { log('#recLog', 'Recording failed: ' + (err.message || err), false); }
+    $('#rec').disabled = false;
+  });
+
+  // 4. share
+  async function share(file, label) {
+    if (!file) return log('#shareLog', label + ': nothing to share yet', false);
+    if (!(navigator.canShare && navigator.canShare({ files: [file] }))) return log('#shareLog', label + ': this browser cannot share this file', false);
+    try { await navigator.share({ files: [file] }); log('#shareLog', label + ': share sheet completed', true); }
+    catch (e) { log('#shareLog', label + ': ' + (e.name === 'AbortError' ? 'share sheet closed without choosing' : 'share failed (' + e.message + ')'), e.name === 'AbortError' ? undefined : false); }
+  }
+  $('#shareImg').addEventListener('click', () => share(imgFile, 'Photo'));
+  $('#shareVid').addEventListener('click', () => share(videoFile, 'Video'));
+
+  function bindAnswers() { document.querySelectorAll('[data-ans]:not([data-b])').forEach((b) => { b.dataset.b = 1; b.addEventListener('click', () => log('#shareLog', 'You said: ' + b.dataset.ans)); }); }
+  bindAnswers();
+
+  $('#copy').addEventListener('click', async () => {
+    const text = 'TBZ phone check\n' + lines.join('\n');
+    try { await navigator.clipboard.writeText(text); $('#copy').textContent = 'Copied ✓ Paste it to Claude'; }
+    catch { $('#copy').textContent = 'Copy failed: select the results text and copy it'; }
+  });
+}
+</script>
+</body>
+</html>
