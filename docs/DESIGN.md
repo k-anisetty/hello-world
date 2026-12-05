@@ -62,6 +62,8 @@ In an event: Speakers & people › **From people lists** (search, filter by list
 - On failure (no internet, 20-second timeout, sign-in page, wrong key, missing tab), the copy on the phone stays in use. Home, People lists and the people picker say "Using the offline copy", with the date and reason, and offer Try again. It retries by itself when the connection comes back.
 - Before replacing a list: an empty download is rejected; a download under half the size of a list of 10+ is held back ("Use the new download anyway"). Each update records how many were added and removed (with names); rows with no name are counted and reported.
 - Privacy: anyone with the full link and key can read the lists. Keep it private; change the key and redeploy if it leaks. For student data, Google sign-in (needs school IT / Google Cloud setup) would be stronger.
+- A school-specific feed script (kept privately in the user's Drive, not in this repo) can read the real staff and student files, including Excel files, and send only name, position, grade, class, department and staff work contacts. It uses the same `?key=&sheet=` protocol and returns `{rows, count, skipped}`.
+- **Save a copy to Files** shares the lists as CSV (with a BOM so Excel shows Arabic) for a backup in the Files app. iPhone web apps can't keep a file location and read it again later, so the copy inside the app is the offline copy; a Files copy is restored with "Update from file".
 - Any other link that returns CSV or JSON also works, as one list. Lists from files still work and don't update by themselves.
 
 ## Animation (QF-style reference)

@@ -1013,9 +1013,27 @@ function parseSource(text) {
     if (j && j.error) throw new Error('The sheet says: ' + j.error);
     const body = Array.isArray(j) ? j : j.rows || j.people || j.values || j.data;
     if (!Array.isArray(body)) throw new Error(j && j.sheets ? 'Choose a tab. This sheet has: ' + j.sheets.join(', ') : 'No list found in the download');
-    return parseRows(Array.isArray(body[0]) ? body : rowsFromObjects(body));
+    const people = parseRows(Array.isArray(body[0]) ? body : rowsFromObjects(body));
+    if (j && typeof j.skipped === 'number') people.skipped = (people.skipped || 0) + j.skipped;
+    return people;
   }
   return parseDelimited(text);
+}
+// ---------- copies in the Files app ----------
+const CSV_HEAD = ['Name', 'Arabic name', 'Position', 'Arabic position', 'Grade', 'Section', 'Department', 'Email', 'Phone'];
+function listCSV(l) {
+  const q = (v) => (/[",\n]/.test(String(v ?? '')) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v ?? ''));
+  const rows = l.people.map((p) => [p.nameEN, p.nameAR, p.roleEN, p.roleAR, p.grade, p.section, p.dept, p.email, p.phone]);
+  return '\ufeff' + [CSV_HEAD, ...rows].map((r) => r.map(q).join(',')).join('\r\n'); // BOM so Excel shows Arabic
+}
+async function saveListsToFiles(lists) {
+  const day = new Date().toISOString().slice(0, 10);
+  const files = lists.map((l) => new File([listCSV(l)], `${l.name.replace(/[^\w\- ]+/g, '').trim() || 'list'} ${day}.csv`, { type: 'text/csv' }));
+  if (navigator.canShare?.({ files })) {
+    try { await navigator.share({ files }); return true; } catch (e) { if (e.name === 'AbortError') return false; }
+  }
+  for (const f of files) { const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
+  return true;
 }
 function whyFailed(err) {
   if (!navigator.onLine) return 'No internet connection';
@@ -1126,6 +1144,8 @@ function peopleView() {
         <div class="s">${l.people.length} people · ${state}</div></div><span class="chev">›</span></a>`;
     }).join('') || '<div class="hint">No lists yet.</div>'}</div>
     ${db.lists.some((l) => l.sourceUrl) ? '<button class="btn" id="syncNow" style="width:100%">Check for updates now</button>' : ''}
+    ${db.lists.length ? `<button class="btn" id="saveAll" style="width:100%;margin-top:8px">Save a copy to Files</button>
+      <div class="hint">The lists are already kept inside the app for offline use. This adds a backup in the Files app (choose “Save to Files”). To restore, open a list and use “Update from file”.</div>` : ''}
 
     <h3>Link to one source (recommended)</h3>
     <div class="field">
@@ -1165,6 +1185,7 @@ function peopleView() {
   $('#lfile', v).onchange = async (e) => { const f = e.target.files[0]; if (!f) return; try { add(await parseFile(f), f.name); } catch (err) { toast(err.message, 6000); } };
   $('#lpaste', v).onclick = () => { $('#ltext', v).hidden = $('#lpasteGo', v).hidden = false; $('#ltext', v).focus(); };
   $('#lpasteGo', v).onclick = () => { try { add(parseDelimited($('#ltext', v).value), 'pasted'); } catch (err) { toast(err.message, 6000); } };
+  if ($('#saveAll', v)) $('#saveAll', v).onclick = async () => { if (await saveListsToFiles(db.lists)) { db.prefs.filesCopy = Date.now(); save(); } };
   if ($('#syncNow', v)) $('#syncNow', v).onclick = async (e) => { e.target.disabled = true; e.target.textContent = 'Checking…'; await syncAll(true); toast(db.lists.some((l) => l.sourceUrl && l.error) ? 'Some lists failed: using the offline copy' : 'All lists up to date ✓'); route(); };
   $('#copyScript', v).onclick = async (e) => {
     const text = sheetScript(sheetKey());
@@ -1227,7 +1248,7 @@ function listView(id) {
       </div>` : `
     <div class="hint">${l.people.length} people · updated ${fmtDate(l.updated)} from ${esc(l.source || '—')}</div>
     ${l.error ? `<div class="verify"><div class="label">Last update failed</div><div class="hint" style="margin:0">${esc(l.error)}. The list from ${fmtDate(l.updated)} is still used.</div></div>` : ''}`}
-    ${l.skipped ? `<div class="verify"><div class="hint" style="margin:0">${l.skipped} row(s) in the source have no name and were left out. Fill in their Name to include them.</div></div>` : ''}
+    ${l.skipped ? `<div class="verify"><div class="hint" style="margin:0">${l.skipped} row(s) in the source were left out: no name, or not a person (e.g. a room or extension). If someone is missing, check their Name cell.</div></div>` : ''}
     ${l.change && (l.change.added || l.change.removed) ? `<div class="hint">Last change (${fmtWhen(l.change.at)}): ${l.change.added} added, ${l.change.removed} removed${l.change.removedNames?.length ? ': ' + esc(l.change.removedNames.join(', ')) + (l.change.removed > l.change.removedNames.length ? '…' : '') : ''}.</div>` : ''}
     <details class="more"><summary>${l.sourceUrl ? 'Source and manual update' : 'Update or link'}</summary><div class="in">
     <div class="field"><div class="label">Link (CSV, JSON or Google Sheet script)</div><input type="url" id="srcEdit" value="${esc(l.sourceUrl || '')}" placeholder="https://…">
@@ -1241,7 +1262,8 @@ function listView(id) {
     <h3>People</h3>
     <input type="text" id="q" placeholder="Search">
     <div class="list" id="ppl" style="margin-top:8px"></div>
-    <button class="btn danger" id="del" style="width:100%;margin-top:20px">Delete this list</button>`);
+    <button class="btn" id="saveOne" style="width:100%;margin-top:20px">Save a copy to Files</button>
+    <button class="btn danger" id="del" style="width:100%;margin-top:10px">Delete this list</button>`);
   bind(v, l);
   const render = () => {
     const q = $('#q', v).value.trim().toLowerCase();
@@ -1274,6 +1296,7 @@ function listView(id) {
     toast(l.error ? 'Linked, but the download failed: ' + l.error : `Linked: ${l.people.length} people ✓`, 6000); route();
   };
   if ($('#unlink', v)) $('#unlink', v).onclick = () => { l.sourceUrl = ''; l.error = ''; l.pending = null; save(); toast('Unlinked. The copy stays on this phone.'); route(); };
+  $('#saveOne', v).onclick = () => saveListsToFiles([l]);
   $('#del', v).onclick = () => { if (confirm('Delete this list from the phone?')) { db.lists = db.lists.filter((x) => x.id !== id); save(); go('#/people'); } };
 }
 
@@ -1865,4 +1888,4 @@ async function ensureElements() {
 })();
 
 // For automated checks.
-window.__tbz = { get db() { return db; }, get cur() { return cur; }, parseAnswer, applyPlan, planPrompt, storyPrompt, syncAll, syncList, sheetScript };
+window.__tbz = { get db() { return db; }, get cur() { return cur; }, parseAnswer, applyPlan, planPrompt, storyPrompt, syncAll, syncList, sheetScript, listCSV, parseDelimited, parseSource };
