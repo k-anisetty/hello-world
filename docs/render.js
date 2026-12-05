@@ -42,6 +42,7 @@ export const LOOKS = [
 ];
 const hexRgb = (h) => { const n = parseInt(String(h || '#002554').slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
 let P = null;
+let MEDIA = null, VIEW = null, FILTER_OK = null; // set per frame by renderFrame
 export function setLook(look) {
   const l = look || LOOKS[0];
   P = { ...l, scrim: hexRgb(l.scrim || l.bg) };
@@ -238,6 +239,71 @@ function measureStacked(ctx, s, items, maxW) {
   return h;
 }
 
+
+// ---------- panel animation (sleek: panel rises, lines fade up one by one, clean exit) ----------
+const easeQuint = (x) => 1 - Math.pow(1 - Math.min(Math.max(x, 0), 1), 5);
+// Exit factor: 1 while showing, falls to 0 over the last `dur` seconds of the clip.
+function exitK(s, t, dur = 0.45) {
+  if (t == null || !s.dur) return 1;
+  return easeQuint((s.dur - t) / dur);
+}
+// Thin guide lines framing the shot (vertical margins + one line under the panel).
+function guideLines(ctx, L, R, y, a) {
+  ctx.save(); ctx.globalAlpha *= 0.28 * a; ctx.strokeStyle = P.dark ? '#FFFFFF' : P.title; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(L, 0); ctx.lineTo(L, H); ctx.moveTo(R, 0); ctx.lineTo(R, H);
+  ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); ctx.restore();
+}
+// Translucent panel that grows upward from its bottom edge; blurs the footage behind it when the browser can.
+function panel(ctx, x, y, w, h, k) {
+  if (k <= 0) return;
+  const hh = h * k, top = y + h - hh;
+  ctx.save();
+  ctx.beginPath(); ctx.rect(x, top, w, hh); ctx.clip();
+  if (MEDIA && FILTER_OK) { ctx.filter = 'blur(28px)'; drawMedia(ctx, MEDIA, VIEW); ctx.filter = 'none'; }
+  ctx.fillStyle = P.dark ? navyA(0.62) : `rgba(255,255,255,0.72)`;
+  ctx.fillRect(x, top, w, hh);
+  ctx.restore();
+}
+// Lay out bilingual text: Arabic lines first (right-aligned), then English (left-aligned).
+function panelLines(ctx, s, specs, maxW) {
+  const lang = s.lang || 'both', out = [];
+  for (const sp of specs) {
+    const parts = [];
+    if (lang !== 'en' && sp.ar) parts.push({ text: sp.ar, rtl: true });
+    if (lang !== 'ar' && sp.en) parts.push({ text: sp.en, rtl: false });
+    for (const pt of parts) {
+      const size = pt.rtl ? sp.size * 1.05 : sp.size;
+      const f = fitLines(ctx, pt.text, sp.weight, size, maxW, sp.maxLines || 4, sp.minSize || 26);
+      const lh = f.size * (pt.rtl ? 1.45 : 1.28);
+      f.lines.forEach((ln, i) => out.push({ text: ln, rtl: pt.rtl, size: f.size, lh, weight: sp.weight, color: sp.color, center: sp.center, gapAfter: i === f.lines.length - 1 ? (sp.gap ?? 12) : 0 }));
+    }
+  }
+  return out;
+}
+function drawPanelText(ctx, lines, L, R, top, t, start, k) {
+  let y = top;
+  lines.forEach((ln, i) => {
+    const a = t == null ? 1 : easeQuint((t - start - i * 0.07) / 0.55);
+    const dy = (1 - a) * 22;
+    const x = ln.center ? (L + R) / 2 : ln.rtl ? R : L;
+    drawLines(ctx, [ln.text], x, y + dy, ln.size, ln.lh, ln.center ? 'center' : ln.rtl ? 'right' : 'left', ln.color, { alpha: a * k, rtl: ln.rtl, weight: ln.weight, shadow: false });
+    y += ln.lh + ln.gapAfter;
+  });
+}
+function panelTemplate(ctx, s, t, hasMedia, specs) {
+  const M = 64, L = M, R = W - M, pad = 46;
+  const k = exitK(s, t);
+  if (hasMedia) vGradient(ctx, H * 0.42, H, navyA(0), navyA(0.9 * k), navyA(0.5 * k));
+  const lines = panelLines(ctx, s, specs, R - L - pad * 2);
+  if (!lines.length) return;
+  const textH = lines.reduce((a, l) => a + l.lh + l.gapAfter, 0) - lines[lines.length - 1].gapAfter;
+  const h = textH + pad * 2 - 10, bottom = SAFE_BOTTOM - 10, y = bottom - h;
+  guideLines(ctx, L, R, bottom + 28, (t == null ? 1 : easeQuint((t - 0.05) / 0.8)) * k);
+  panel(ctx, L, y, R - L, h, (t == null ? 1 : easeQuint((t - 0.12) / 0.6)) * k);
+  drawPanelText(ctx, lines, L + pad, R - pad, y + pad - 14, t, 0.42, k);
+  handleLine(ctx, s, anim(t, 0.9) * k);
+}
+
 // ---------- templates ----------
 const T = {};
 
@@ -262,42 +328,18 @@ T.cover = (ctx, s, t, assets, hasMedia) => {
 };
 
 T.speaker = (ctx, s, t, assets, hasMedia) => {
-  if (hasMedia) vGradient(ctx, H * 0.52, H, navyA(0), navyA(0.95), navyA(0.7));
-  bilingualBlock(ctx, s, [
-    { en: s.nameEN, ar: s.nameAR, weight: 700, size: 56, color: P.nameColor, maxLines: 2, minSize: 40, after: 0 },
-    { rule: true, gap: 46 },
-    { en: s.roleEN, ar: s.roleAR, weight: 500, size: 34, color: P.title, maxLines: 3, minSize: 26, after: 0 },
-  ], SAFE_BOTTOM, (i) => anim(t, 0.3 + i * 0.18));
-  handleLine(ctx, s, anim(t, 0.9));
+  panelTemplate(ctx, s, t, hasMedia, [
+    { ar: s.nameAR, en: s.nameEN, weight: 700, size: 46, color: P.nameColor, maxLines: 2, gap: 4 },
+    { ar: s.roleAR, en: s.roleEN, weight: 500, size: 32, color: P.title, maxLines: 2, gap: 6 },
+    { ar: s.textAR, en: s.textEN, weight: 500, size: 34, color: P.title, maxLines: 3, gap: 8 },
+  ]);
 };
 
 T.caption = (ctx, s, t, assets, hasMedia) => {
-  if (hasMedia) vGradient(ctx, H * 0.4, H, navyA(0), navyA(0.95), navyA(0.72));
-  const lang = s.lang || 'both';
-  const L = 90, R = W - 90, maxW = R - L;
-  // stacked full width: kicker, AR (right), EN (left)
-  const blocks = [];
-  if (s.kickerEN || s.kickerAR) {
-    const k = lang === 'ar' ? s.kickerAR || s.kickerEN : (s.kickerEN || '').toUpperCase() || s.kickerAR;
-    blocks.push({ text: k, weight: 600, size: 30, color: P.accent, rtl: isArabic(k), tracking: isArabic(k) ? 0 : 3, maxLines: 1, after: 18 });
-    blocks.push({ rule: true });
-  }
-  if (lang !== 'en' && s.textAR) blocks.push({ text: s.textAR, weight: 600, size: 50, color: P.title, rtl: true, maxLines: 4, after: 16 });
-  if (lang !== 'ar' && s.textEN) blocks.push({ text: s.textEN, weight: 500, size: 46, color: P.title, rtl: false, maxLines: 4, after: 0 });
-  const laid = blocks.map((b) => {
-    if (b.rule) return { ...b, h: 34 };
-    const f = fitLines(ctx, b.text, b.weight, b.size, maxW, b.maxLines, 30);
-    const lh = f.size * (b.rtl ? 1.42 : 1.24);
-    return { ...b, f, lh, h: f.lines.length * lh + b.after };
-  });
-  let y = SAFE_BOTTOM - laid.reduce((t2, b) => t2 + b.h, 0);
-  laid.forEach((b, i) => {
-    const ai = anim(t, 0.3 + i * 0.15); const dy = (1 - ai) * 24;
-    if (b.rule) { rule(ctx, b.rtl ? R - 120 * ai : L, b.rtl ? R : L + 120 * ai, y + 12, P.accent, 3); y += b.h; return; }
-    drawLines(ctx, b.f.lines, b.rtl ? R : L, y + dy, b.f.size, b.lh, b.rtl ? 'right' : 'left', b.color, { alpha: ai, rtl: b.rtl, tracking: b.tracking || 0, weight: b.weight });
-    y += b.h;
-  });
-  handleLine(ctx, s, anim(t, 0.9));
+  panelTemplate(ctx, s, t, hasMedia, [
+    { ar: s.kickerAR, en: s.kickerEN, weight: 700, size: 40, color: P.nameColor, maxLines: 2, gap: 18, center: true },
+    { ar: s.textAR, en: s.textEN, weight: 500, size: 38, color: P.title, maxLines: 5, gap: 18 },
+  ]);
 };
 
 T.quote = (ctx, s, t, assets, hasMedia) => {
@@ -362,6 +404,8 @@ export function renderFrame(ctx, slide, media, assets, t = null, { safeGuides = 
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   if (transparent) ctx.clearRect(0, 0, W, H); else { ctx.fillStyle = P.bg; ctx.fillRect(0, 0, W, H); }
   // An overlay is laid over footage later, so it keeps the shading meant for footage.
+  MEDIA = transparent ? null : media; VIEW = slide.view;
+  if (FILTER_OK == null) FILTER_OK = 'filter' in ctx && (() => { ctx.filter = 'blur(2px)'; const ok = ctx.filter === 'blur(2px)'; ctx.filter = 'none'; return ok; })();
   const hasMedia = transparent || drawMedia(ctx, media, slide.view);
   (T[slide.template] || T.caption)(ctx, slide, t, assets, hasMedia);
   if (safeGuides) {

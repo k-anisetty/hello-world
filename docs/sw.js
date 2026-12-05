@@ -1,9 +1,9 @@
 // Offline support: event venues often have poor signal.
-const CACHE = 'tbz-portal-v3';
+const CACHE = 'tbz-portal-v4';
 const SHELL = [
   './', 'index.html', 'styles.css', 'app.js', 'render.js', 'sample-pack.json', 'manifest.webmanifest',
   'assets/logo-disc.png', 'assets/logo-disc-whitetext.png', 'assets/logo-white.png', 'assets/logo-color.png',
-  'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png',
+  'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png', 'assets/brand-element.svg', 'vendor/xlsx.mini.min.js',
 ];
 const FONTS = ['fonts/QF-Regular.woff2', 'fonts/QF-Medium.woff2', 'fonts/QF-Bold.woff2'];
 

@@ -5,7 +5,7 @@ import { renderFrame, LOOKS, FORMATS, TEMPLATES } from './render.js';
 const LS = 'tbz.portal.v1';
 const load = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
 let db = load(LS) || { events: [], looks: [], prefs: {} };
-db.looks ||= []; db.events ||= [];
+db.looks ||= []; db.events ||= []; db.lists ||= [];
 db.prefs = Object.assign({ handle: '@tariqbinziad_qf', showHandle: false }, db.prefs);
 const save = () => localStorage.setItem(LS, JSON.stringify(db));
 
@@ -296,6 +296,9 @@ const ROUTES = [
   [/^#\/event\/(\w+)\/speakers(?:\/(\w+))?$/, speakersView],
   [/^#\/event\/(\w+)\/details$/, detailsView],
   [/^#\/event\/(\w+)\/story\/(\w+)$/, storyView],
+  [/^#\/event\/(\w+)\/carousel\/(\w+)$/, carouselView],
+  [/^#\/people$/, peopleView],
+  [/^#\/people\/(\w+)$/, listView],
   [/^#\/looks$/, looksView],
   [/^#\/look\/([\w-]+)$/, lookView],
   [/^#\/sizes$/, sizesView],
@@ -314,28 +317,64 @@ function homeView() {
   show('TBZ PR Portal', null, `
     <div class="hero"><img src="icons/icon-192.png" alt="" style="border-radius:12px"><div><h1>PR Portal</h1><div class="hint">Tariq Bin Ziad School</div></div></div>
     <div class="tiles">
-      <a class="tile" href="#/social"><span class="ic">📱</span><b>Social content</b><span>Events, stories, posts, reels</span></a>
+      <a class="tile" href="#/social"><span class="ic">📱</span><b>Social content</b><span>Stories, reels, posts, carousels</span></a>
+      <a class="tile" href="#/people"><span class="ic">👥</span><b>People lists</b><span>${db.lists.length ? db.lists.reduce((n, l) => n + l.people.length, 0) + ' people · ' + listsAge() : 'Staff and students'}</span></a>
       <div class="tile off"><span class="ic">📰</span><b>Newsletters</b><span>Coming later</span></div>
       <div class="tile off"><span class="ic">📊</span><b>Reports</b><span>Coming later</span></div>
       <a class="tile" href="#/settings"><span class="ic">⚙︎</span><b>Settings</b><span>Font, handle, data</span></a>
     </div>`);
 }
 
+// Pieces made without an event live in one hidden "quick" event (keeps one code path).
+function quickEvent() {
+  let q = db.events.find((e) => e.quick);
+  if (!q) { q = newEvent({ quick: true, titleEN: '', kickerEN: '', kickerAR: '' }); db.events.push(q); save(); }
+  return q;
+}
+const realEvents = () => db.events.filter((e) => !e.quick);
+const storyHref = (ev, st) => `#/event/${ev.id}/${st.kind === 'carousel' ? 'carousel' : 'story'}/${st.id}`;
+function createPiece(ev, type) {
+  const st = type === 'carousel'
+    ? newStory({ kind: 'carousel', format: 'post', template: 'cover', label: 'Carousel', slides: [newSlide('cover'), newSlide('caption'), newSlide('caption')] })
+    : newStory({ format: type, label: FORMATS[type].label, template: type === 'post' ? 'caption' : 'caption' });
+  if (ev.quick) st.time = nowHHMM();
+  ev.stories.push(st); save(); go(storyHref(ev, st));
+}
+const newSlide = (template = 'caption') => ({ id: uid('c'), template, titleEN: '', titleAR: '', textEN: '', textAR: '', kickerEN: '', kickerAR: '', view: { zoom: 1, x: 0, y: 0 } });
+
 function socialView() {
-  const latest = [...db.events].sort((a, b) => (b.opened || b.created) - (a.opened || a.created))[0];
-  show('Social content', '#/', `
-    ${latest ? `<a class="item" href="#/event/${latest.id}"><div class="main"><div class="s">Continue</div><div class="t">${esc(latest.titleEN || latest.titleAR || 'Untitled event')}</div></div><span class="chev">›</span></a>` : ''}
-    <div class="tiles">
-      <a class="tile" href="#/events"><span class="ic">🗓</span><b>Events</b><span>${db.events.length} event${db.events.length === 1 ? '' : 's'}</span></a>
-      <a class="tile" href="#/looks"><span class="ic">🎨</span><b>Looks</b><span>Colour sets for events</span></a>
-      <a class="tile" href="#/sizes"><span class="ic">📐</span><b>Platform sizes</b><span>Story, post, reel</span></a>
+  const evs = realEvents();
+  const latest = [...evs].sort((a, b) => (b.opened || b.created) - (a.opened || a.created))[0];
+  const q = db.events.find((e) => e.quick);
+  const drafts = q ? [...q.stories].reverse().slice(0, 8) : [];
+  const v = show('Social content', '#/', `
+    <h3>Create</h3>
+    <div class="tiles" id="create">
+      <button class="tile" data-t="story"><span class="ic">⬚</span><b>Story</b><span>9:16, 24 h</span></button>
+      <button class="tile" data-t="reel"><span class="ic">▶︎</span><b>Reel</b><span>9:16 video</span></button>
+      <button class="tile" data-t="post"><span class="ic">▢</span><b>Post</b><span>4:5 photo or video</span></button>
+      <button class="tile" data-t="carousel"><span class="ic">❐</span><b>Carousel</b><span>Several 4:5 slides</span></button>
+    </div>
+    <div class="hint">For a planned event, open it under Events instead: its pieces get the event's name, look and people.</div>
+    ${drafts.length ? `<h3>Recent without an event</h3><div class="list">${drafts.map((st) => storyItem(q, st)).join('')}</div>` : ''}
+    <h3>Events</h3>
+    <div class="list">
+      ${latest ? `<a class="item" href="#/event/${latest.id}"><div class="main"><div class="t">${esc(latest.titleEN || latest.titleAR || 'Untitled event')}</div><div class="s">Continue</div></div><span class="chev">›</span></a>` : ''}
+      <a class="item" href="#/events"><div class="main"><div class="t">All events</div><div class="s">${evs.length} event${evs.length === 1 ? '' : 's'}</div></div><span class="chev">›</span></a>
+    </div>
+    <h3>Settings</h3>
+    <div class="list">
+      <a class="item" href="#/looks"><div class="main"><div class="t">Looks</div><div class="s">Colour sets</div></div><span class="chev">›</span></a>
+      ${q ? `<a class="item" href="#/event/${q.id}/details"><div class="main"><div class="t">Defaults without an event</div><div class="s">Look, caption, hashtags</div></div><span class="chev">›</span></a>` : ''}
+      <a class="item" href="#/sizes"><div class="main"><div class="t">Platform sizes</div><div class="s">Story, post, reel</div></div><span class="chev">›</span></a>
     </div>`);
+  $$('#create .tile', v).forEach((b) => (b.onclick = () => createPiece(quickEvent(), b.dataset.t)));
 }
 
 function eventsView() {
   const today = new Date().toISOString().slice(0, 10);
-  const up = db.events.filter((e) => !e.date || e.date >= today).sort((a, b) => (a.date || '9').localeCompare(b.date || '9'));
-  const past = db.events.filter((e) => e.date && e.date < today).sort((a, b) => b.date.localeCompare(a.date));
+  const up = realEvents().filter((e) => !e.date || e.date >= today).sort((a, b) => (a.date || '9').localeCompare(b.date || '9'));
+  const past = realEvents().filter((e) => e.date && e.date < today).sort((a, b) => b.date.localeCompare(a.date));
   const item = (e) => {
     const done = e.stories.filter((s) => s.status === 'done').length, look = lookById(e.lookId);
     return `<a class="item" href="#/event/${e.id}"><div class="swatch" style="background:${look.bg};border-color:${look.accent}"></div>
@@ -360,9 +399,9 @@ function eventsView() {
 }
 
 function storyItem(ev, st) {
-  const kind = st.kind === 'speaker' ? '<span class="badge speaker">Speaker</span>' : '<span class="badge">Coverage</span>';
+  const kind = st.kind === 'speaker' ? '<span class="badge speaker">Speaker</span>' : st.kind === 'carousel' ? `<span class="badge">${(st.slides || []).length} slides</span>` : '<span class="badge">Coverage</span>';
   const fmt = FORMATS[st.format]?.label || 'Story';
-  return `<a class="item ${st.status === 'done' ? 'done' : ''}" href="#/event/${ev.id}/story/${st.id}">
+  return `<a class="item ${st.status === 'done' ? 'done' : ''}" href="${storyHref(ev, st)}">
     <div class="tm">${esc(st.time || '—')}</div>
     <div class="main"><div class="t">${esc(st.label || TEMPLATES[st.template]?.label || 'Story')}${st.unplanned ? ' <span class="badge">unplanned</span>' : ''}</div>
       <div class="s">${fmt} · ${TEMPLATES[st.template]?.label || ''}${st.shot ? ' · ' + esc(st.shot.slice(0, 60)) : ''}</div></div>${kind}</a>`;
@@ -382,14 +421,17 @@ function eventView(id) {
     <div class="row"><a class="btn primary" href="#/event/${id}/plan">✨ Plan with ChatGPT</a><button class="btn" id="unplanned">+ Unplanned story</button></div>
     <h3>Stories</h3>
     <div class="list">${sts.map((s) => storyItem(ev, s)).join('') || '<div class="hint">No stories yet. Plan with ChatGPT, or add one.</div>'}</div>
-    <button class="btn" id="addPlanned">+ Add planned story</button>
+    <div class="row"><button class="btn" id="addPlanned">+ Story</button><button class="btn" id="addReel">+ Reel</button><button class="btn" id="addPost">+ Post</button><button class="btn" id="addCarousel">+ Carousel</button></div>
     <h3>Event</h3>
     <div class="list">
       <a class="item" href="#/event/${id}/speakers"><div class="main"><div class="t">Speakers &amp; people</div><div class="s">${ev.speakers.length} listed${unchecked ? ` · ${unchecked} not checked yet` : ''}</div></div><span class="chev">›</span></a>
       <a class="item" href="#/event/${id}/details"><div class="main"><div class="t">Details &amp; look</div><div class="s">Name, date, look, caption, export</div></div><span class="chev">›</span></a>
     </div>`);
   $('#unplanned', v).onclick = () => { const s = newStory({ unplanned: true, time: nowHHMM(), label: 'Unplanned' }); ev.stories.push(s); save(); go(`#/event/${id}/story/${s.id}`); };
-  $('#addPlanned', v).onclick = () => { const s = newStory({ label: 'New story' }); ev.stories.push(s); save(); go(`#/event/${id}/story/${s.id}`); };
+  $('#addPlanned', v).onclick = () => createPiece(ev, 'story');
+  $('#addReel', v).onclick = () => createPiece(ev, 'reel');
+  $('#addPost', v).onclick = () => createPiece(ev, 'post');
+  $('#addCarousel', v).onclick = () => createPiece(ev, 'carousel');
 }
 
 function planView(id) {
@@ -420,15 +462,18 @@ function planView(id) {
 
 function speakersView(id, fromStory) {
   const ev = getEvent(id); if (!ev) return location.replace('#/events');
-  const back = fromStory ? `#/event/${id}/story/${fromStory}` : `#/event/${id}`;
+  const fs = fromStory && ev.stories.find((x) => x.id === fromStory);
+  const back = fs ? storyHref(ev, fs) : `#/event/${id}`;
   const card = (s) => `<div class="card" data-id="${s.id}">
       <div class="pair"><input type="text" dir="rtl" data-k="nameAR" placeholder="الاسم"><input type="text" data-k="nameEN" placeholder="Name"></div>
       <div class="pair"><input type="text" dir="rtl" data-k="roleAR" placeholder="المنصب"><input type="text" data-k="roleEN" placeholder="Position / title"></div>
+      ${s.from ? `<div class="hint" style="margin:6px 0">From ${esc(s.from)}</div>` : ''}
       <label class="check"><input type="checkbox" data-k="verified"> Name and position checked in Arabic and English</label>
       <button class="btn ghost" data-del>Remove</button></div>`;
   const v = show('Speakers & people', back, `
     <div class="hint">Everyone whose name may appear or who speaks on camera. Each one must be checked in both languages before a story with them can be made. Changing a name un-checks it.</div>
-    <button class="btn primary" id="add">+ Add person</button>
+    <div class="row"><button class="btn primary" id="fromList">+ From people lists</button><button class="btn" id="add">+ Type a person</button></div>
+    <div id="picker"></div>
     <div id="list">${ev.speakers.map(card).join('') || '<div class="hint">Nobody yet.</div>'}</div>
     ${fromStory ? `<a class="btn big" href="${back}">Back to the story</a>` : ''}`);
   $$('.card', v).forEach((c) => {
@@ -445,11 +490,18 @@ function speakersView(id, fromStory) {
     };
   });
   $('#add', v).onclick = () => { ev.speakers.unshift(newSpeaker()); save(); route(); };
+  $('#fromList', v).onclick = () => personPicker($('#picker', v), (p, list) => {
+    if (ev.speakers.some((x) => x.listId === p.id)) return toast('Already added');
+    const complete = !!(p.nameAR && p.nameEN && p.roleAR && p.roleEN);
+    // Names from an imported staff/student list count as checked when complete in both languages.
+    ev.speakers.unshift(newSpeaker({ nameEN: p.nameEN, nameAR: p.nameAR, roleEN: p.roleEN, roleAR: p.roleAR, listId: p.id, from: list.name, verified: complete }));
+    save(); toast(`Added ${p.nameEN || p.nameAR}${complete ? '' : ' (check the missing language)'}`); route();
+  });
 }
 
 function detailsView(id) {
   const ev = getEvent(id); if (!ev) return location.replace('#/events');
-  const v = show('Details & look', `#/event/${id}`, `
+  const v = show(ev.quick ? 'Defaults' : 'Details & look', ev.quick ? '#/social' : `#/event/${id}`, `
     <div class="field"><div class="label">Event name</div><div class="pair"><input type="text" dir="rtl" data-k="titleAR" placeholder="اسم الفعالية"><input type="text" data-k="titleEN" placeholder="Event name"></div></div>
     <div class="field"><div class="label">Date</div><input type="date" data-k="date"></div>
     <div class="field"><div class="label">Date · place line (shown on covers)</div><div class="pair"><input type="text" dir="rtl" data-k="subAR" placeholder="١٨ ديسمبر · المبنى الابتدائي"><input type="text" data-k="subEN" placeholder="18 December · Primary Campus"></div></div>
@@ -464,7 +516,7 @@ function detailsView(id) {
     <h3>File</h3>
     <div class="row"><button class="btn" id="export">Export event file</button></div>
     <div class="hint">Saves the plan, speakers and texts (not the photos/videos) as a file you can keep or open on another phone.</div>
-    <a class="btn primary big" href="#/event/${id}">Done</a>
+    <a class="btn primary big" href="${ev.quick ? '#/social' : '#/event/' + id}">Done</a>
     <button class="btn danger" id="del" style="margin-top:24px;width:100%">Delete event</button>`);
   bind(v, ev);
   const looks = () => {
@@ -543,6 +595,222 @@ function settingsView() {
   $('#reset', v).onclick = () => { if (confirm('Delete all events, looks and settings on this phone?')) { localStorage.removeItem(LS); location.hash = '#/'; location.reload(); } };
 }
 
+// ================= people lists (staff, students) =================
+// Imported from a file or pasted from a spreadsheet; kept on the phone so it works offline.
+function listsAge() {
+  if (!db.lists.length) return 'none yet';
+  const oldest = Math.min(...db.lists.map((l) => l.updated || 0));
+  const days = Math.floor((Date.now() - oldest) / 86400000);
+  return days <= 0 ? 'updated today' : `oldest update ${days} day${days === 1 ? '' : 's'} ago`;
+}
+const fmtDate = (ms) => (ms ? new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
+const STALE_DAYS = 30;
+
+// Column names we recognise (English or Arabic headers, any case).
+const COLS = {
+  nameEN: ['name', 'name en', 'english name', 'full name', 'name (english)', 'staff name', 'student name'],
+  nameAR: ['name ar', 'arabic name', 'name (arabic)', 'الاسم', 'الاسم بالعربية', 'اسم'],
+  roleEN: ['position', 'title', 'role', 'job title', 'position en', 'designation'],
+  roleAR: ['position ar', 'arabic position', 'title ar', 'المنصب', 'الوظيفة', 'المسمى الوظيفي'],
+  grade: ['grade', 'class', 'year', 'الصف'],
+  section: ['section', 'homeroom', 'group', 'الشعبة'],
+  dept: ['department', 'dept', 'school', 'phase', 'القسم'],
+};
+function parseRows(rows) {
+  rows = rows.filter((r) => r.some((c) => String(c ?? '').trim()));
+  if (rows.length < 2) throw new Error('Need a header row and at least one person');
+  const head = rows[0].map((h) => String(h ?? '').trim().toLowerCase());
+  const idx = {};
+  for (const [k, names] of Object.entries(COLS)) idx[k] = head.findIndex((h) => names.includes(h));
+  // Fallback: an Arabic-looking unnamed column is the Arabic name.
+  if (idx.nameEN < 0 && idx.nameAR < 0) throw new Error('No “Name” column found. Headers seen: ' + rows[0].join(', '));
+  const get = (r, k) => (idx[k] >= 0 ? String(r[idx[k]] ?? '').trim() : '');
+  return rows.slice(1).map((r) => ({
+    id: uid('m'), nameEN: get(r, 'nameEN'), nameAR: get(r, 'nameAR'), roleEN: get(r, 'roleEN'), roleAR: get(r, 'roleAR'),
+    grade: get(r, 'grade'), section: get(r, 'section'), dept: get(r, 'dept'),
+  })).filter((p) => p.nameEN || p.nameAR);
+}
+function parseDelimited(text) {
+  const delim = text.includes('\t') ? '\t' : text.split('\n')[0].includes(';') && !text.split('\n')[0].includes(',') ? ';' : ',';
+  const rows = []; let row = [], cell = '', q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"' && text[i + 1] === '"') { cell += '"'; i++; } else if (c === '"') q = false; else cell += c; continue; }
+    if (c === '"') q = true;
+    else if (c === delim) { row.push(cell); cell = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && text[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; }
+    else cell += c;
+  }
+  row.push(cell); rows.push(row);
+  return parseRows(rows);
+}
+let xlsxLoading = null;
+function loadXLSX() {
+  xlsxLoading ||= new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = 'vendor/xlsx.mini.min.js'; sc.onload = () => res(window.XLSX); sc.onerror = () => rej(new Error('Excel reader not available offline yet')); document.head.appendChild(sc); });
+  return xlsxLoading;
+}
+async function parseFile(file) {
+  if (/\.(xlsx|xls|xlsm|numbers)$/i.test(file.name)) {
+    if (/\.numbers$/i.test(file.name)) throw new Error('Numbers files can’t be read. In Numbers: Share › Export › Excel or CSV');
+    const X = await loadXLSX();
+    const wb = X.read(await file.arrayBuffer(), { type: 'array' });
+    return parseRows(X.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false }));
+  }
+  return parseDelimited(await file.text());
+}
+function importInto(list, people, sourceName) {
+  // Keep ids of people already known (by English or Arabic name), so events that use them stay linked.
+  const key = (p) => (p.nameEN || p.nameAR).trim().toLowerCase();
+  const old = new Map(list.people.map((p) => [key(p), p.id]));
+  list.people = people.map((p) => ({ ...p, id: old.get(key(p)) || p.id }));
+  list.updated = Date.now(); list.source = sourceName; list.error = '';
+  save();
+}
+
+function peopleView() {
+  const v = show('People lists', '#/', `
+    <div class="hint">Staff and student lists, kept on this phone so they work without Wi-Fi. Pick people from them when you film.</div>
+    <div class="list">${db.lists.map((l) => {
+      const stale = l.updated && Date.now() - l.updated > STALE_DAYS * 86400000;
+      return `<a class="item" href="#/people/${l.id}"><div class="main"><div class="t">${esc(l.name)}</div>
+        <div class="s">${l.people.length} people · updated ${fmtDate(l.updated)}${stale ? ' · <span style="color:var(--orange)">over a month old</span>' : ''}${l.error ? ' · <span style="color:var(--red)">last update failed</span>' : ''}</div></div><span class="chev">›</span></a>`;
+    }).join('') || '<div class="hint">No lists yet.</div>'}</div>
+    <h3>Add a list</h3>
+    <div class="field">
+      <input type="text" id="lname" placeholder="List name, e.g. Primary staff">
+      <div class="row"><label class="btn primary">Choose file<input type="file" id="lfile" accept=".csv,.tsv,.txt,.xlsx,.xls,text/csv,text/plain" hidden></label><button class="btn" id="lpaste">Paste</button></div>
+      <textarea id="ltext" rows="4" placeholder="Or copy the cells in Google Sheets / Excel (with the header row) and paste here" hidden></textarea>
+      <button class="btn" id="lpasteGo" hidden style="width:100%;margin-top:8px">Add pasted list</button>
+      <div class="hint" style="margin:8px 0 0">Columns: Name, Arabic name, Position, Arabic position; for students also Grade, Section. Excel or CSV files from Files, Google Drive or OneDrive.</div>
+    </div>
+    <div class="hint">Student names: post them only where the school's consent rules allow.</div>`);
+  const add = (people, src) => {
+    const name = $('#lname', v).value.trim() || src.replace(/\.[a-z]+$/i, '') || 'List';
+    const l = { id: uid('l'), name, people: [], updated: 0 };
+    importInto(l, people, src); db.lists.push(l); save();
+    toast(`${people.length} people added`); go(`#/people/${l.id}`);
+  };
+  $('#lfile', v).onchange = async (e) => { const f = e.target.files[0]; if (!f) return; try { add(await parseFile(f), f.name); } catch (err) { toast(err.message, 6000); } };
+  $('#lpaste', v).onclick = () => { $('#ltext', v).hidden = $('#lpasteGo', v).hidden = false; $('#ltext', v).focus(); };
+  $('#lpasteGo', v).onclick = () => { try { add(parseDelimited($('#ltext', v).value), 'pasted'); } catch (err) { toast(err.message, 6000); } };
+}
+
+function listView(id) {
+  const l = db.lists.find((x) => x.id === id); if (!l) return location.replace('#/people');
+  const v = show(l.name, '#/people', `
+    <div class="field"><div class="label">Name</div><input type="text" data-k="name"></div>
+    <div class="hint">${l.people.length} people · updated ${fmtDate(l.updated)} from ${esc(l.source || '—')}</div>
+    ${l.error ? `<div class="verify"><div class="label">Last update failed</div><div class="hint" style="margin:0">${esc(l.error)}. The list from ${fmtDate(l.updated)} is still used.</div></div>` : ''}
+    <div class="row"><label class="btn primary">Update from file<input type="file" id="ufile" accept=".csv,.tsv,.txt,.xlsx,.xls,text/csv,text/plain" hidden></label><button class="btn" id="upaste">Update by paste</button></div>
+    <textarea id="utext" rows="4" hidden placeholder="Paste the whole list again, with the header row"></textarea>
+    <button class="btn" id="upasteGo" hidden style="width:100%">Replace with pasted list</button>
+    <h3>People</h3>
+    <input type="text" id="q" placeholder="Search">
+    <div class="list" id="ppl" style="margin-top:8px"></div>
+    <button class="btn danger" id="del" style="width:100%;margin-top:20px">Delete this list</button>`);
+  bind(v, l);
+  const render = () => {
+    const q = $('#q', v).value.trim().toLowerCase();
+    const rows = l.people.filter((p) => !q || [p.nameEN, p.nameAR, p.roleEN, p.grade].join(' ').toLowerCase().includes(q)).slice(0, 200);
+    $('#ppl', v).innerHTML = rows.map((p) => `<div class="item"><div class="main"><div class="t">${esc(p.nameEN || p.nameAR)}</div><div class="s"><span dir="rtl">${esc(p.nameAR)}</span> · ${esc([p.roleEN, p.grade && 'Grade ' + p.grade, p.section].filter(Boolean).join(' · '))}</div></div></div>`).join('') || '<div class="hint">Nobody found.</div>';
+  };
+  $('#q', v).oninput = render; render();
+  const update = (fn, src) => {
+    try { const people = fn(); importInto(l, people, src); toast(`Updated: ${people.length} people`); route(); }
+    catch (err) { l.error = err.message; save(); toast('Update failed: ' + err.message, 6000); route(); }
+  };
+  $('#ufile', v).onchange = async (e) => { const f = e.target.files[0]; if (!f) return; let people; try { people = await parseFile(f); } catch (err) { return update(() => { throw err; }, f.name); } update(() => people, f.name); };
+  $('#upaste', v).onclick = () => { $('#utext', v).hidden = $('#upasteGo', v).hidden = false; };
+  $('#upasteGo', v).onclick = () => update(() => parseDelimited($('#utext', v).value), 'pasted');
+  $('#del', v).onclick = () => { if (confirm('Delete this list from the phone?')) { db.lists = db.lists.filter((x) => x.id !== id); save(); go('#/people'); } };
+}
+
+// Search across all lists, filter by list and grade; onPick(person, list).
+function personPicker(box, onPick) {
+  if (!db.lists.length) { box.innerHTML = '<div class="verify"><div class="hint" style="margin:0">No people lists yet. <a href="#/people">Add one</a> (staff or students) first.</div></div>'; return; }
+  let listId = '', grade = '';
+  box.innerHTML = `<div class="card">
+    <input type="text" id="pq" placeholder="Search name">
+    <div class="chips" id="pl" style="margin-top:8px"></div>
+    <div class="chips" id="pg" style="margin-top:6px"></div>
+    <div class="list" id="pr" style="margin-top:8px"></div></div>`;
+  const render = () => {
+    $('#pl', box).innerHTML = [['', 'All lists'], ...db.lists.map((l) => [l.id, l.name])].map(([id, n]) => `<button data-v="${id}" class="${id === listId ? 'on' : ''}">${esc(n)}</button>`).join('');
+    const lists = db.lists.filter((l) => !listId || l.id === listId);
+    const grades = [...new Set(lists.flatMap((l) => l.people.map((p) => p.grade)).filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    $('#pg', box).innerHTML = grades.length ? [['', 'All grades'], ...grades.map((g) => [g, 'Grade ' + g])].map(([g, n]) => `<button data-v="${esc(g)}" class="${g === grade ? 'on' : ''}">${esc(n)}</button>`).join('') : '';
+    const q = $('#pq', box).value.trim().toLowerCase();
+    const rows = lists.flatMap((l) => l.people.map((p) => [p, l])).filter(([p]) => (!grade || p.grade === grade) && (!q || [p.nameEN, p.nameAR, p.roleEN].join(' ').toLowerCase().includes(q))).slice(0, 60);
+    $('#pr', box).innerHTML = rows.map(([p, l], i) => `<button class="item" data-i="${i}"><div class="main"><div class="t">${esc(p.nameEN || p.nameAR)}</div><div class="s">${esc([p.roleEN, p.grade && 'Grade ' + p.grade + (p.section ? ' ' + p.section : ''), l.name].filter(Boolean).join(' · '))}</div></div><span style="color:var(--tint)">Add</span></button>`).join('') || '<div class="hint">Nobody found.</div>';
+    $$('#pl button', box).forEach((b) => (b.onclick = () => { listId = b.dataset.v; grade = ''; render(); }));
+    $$('#pg button', box).forEach((b) => (b.onclick = () => { grade = b.dataset.v; render(); }));
+    $$('#pr .item', box).forEach((b) => (b.onclick = () => onPick(...rows[+b.dataset.i])));
+  };
+  $('#pq', box).oninput = render; render(); $('#pq', box).focus();
+}
+
+// ================= carousel =================
+const CAROUSEL_FIELDS = { cover: [['title', 'Title'], ['sub', 'Date · place']], caption: [['text', 'Text'], ['kicker', 'Heading']], card: [['title', 'Title'], ['text', 'Text']], quote: [['text', 'Quote']], plain: [] };
+function carouselView(id, sid) {
+  const ev = getEvent(id); const st = ev?.stories.find((s) => s.id === sid);
+  if (!st) return location.replace(ev ? `#/event/${id}` : '#/social');
+  st.slides ||= [newSlide('cover')];
+  const back = ev.quick ? '#/social' : `#/event/${id}`;
+  const slideOf = (sl) => ({ ...slideFor(ev, { ...st, ...sl, kind: 'coverage', format: 'post' }), view: sl.view });
+  const v = show(st.label || 'Carousel', back, `
+    <div class="field"><input type="text" data-k="label" placeholder="Carousel name"></div>
+    <div id="slides"></div>
+    <button class="btn" id="addSlide" style="width:100%">+ Add slide</button>
+    <button class="btn primary big" id="make">Make ${st.slides.length} slides</button>
+    <details class="more"><summary>More options</summary><div class="in">
+      <h3>Languages on screen</h3>
+      <div class="seg" id="lang"><button data-v="both">Both</button><button data-v="ar">Arabic</button><button data-v="en">English</button></div>
+      <h3>Instagram caption</h3>
+      <div class="pair"><textarea dir="rtl" data-k="captionAR" rows="3" placeholder="${esc(ev.captionAR || 'التعليق بالعربية')}"></textarea><textarea data-k="captionEN" rows="3" placeholder="${esc(ev.captionEN || 'Caption in English')}"></textarea><input type="text" data-k="hashtags" placeholder="${esc(ev.hashtags || '#TBZ')}"></div>
+      <button class="btn danger" id="delStory" style="width:100%;margin-top:16px">Delete this carousel</button>
+    </div></details>`);
+  bind($('.field', v), st, () => ($('#barTitle').textContent = st.label || 'Carousel'));
+  bind($('.more', v), st);
+  $$('#lang button', v).forEach((b) => { b.classList.toggle('on', b.dataset.v === (st.lang || 'both')); b.onclick = () => { st.lang = b.dataset.v; save(); route(); }; });
+  const renderSlides = () => {
+    $('#slides', v).innerHTML = st.slides.map((sl, i) => `<div class="card" data-id="${sl.id}">
+      <div style="display:flex;gap:12px;align-items:flex-start">
+        <canvas width="1080" height="1350" style="width:108px;border-radius:6px;flex:0 0 auto;background:#111"></canvas>
+        <div style="flex:1;min-width:0">
+          <div class="label">Slide ${i + 1}</div>
+          <select data-tpl>${Object.keys(CAROUSEL_FIELDS).map((k) => `<option value="${k}" ${k === sl.template ? 'selected' : ''}>${TEMPLATES[k].label}</option>`).join('')}</select>
+          <div class="row" style="margin:8px 0 0"><label class="btn" style="min-height:40px">Photo<input type="file" accept="image/*" hidden></label>
+            <button class="btn ghost" data-up ${i ? '' : 'disabled'} style="flex:0 0 auto;min-height:40px">↑</button><button class="btn danger" data-rm style="flex:0 0 auto;min-height:40px">✕</button></div>
+        </div></div>
+      <div class="pair" style="margin-top:8px">${(CAROUSEL_FIELDS[sl.template] || []).map(([k, label]) => `<textarea dir="rtl" rows="2" data-k="${k}AR" placeholder="${esc(label)} بالعربية"></textarea><textarea rows="2" data-k="${k}EN" placeholder="${esc(label)} in English"></textarea>`).join('')}</div>
+    </div>`).join('');
+    $$('#slides .card', v).forEach((c) => {
+      const sl = st.slides.find((x) => x.id === c.dataset.id); const cv = $('canvas', c);
+      const draw = () => renderFrame(cv.getContext('2d'), slideOf(sl), mediaFor.get(sl.id)?.el || null, assets, null);
+      bind($('.pair', c), sl, draw); draw();
+      $('[data-tpl]', c).onchange = (e) => { sl.template = e.target.value; save(); renderSlides(); };
+      $('input[type=file]', c).onchange = async (e) => { const f = e.target.files[0]; if (!f) return; const url = URL.createObjectURL(f); const img = await loadImg(url); if (!img) return toast('Could not open this photo'); mediaFor.set(sl.id, { kind: 'image', el: img, url }); if (sl.template === 'card') { sl.template = 'caption'; save(); renderSlides(); } else draw(); };
+      $('[data-rm]', c).onclick = () => { if (st.slides.length > 1 && confirm('Remove this slide?')) { st.slides = st.slides.filter((x) => x !== sl); save(); route(); } };
+      $('[data-up]', c).onclick = () => { const i = st.slides.indexOf(sl); [st.slides[i - 1], st.slides[i]] = [st.slides[i], st.slides[i - 1]]; save(); renderSlides(); };
+    });
+  };
+  renderSlides();
+  $('#addSlide', v).onclick = () => { if (st.slides.length >= 20) return toast('Instagram allows up to 20 slides'); st.slides.push(newSlide('caption')); save(); route(); };
+  $('#make', v).onclick = async () => {
+    const r = blockReason(ev, st); if (r) return toast(r);
+    openSheet(); const files = [];
+    const c = document.createElement('canvas'); c.width = 1080; c.height = 1350;
+    for (const [i, sl] of st.slides.entries()) {
+      setProgress(`Making slide ${i + 1} of ${st.slides.length}…`, i / st.slides.length, '');
+      renderFrame(c.getContext('2d'), slideOf(sl), mediaFor.get(sl.id)?.el || null, assets, null);
+      const blob = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.93));
+      files.push(new File([blob], `${fileBase(ev, st)}-${String(i + 1).padStart(2, '0')}.jpg`, { type: 'image/jpeg' }));
+    }
+    showResult(ev, st, files[0], false, files); $('#closeSheet').hidden = false;
+  };
+  $('#delStory', v).onclick = () => { if (confirm('Delete this carousel?')) { ev.stories = ev.stories.filter((s) => s.id !== st.id); save(); go(back); } };
+}
+
 // ================= story screen =================
 const mediaFor = new Map(); // story id -> { kind, el, url, duration, trim }
 let cur = null;             // { ev, st, canvas, ctx, playing, draw }
@@ -604,16 +872,18 @@ function storyView(id, sid) {
   const ev = getEvent(id); const st = ev?.stories.find((s) => s.id === sid);
   if (!st) return location.replace(ev ? `#/event/${id}` : '#/events');
   st.people ||= []; st.view ||= { zoom: 1, x: 0, y: 0 };
+  if (Math.abs(st.view.x) > 1 || Math.abs(st.view.y) > 1) st.view = { zoom: st.view.zoom || 1, x: 0, y: 0 }; // old pixel values
   const fileInputs = `
+      <label class="btn primary" style="width:100%">Choose from Photos<input type="file" accept="image/*,video/*" hidden></label>
       <div class="row">
-        <label class="btn primary">📷 Take photo<input type="file" accept="image/*" capture="environment" hidden></label>
-        <label class="btn primary">🎥 Record video<input type="file" accept="video/*" capture="environment" hidden></label>
-      </div>
-      <label class="btn" style="width:100%">Choose from library<input type="file" accept="image/*,video/*" hidden></label>`;
-  const v = show(st.label || 'Story', `#/event/${id}`, `
+        <label class="btn">Take photo here<input type="file" accept="image/*" capture="environment" hidden data-capture></label>
+        <label class="btn">Record here<input type="file" accept="video/*" capture="environment" hidden data-capture></label>
+      </div>`;
+  const v = show(st.label || 'Story', ev.quick ? '#/social' : `#/event/${id}`, `
     ${st.shot ? `<div class="shot"><b>Film:</b> ${esc(st.shot)}</div>` : ''}
     ${st.status === 'done' ? '<div class="hint">✓ Posted. You can still change it and make it again.</div>' : ''}
-    <div id="pick">${fileInputs}<div class="hint">No photo? Skip this and the story is made as a coloured card.</div></div>
+    <div id="pick">${fileInputs}<div class="hint">Best quality: film with the iPhone Camera app (it saves to Photos by itself), then tap Choose from Photos. “Record here” is quicker but is not saved to Photos unless you tap Save. No photo at all? Skip this for a coloured card.</div></div>
+    <div class="verify" id="saveOrig" hidden><div class="label">Not in your Photos yet</div><div class="hint" style="margin:0 0 8px">What you film here stays only in this app. Save the original so it isn't lost.</div><button class="btn primary" id="saveOrigBtn" style="width:100%">Save original to Photos</button></div>
     <div class="status" id="loading" hidden><span class="spinner"></span><span id="loadingText">Opening the video…</span><div id="vbox"></div><div class="hint" id="vlog" style="white-space:pre-line;text-align:left"></div></div>
     <div class="stage-wrap"><canvas id="stage" width="1080" height="1920"></canvas>
       <div class="stage-tools">
@@ -636,8 +906,8 @@ function storyView(id, sid) {
       <h3>Languages on screen</h3>
       <div class="seg" id="lang"><button data-v="both">Both</button><button data-v="ar">Arabic</button><button data-v="en">English</button></div>
       <h3>Framing</h3>
-      <div class="hint" style="margin-left:0">Drag the preview to move the photo or video.</div>
-      <label class="check">Zoom <input type="range" id="zoom" min="1" max="3" step="0.01"></label>
+      <label class="check"><input type="checkbox" id="framing"> Move and zoom (drag the preview)</label>
+      <label class="check" id="zoomRow" hidden>Zoom <input type="range" id="zoom" min="1" max="3" step="0.01"></label>
       <div class="trim" id="trimWrap" hidden>
         <label>Start <input type="range" id="trimStart" min="0" step="0.1"></label>
         <label>End <input type="range" id="trimEnd" min="0" step="0.1"></label>
@@ -745,6 +1015,7 @@ function storyView(id, sid) {
   const showSource = () => {
     const md = mediaFor.get(st.id);
     $('#pick', v).hidden = !!md; $('#change', v).hidden = !md;
+    $('#saveOrig', v).hidden = !(md?.captured && !md.saved);
     $('#play', v).hidden = md?.kind !== 'video';
     $('#zoom', v).value = st.view.zoom || 1;
     $('#trimWrap', v).hidden = md?.kind !== 'video';
@@ -766,6 +1037,7 @@ function storyView(id, sid) {
   };
   $$('input[type=file]', v).forEach((inp) => (inp.onchange = async () => {
     const file = inp.files[0]; inp.value = ''; if (!file) return;
+    const captured = inp.hasAttribute('data-capture');
     stop();
     const old = mediaFor.get(st.id);
     if (old) { URL.revokeObjectURL(old.url); if (old.kind === 'video') old.el.remove(); mediaFor.delete(st.id); }
@@ -776,10 +1048,10 @@ function storyView(id, sid) {
       if (file.type.startsWith('video/') || /\.(mov|mp4|m4v)$/i.test(file.name)) {
         $('#vlog', v).textContent = `${file.type || 'no type'} · ${file.name}`;
         const el = await openVideo(url, $('#vbox', v), (m) => { $('#vlog', v).textContent += '\n' + m; });
-        mediaFor.set(st.id, { kind: 'video', el, url, duration: el.duration, trim: { start: 0, end: Math.min(el.duration, 60) } });
+        mediaFor.set(st.id, { kind: 'video', el, url, file, captured, duration: el.duration, trim: { start: 0, end: Math.min(el.duration, 60) } });
       } else {
         const img = await loadImg(url); if (!img) throw new Error('Could not open this photo');
-        mediaFor.set(st.id, { kind: 'image', el: img, url });
+        mediaFor.set(st.id, { kind: 'image', el: img, url, file, captured });
       }
     } catch (err) {
       URL.revokeObjectURL(url); showSource();
@@ -794,13 +1066,23 @@ function storyView(id, sid) {
   }));
   $('#change', v).onclick = () => { stop(); $('#pick', v).hidden = false; $('#change', v).hidden = true; $('#pick', v).scrollIntoView({ behavior: 'smooth', block: 'center' }); };
   $('#guides', v).onchange = draw;
+  $('#saveOrigBtn', v).onclick = async () => {
+    const md = mediaFor.get(st.id); if (!md?.file) return;
+    try { await navigator.share({ files: [md.file] }); md.saved = true; showSource(); }
+    catch (e) { if (e.name !== 'AbortError') toast('Could not open Save. Press and hold the preview later, or film with the Camera app.', 5000); }
+  };
+  // Dragging only in framing mode, so scrolling past the preview never moves the photo.
+  const framingOn = () => $('#framing', v).checked;
+  $('#framing', v).onchange = () => { canvas.style.touchAction = framingOn() ? 'none' : 'pan-y'; $('#zoomRow', v).hidden = !framingOn(); };
+  canvas.style.touchAction = 'pan-y';
   $('#zoom', v).oninput = (e) => { st.view.zoom = +e.target.value; save(); if (!cur.playing) draw(); };
 
   let drag = null;
-  canvas.addEventListener('pointerdown', (e) => { if (!mediaFor.get(st.id)) return; drag = { x: e.clientX, y: e.clientY, vx: st.view.x, vy: st.view.y }; canvas.setPointerCapture(e.pointerId); });
+  canvas.addEventListener('pointerdown', (e) => { if (!framingOn() || !mediaFor.get(st.id)) return; drag = { x: e.clientX, y: e.clientY, vx: st.view.x, vy: st.view.y }; canvas.setPointerCapture(e.pointerId); });
   canvas.addEventListener('pointermove', (e) => {
     if (!drag) return; const k = 1080 / canvas.getBoundingClientRect().width;
-    st.view.x = clamp(drag.vx + (e.clientX - drag.x) * k, -1500, 1500); st.view.y = clamp(drag.vy + (e.clientY - drag.y) * k, -1500, 1500);
+    // view.x / view.y run from -1 to 1 (edge to edge of the overflow).
+    st.view.x = clamp(drag.vx + (e.clientX - drag.x) * k / 540, -1, 1); st.view.y = clamp(drag.vy + (e.clientY - drag.y) * k / 960, -1, 1);
     if (!cur.playing) draw();
   });
   const endDrag = () => { if (drag) { drag = null; save(); } };
@@ -810,7 +1092,7 @@ function storyView(id, sid) {
     const md = mediaFor.get(st.id);
     if (!cur?.playing || !md) return;
     if (md.el.currentTime >= md.trim.end) md.el.currentTime = md.trim.start;
-    renderFrame(cur.ctx, slideFor(ev, st), md.el, assets, md.el.currentTime - md.trim.start, { safeGuides: $('#guides', v).checked });
+    renderFrame(cur.ctx, { ...slideFor(ev, st), dur: md.trim.end - md.trim.start }, md.el, assets, md.el.currentTime - md.trim.start, { safeGuides: $('#guides', v).checked });
     requestAnimationFrame(loop);
   };
   const stop = () => { const md = mediaFor.get(st.id); if (md?.kind === 'video') md.el.pause(); if (cur) cur.playing = false; $('#play', v).textContent = '▶︎ Play'; };
@@ -881,7 +1163,7 @@ function makeStory(ev, st) {
   }
   (async () => {
     try {
-      const slide = slideFor(ev, st);
+      const slide = { ...slideFor(ev, st), dur: md?.kind === 'video' ? md.trim.end - md.trim.start : 0 };
       if (md?.kind === 'video') await exportVideo(ev, st, slide, md, started);
       else {
         setProgress('Making the image…', 0.5, '');
@@ -949,10 +1231,10 @@ async function makeOverlay(ev, st) {
 function captionFor(ev, st) {
   return [st.captionAR || ev.captionAR, st.captionEN || ev.captionEN, st.hashtags || ev.hashtags].filter(Boolean).join('\n\n');
 }
-function showResult(ev, st, file, overlay = false) {
+function showResult(ev, st, file, overlay = false, files = null) {
   if (lastResult) URL.revokeObjectURL(lastResult.url);
   const url = URL.createObjectURL(file);
-  lastResult = { file, url, ev, st, overlay };
+  lastResult = { file, files: files || [file], url, ev, st, overlay };
   const kind = FORMATS[st.format]?.label || 'Story';
   $('#shareErr').textContent = '';
   $('#shareBtn').textContent = overlay ? 'Save or share overlay' : 'Send to Instagram';
@@ -961,12 +1243,15 @@ function showResult(ev, st, file, overlay = false) {
     ? '1. In Instagram, start a story with your video. 2. Come back here, tap <b>Copy overlay</b>. 3. Back in Instagram, tap <b>Add sticker</b> (or press and hold, Paste) and stretch it to fill the screen.'
     : `In the list that opens, tap <b>Instagram</b>, then <b>${kind}</b>. If Instagram isn't listed, tap <b>${file.type.startsWith('video/') ? 'Save Video' : 'Save Image'}</b>, then open Instagram and pick it from your recents.${st.format !== 'story' ? ' Copy the caption first.' : ''}`;
   $('#progress').hidden = true; $('#result').hidden = false;
-  $('#resultMedia').innerHTML = file.type.startsWith('video/') ? `<video src="${url}" controls playsinline loop></video>` : `<img src="${url}" alt="Preview">`;
+  if (files && files.length > 1) $('#shareHint').innerHTML = `${files.length} slides, in order. In the list that opens, tap <b>Instagram</b>, then <b>Feed</b>; or <b>Save ${files.length} Images</b> and pick them in Instagram. Copy the caption first.`;
+  $('#resultMedia').innerHTML = files && files.length > 1
+    ? `<div style="display:flex;gap:8px;overflow-x:auto">${files.map((f) => `<img src="${URL.createObjectURL(f)}" style="height:40vh">`).join('')}</div>`
+    : file.type.startsWith('video/') ? `<video src="${url}" controls playsinline loop></video>` : `<img src="${url}" alt="Preview">`;
   $('#markDone').textContent = st.status === 'done' ? 'Posted ✓ (back to event)' : 'Mark as posted ✓';
 }
 $('#shareBtn').addEventListener('click', async () => {
   if (!lastResult) return;
-  const data = { files: [lastResult.file] };
+  const data = { files: lastResult.files };
   if (navigator.canShare && navigator.canShare(data)) {
     try { await navigator.share(data); $('#shareErr').textContent = ''; }
     catch (e) { if (e.name !== 'AbortError') $('#shareErr').textContent = `Sharing failed (${e.name}: ${e.message}). Press and hold the preview and choose Save, then open Instagram.`; }
@@ -985,7 +1270,7 @@ $('#copyCaption').addEventListener('click', async () => {
 $('#markDone').addEventListener('click', () => {
   if (!lastResult) return;
   lastResult.st.status = 'done'; save();
-  $('#sheet').hidden = true; go(`#/event/${lastResult.ev.id}`);
+  $('#sheet').hidden = true; go(lastResult.ev.quick ? '#/social' : `#/event/${lastResult.ev.id}`);
 });
 $('#closeSheet').addEventListener('click', () => { if (!exporting) $('#sheet').hidden = true; });
 

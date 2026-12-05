@@ -30,6 +30,25 @@ Home (TBZ PR Portal)
 └── Settings                  (brand font, handle)
 ```
 
+## Creating without an event
+Social content › Create: **Story, Reel, Post, Carousel**. Events are a faster route for planned days (name, look, people pre-filled).
+Carousel: up to 20 slides (4:5), each with its own photo, layout and text; shared together to Instagram Feed.
+
+## Filming
+- Best quality: film with the iPhone Camera app (saved to Photos automatically), then **Choose from Photos**.
+- **Record here** is quicker; the app then asks to **Save original to Photos** (iPhone web apps can only save through the share sheet).
+- The preview only moves the photo when **Move and zoom** is on (More options), so scrolling never shifts it.
+
+## People lists (staff, students)
+Imported from Excel/CSV files (Files, Drive, OneDrive) or pasted from a spreadsheet; stored on the phone, work offline.
+Each list shows when it was last updated; a failed update keeps the previous list and says why. Lists over 30 days old are flagged.
+In an event: Speakers & people › **From people lists** (search, filter by list and grade). Complete bilingual entries count as checked.
+Automatic sync from Drive is a later step (needs Google sign-in set up).
+
+## Animation (QF-style reference)
+Translucent panel rises from the bottom, thin guide lines frame the shot, Arabic lines then English fade up one by one,
+everything eases out in the last half second of the clip.
+
 ## Event plan (written with ChatGPT, pasted back)
 1. Create an event: describe it in a text box (what happens, programme, guests).
 2. **Open ChatGPT**: the app copies a ready prompt (event description + the exact format it needs) and opens ChatGPT.
