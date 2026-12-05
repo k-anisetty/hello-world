@@ -1,3 +1,4 @@
+[hidden] { display: none !important; }
 @font-face { font-family: "QF"; src: url("fonts/QF-Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; }
 @font-face { font-family: "QF"; src: url("fonts/QF-Medium.woff2") format("woff2"); font-weight: 500; font-display: swap; }
 @font-face { font-family: "QF"; src: url("fonts/QF-Medium.woff2") format("woff2"); font-weight: 600; font-display: swap; }
@@ -92,3 +93,17 @@ input[dir=rtl], textarea[dir=rtl] { text-align: right; font-family: "QF", "Geeza
 .result-media img, .result-media video { max-height: 52vh; max-width: 100%; border-radius: 14px; }
 
 .toast { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 90px); transform: translateX(-50%); background: var(--pale); color: var(--navy); padding: 10px 16px; border-radius: 999px; font-weight: 600; z-index: 30; max-width: 90vw; text-align: center; }
+
+/* step flow */
+.step { background: rgba(11,49,104,.55); border: 1px solid rgba(189,154,95,.25); border-radius: 16px; padding: 12px 14px; margin: 12px 0; }
+.step-h { font-weight: 700; font-size: 17px; margin-bottom: 10px; display: flex; align-items: center; gap: 10px; }
+.num { width: 26px; height: 26px; border-radius: 50%; background: var(--gold); color: var(--navy); display: inline-grid; place-items: center; font-size: 14px; }
+.source-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.src { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 92px; border-radius: 14px;
+  background: var(--navy-2); border: 1px solid rgba(189,154,95,.6); color: var(--white); font: inherit; font-weight: 600; cursor: pointer; }
+.src:active { transform: scale(.98); }
+.src-ic { font-size: 28px; }
+.chosen { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--pale); font-weight: 600; }
+.seg button small { opacity: .7; font-size: 12px; margin-left: 4px; }
+#stage { aspect-ratio: auto; height: auto; }
+button:disabled, .btn:disabled { opacity: .4; }

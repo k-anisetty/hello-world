@@ -2,10 +2,20 @@
 // Draws one 1080x1920 story frame onto a canvas. Pure drawing: no DOM, no state.
 
 export const W = 1080;
-export const H = 1920;
+export let H = 1920;
 // Instagram covers the top (profile bar) and bottom (reply bar) of a story.
-export const SAFE_TOP = 250;
-export const SAFE_BOTTOM = H - 340;
+export let SAFE_TOP = 250;
+export let SAFE_BOTTOM = H - 340;
+let K = 1; // logo scale for the current format
+
+export const FORMATS = {
+  story: { label: 'Story', ratio: '9:16', h: 1920, top: 250, bottom: 340 },
+  post:  { label: 'Post',  ratio: '4:5',  h: 1350, top: 90,  bottom: 110 },
+};
+export function setFormat(name) {
+  const f = FORMATS[name] || FORMATS.story;
+  H = f.h; SAFE_TOP = f.top; SAFE_BOTTOM = f.h - f.bottom; K = f.h === 1920 ? 1 : 0.72;
+}
 
 export const BRAND = {
   navy: '#002554',      // Pantone 655C
@@ -132,13 +142,13 @@ export function drawMedia(ctx, media, view = { zoom: 1, x: 0, y: 0 }) {
 }
 
 function logoBug(ctx, assets, a) {
-  drawImageFit(ctx, assets.disc, 72, SAFE_TOP - 20, 128, a);
+  drawImageFit(ctx, assets.disc, 72, SAFE_TOP - 20 * K, 128 * K, a);
 }
 
 function handleLine(ctx, s, a) {
   if (!s.showHandle || !s.handle) return;
   setFont(ctx, 500, 30);
-  drawLines(ctx, [s.handle], W / 2, SAFE_BOTTOM + 40, 30, 40, 'center', BRAND.paleGold, { alpha: a * 0.9, weight: 500 });
+  drawLines(ctx, [s.handle], W / 2, SAFE_BOTTOM + 40 * K, 30, 40, 'center', BRAND.paleGold, { alpha: a * 0.9, weight: 500 });
 }
 
 // Two-column bilingual block (EN left, AR right) or single column.
@@ -216,13 +226,13 @@ const T = {};
 
 T.cover = (ctx, s, t, assets, hasMedia) => {
   if (hasMedia) {
-    vGradient(ctx, 0, 620, navyA(0.55), navyA(0));
-    vGradient(ctx, 640, H, navyA(0), navyA(0.96), navyA(0.72));
+    vGradient(ctx, 0, H * 0.32, navyA(0.55), navyA(0));
+    vGradient(ctx, H * 0.33, H, navyA(0), navyA(0.96), navyA(0.72));
   }
   const a0 = anim(t, 0.1);
-  const lh = 330;
+  const lh = 330 * K;
   const lw = assets.discWhiteText ? assets.discWhiteText.width * lh / assets.discWhiteText.height : 0;
-  drawImageFit(ctx, assets.discWhiteText, (W - lw) / 2, SAFE_TOP - 10 + (1 - a0) * -20, lh, a0);
+  drawImageFit(ctx, assets.discWhiteText, (W - lw) / 2, SAFE_TOP - 10 * K + (1 - a0) * -20, lh, a0);
 
   const items = [
     { en: (s.kickerEN || '').toUpperCase(), ar: s.kickerAR, weight: 600, size: 32, color: BRAND.gold, tracking: 4, maxLines: 1, after: 22 },
@@ -234,11 +244,11 @@ T.cover = (ctx, s, t, assets, hasMedia) => {
   const h = measureStacked(ctx, s, items, maxW);
   stackedCentered(ctx, s, items, SAFE_BOTTOM - h, maxW, (i) => anim(t, 0.35 + i * 0.15));
   handleLine(ctx, s, anim(t, 1.0));
-  brandPattern(ctx, W - 40, H - 120, 150, 0.25 * anim(t, 0.6));
+  brandPattern(ctx, W - 40, H - 120 * K, 150 * K, 0.25 * anim(t, 0.6));
 };
 
 T.speaker = (ctx, s, t, assets, hasMedia) => {
-  if (hasMedia) vGradient(ctx, 1000, H, navyA(0), navyA(0.95), navyA(0.7));
+  if (hasMedia) vGradient(ctx, H * 0.52, H, navyA(0), navyA(0.95), navyA(0.7));
   logoBug(ctx, assets, anim(t, 0.1));
   bilingualBlock(ctx, s, [
     { en: s.nameEN, ar: s.nameAR, weight: 700, size: 56, color: BRAND.paleGold, maxLines: 2, minSize: 40, after: 0 },
@@ -249,7 +259,7 @@ T.speaker = (ctx, s, t, assets, hasMedia) => {
 };
 
 T.caption = (ctx, s, t, assets, hasMedia) => {
-  if (hasMedia) vGradient(ctx, 780, H, navyA(0), navyA(0.95), navyA(0.72));
+  if (hasMedia) vGradient(ctx, H * 0.4, H, navyA(0), navyA(0.95), navyA(0.72));
   logoBug(ctx, assets, anim(t, 0.1));
   const lang = s.lang || 'both';
   const L = 90, R = W - 90, maxW = R - L;
@@ -279,7 +289,7 @@ T.caption = (ctx, s, t, assets, hasMedia) => {
 };
 
 T.quote = (ctx, s, t, assets, hasMedia) => {
-  if (hasMedia) vGradient(ctx, 700, H, navyA(0), navyA(0.55));
+  if (hasMedia) vGradient(ctx, H * 0.36, H, navyA(0), navyA(0.55));
   logoBug(ctx, assets, anim(t, 0.1));
   const items = [
     { en: s.textEN, ar: s.textAR, weight: 700, size: 54, color: BRAND.paleGold, maxLines: 5, minSize: 36, after: 10 },
@@ -306,12 +316,12 @@ T.quote = (ctx, s, t, assets, hasMedia) => {
 T.card = (ctx, s, t, assets, hasMedia) => {
   // navy card; media (if any) shows faintly through
   ctx.fillStyle = hasMedia ? navyA(0.86) : BRAND.navy; ctx.fillRect(0, 0, W, H);
-  brandPattern(ctx, W - 60, 420, 260, 0.22 * anim(t, 0.2));
-  brandPattern(ctx, 80, H - 260, 200, 0.18 * anim(t, 0.3));
+  brandPattern(ctx, W - 60, H * 0.22, 260 * K, 0.22 * anim(t, 0.2));
+  brandPattern(ctx, 80, H - 260 * K, 200 * K, 0.18 * anim(t, 0.3));
   const a0 = anim(t, 0.1);
-  const lh = 300;
+  const lh = 300 * K;
   const lw = assets.discWhiteText ? assets.discWhiteText.width * lh / assets.discWhiteText.height : 0;
-  drawImageFit(ctx, assets.discWhiteText, (W - lw) / 2, SAFE_TOP + 20, lh, a0);
+  drawImageFit(ctx, assets.discWhiteText, (W - lw) / 2, SAFE_TOP + 20 * K, lh, a0);
   const items = [
     { en: (s.kickerEN || '').toUpperCase(), ar: s.kickerAR, weight: 600, size: 32, color: BRAND.gold, tracking: 4, maxLines: 1, after: 24 },
     { en: s.titleEN, ar: s.titleAR, weight: 700, size: 74, color: BRAND.white, maxLines: 4, minSize: 48, after: 4 },
@@ -320,7 +330,7 @@ T.card = (ctx, s, t, assets, hasMedia) => {
   ].filter((it) => it.rule || it.en || it.ar);
   const maxW = W - 200;
   const h = measureStacked(ctx, s, items, maxW);
-  const top = Math.max(SAFE_TOP + 380, (SAFE_TOP + 340 + SAFE_BOTTOM - h) / 2 + 40);
+  const top = Math.max(SAFE_TOP + lh + 80 * K, (SAFE_TOP + lh + 40 + SAFE_BOTTOM - h) / 2 + 40 * K);
   stackedCentered(ctx, s, items, top, maxW, (i) => anim(t, 0.35 + i * 0.15));
   handleLine(ctx, s, anim(t, 0.9));
 };
@@ -339,6 +349,8 @@ function roundRect(ctx, x, y, w, h, r) {
 // ---------- entry ----------
 // slide: { template, lang, ...texts, view }  media: <img>|<video>|null  t: seconds or null (still)
 export function renderFrame(ctx, slide, media, assets, t = null, { safeGuides = false } = {}) {
+  setFormat(slide.format);
+  if (ctx.canvas.height !== H) ctx.canvas.height = H;
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = BRAND.navy; ctx.fillRect(0, 0, W, H);

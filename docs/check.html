@@ -11,6 +11,7 @@
   .step h2 { font-size: 16px; margin: 0 0 6px; color: #F3E3BC; }
   button, label.btn { display: block; width: 100%; min-height: 48px; margin: 8px 0; border: 0; border-radius: 12px; background: #BD9A5F; color: #002554; font: inherit; font-weight: 700; text-align: center; padding: 12px; }
   button.alt { background: #16407e; color: #fff; }
+  button:disabled { opacity: .35; }
   .log { font: 13px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; color: #e6ecf5; }
   .ok { color: #7ee2a8; } .bad { color: #ff9aa8; }
   video, img { max-width: 100%; max-height: 40vh; border-radius: 10px; display: block; margin: 8px auto; }
@@ -24,15 +25,16 @@
 <div class="step"><h2>1 · What this phone supports</h2><div class="log" id="env"></div></div>
 
 <div class="step">
-  <h2>2 · Open a short video</h2>
-  <p>Pick any clip with sound (a few seconds is enough).</p>
-  <label class="btn">Choose a video<input type="file" id="vid" accept="video/*" hidden></label>
+  <h2>2 · Choose a short video from your library</h2>
+  <p>Any clip with sound, a few seconds is enough.</p>
+  <label class="btn">Choose video<input type="file" id="vid" accept="video/*" hidden></label>
   <div class="log" id="vidLog"></div>
 </div>
 
 <div class="step">
-  <h2>3 · Record a 5-second story with text on top</h2>
-  <button id="rec" disabled>Record test story</button>
+  <h2>3 · Put the template on it</h2>
+  <p>This doesn't use the camera. It turns your video into a branded 5-second test story (it plays while it's being made).</p>
+  <button id="rec" disabled>Make branded video</button>
   <div class="log" id="recLog"></div>
   <div id="recOut"></div>
 </div>
@@ -41,7 +43,7 @@
   <h2>4 · Share to Instagram</h2>
   <p>Tap a button, pick <b>Instagram</b> in the share sheet, then <b>Story</b>. Don't post: just check it opens, then come back and answer.</p>
   <button id="shareImg">Share test photo</button>
-  <button id="shareVid" disabled>Share test video</button>
+  <button id="shareVid" disabled>Share test video (after step 3)</button>
   <div class="log" id="shareLog"></div>
   <p>Did Instagram open the story editor with it?</p>
   <button class="alt" data-ans="photo: yes">Photo worked</button>

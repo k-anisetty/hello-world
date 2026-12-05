@@ -1,5 +1,5 @@
 // Offline support: event venues often have poor signal.
-const CACHE = 'tbz-story-v1';
+const CACHE = 'tbz-story-v2';
 const SHELL = [
   './', 'index.html', 'styles.css', 'app.js', 'render.js', 'sample-pack.json', 'manifest.webmanifest',
   'assets/logo-disc.png', 'assets/logo-disc-whitetext.png', 'assets/logo-white.png', 'assets/logo-color.png',

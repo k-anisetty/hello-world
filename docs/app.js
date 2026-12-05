@@ -6,7 +6,7 @@ const LS_PREFS = 'tbz.prefs.v1';
 const EMPTY_PACK = { version: 1, event: {}, speakers: [], moments: [], caption: { en: '', ar: '', hashtags: [] } };
 
 let pack = load(LS_PACK) || structuredClone(EMPTY_PACK);
-const prefs = Object.assign({ lang: 'both', handle: '@tariqbinziad_qf', showHandle: false }, load(LS_PREFS));
+const prefs = Object.assign({ lang: 'both', format: 'story', handle: '@tariqbinziad_qf', showHandle: false }, load(LS_PREFS));
 let slide = null;          // current story text + framing
 let momentId = null;
 let media = null;          // { kind: 'image'|'video', el, url, duration }
@@ -90,7 +90,7 @@ function buildSlide(template, moment = null, keepView = true) {
   const ev = pack.event || {};
   const sp = speakerById(moment?.speaker ?? slide?.speakerId);
   const s = {
-    template, lang: prefs.lang, handle: prefs.handle, showHandle: prefs.showHandle,
+    template, lang: prefs.lang, format: prefs.format, handle: prefs.handle, showHandle: prefs.showHandle,
     speakerId: sp.id || null,
     kickerEN: ev.kickerEN || '', kickerAR: ev.kickerAR || '',
     titleEN: ev.titleEN || '', titleAR: ev.titleAR || '',
@@ -206,7 +206,7 @@ $('#resetView').addEventListener('click', () => { slide.view = { zoom: 1, x: 0, 
 $('#guides').addEventListener('change', draw);
 
 // ---------------- media ----------------
-$('#mediaInput').addEventListener('change', async (e) => {
+async function onFile(e) {
   const file = e.target.files[0]; e.target.value = '';
   if (!file) return;
   stopPreview();
@@ -216,28 +216,51 @@ $('#mediaInput').addEventListener('change', async (e) => {
     const v = document.createElement('video');
     v.playsInline = true; v.muted = true; v.preload = 'auto'; v.src = url;
     v.setAttribute('playsinline', ''); v.setAttribute('webkit-playsinline', '');
-    await new Promise((res, rej) => { v.onloadeddata = res; v.onerror = () => rej(new Error('Could not open this video')); }).catch((err) => toast(err.message));
+    try { await new Promise((res, rej) => { v.onloadeddata = res; v.onerror = () => rej(new Error('Could not open this video')); }); }
+    catch (err) { toast(err.message); return; }
     media = { kind: 'video', el: v, url, duration: v.duration, name: file.name };
     trim = { start: 0, end: Math.min(v.duration, 60) };
     setupTrim();
     $('#playBtn').hidden = false; $('#playBtn').textContent = '▶︎ Play';
+    sourceChosen(`🎥 Video · ${v.duration.toFixed(0)} s`);
   } else {
     const img = await loadImg(url);
     if (!img) { toast('Could not open this image'); return; }
     media = { kind: 'image', el: img, url, name: file.name };
     $('#trimWrap').hidden = true; $('#playBtn').hidden = true;
+    sourceChosen('📷 Photo');
   }
+  if (slide.template === 'card') { slide = buildSlide('cover', null); momentId = null; refreshText(); }
   slide.view = { zoom: 1, x: 0, y: 0 }; $('#zoom').value = 1;
   draw();
-});
+}
+['#inPhoto', '#inVideo', '#inLibrary'].forEach((id) => $(id).addEventListener('change', onFile));
 
-$('#clearMedia').addEventListener('click', () => {
+$('#noMedia').addEventListener('click', () => {
   stopPreview();
   if (media?.url) URL.revokeObjectURL(media.url);
   media = null; $('#trimWrap').hidden = true; $('#playBtn').hidden = true;
-  if (slide.template !== 'card') { slide = buildSlide('card', null); momentId = null; renderMoments(); renderTemplates(); renderTextFields(); }
+  slide = buildSlide('card', null); momentId = null; refreshText();
+  sourceChosen('🟦 Text card, no photo');
   draw();
 });
+
+function sourceChosen(label) {
+  $('#sourceLabel').textContent = label;
+  $('#sourcePick').hidden = true; $('#sourceChosen').hidden = false; $('#afterSource').hidden = false;
+  $('#dragHint').hidden = $('#zoom').hidden = !media;
+}
+$('#changeSource').addEventListener('click', () => { stopPreview(); $('#sourcePick').hidden = false; $('#sourceChosen').hidden = true; });
+
+function refreshText() { renderMoments(); renderTemplates(); renderTextFields(); }
+
+function setFormatUI(f) {
+  prefs.format = f; slide.format = f; save();
+  $('#formats').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.f === f));
+  $('#exportBtn').textContent = f === 'post' ? 'Make post' : 'Make story';
+  draw();
+}
+$('#formats').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => setFormatUI(b.dataset.f)));
 
 function setupTrim() {
   const d = media.duration;
@@ -359,21 +382,24 @@ function setProgress(label, f) { $('#progressLabel').textContent = label; $('#pr
 
 function showResult(file) {
   if (lastResult) URL.revokeObjectURL(lastResult.url);
+  $('#shareErr').textContent = '';
+  const kind = slide.format === 'post' ? 'Post' : 'Story';
+  $('#shareHint').innerHTML = `In the list that opens, tap <b>Instagram</b>, then <b>${kind}</b>. If Instagram isn't listed, tap <b>${file.type.startsWith('video/') ? 'Save Video' : 'Save Image'}</b>, then <b>Open Instagram</b> below and pick it from your recents.`;
   const url = URL.createObjectURL(file);
   lastResult = { file, url };
   $('#progress').hidden = true; $('#result').hidden = false;
   $('#resultMedia').innerHTML = file.type.startsWith('video/')
     ? `<video src="${url}" controls playsinline loop></video>`
     : `<img src="${url}" alt="Story preview">`;
-  const a = $('#saveBtn'); a.href = url; a.download = file.name;
 }
 
 $('#shareBtn').addEventListener('click', async () => {
   if (!lastResult) return;
   const data = { files: [lastResult.file] };
   if (navigator.canShare && navigator.canShare(data)) {
-    try { await navigator.share(data); } catch (e) { if (e.name !== 'AbortError') toast('Sharing failed. Use Save file instead.'); }
-  } else toast('Sharing files isn’t supported here. Use Save file, then post from Photos.', 3500);
+    try { await navigator.share(data); $('#shareErr').textContent = ''; }
+    catch (e) { if (e.name !== 'AbortError') $('#shareErr').textContent = `Sharing failed (${e.name}: ${e.message}). Press and hold the preview above and choose Save, then Open Instagram.`; }
+  } else $('#shareErr').textContent = 'This browser can’t share files. Press and hold the preview above and choose Save, then Open Instagram.';
 });
 
 function captionText() {
@@ -520,6 +546,7 @@ $('#langs').querySelectorAll('button').forEach((b) => b.addEventListener('click'
   slide = buildSlide(pack.moments?.[0]?.template || 'cover', pack.moments?.[0] || null);
   momentId = pack.moments?.[0]?.id || null;
   setLang(prefs.lang);
+  setFormatUI(prefs.format);
   updateHeader(); renderEventTab(); renderMoments(); renderTemplates(); renderTextFields(); draw();
   document.fonts.addEventListener?.('loadingdone', draw);
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
