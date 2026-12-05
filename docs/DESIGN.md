@@ -203,3 +203,11 @@ The existing designs (Kafu, Quran, Math Day, Appreciation, QF generic) are kept 
   - **Create SOW in Drive / Create PRF in Drive** (feed v5 `makeDoc`): copies the master Google Doc or Sheet into the request's folder and fills it in. The files are named `SOW_TBZP_<title>` (TBZP, TBZM or TBZ by school). If the request has no folder, one is created under the year's requests folder.
   - **Manual path:** "Copy SOW text", "Copy PRF lines" (pasted at cell C15), and "Copy master SOW/PRF" (the Google /copy link).
   - The master links are kept on the phone (Settings, or the masters key in the links file), never in the repo.
+
+## Open points ("To clarify") and request import
+
+- **Templates keep their format.** The SOW and PRF come from the entity's own templates and are not redesigned. Only a few sections change per request (title, objective, scope, items, timeline, PRF header), and those are the ones discussed with leadership.
+- **Open points** sit on a request: section or item ("Item 6", "Timeline", "Route (PO / cash)"), the question, and the role who must answer. Mark a point answered and record the decision, or reopen it. Answered points stay listed underneath.
+- **Follow-ups carry the questions.** The nudge emails and WhatsApp messages list the open points for the person the request is waiting on. "Ask …" on a request emails one role all their open points. In My work → Waiting on others, "To clarify, by person" sends each person one email covering all their open points across requests.
+- **ChatGPT fill** can propose open points (things the sources leave undecided). They are shown with the other proposed fields and only added if ticked.
+- **Import requests:** Settings → Linked folders & sheets takes a requests file (`{events:[…], requests:[…]}`) as well as the links file, pasted or picked from Files/Drive. Events and requests already on the phone are skipped. Role labels only in these files; names are added on the phone.

@@ -671,9 +671,9 @@ function settingsView() {
     <label class="check"><input type="checkbox" id="noCopy" ${db.prefs.noCopy ? 'checked' : ''}> Don’t keep linked people lists on this phone</label>
     <div class="hint">On: names and consent are fetched from Drive each time you open the app and are gone when you close it. Nothing is stored on the phone, but the lists need a connection. Off: a copy is kept so they also work offline. People you add to an event are kept either way.</div>
     <h3>Linked folders &amp; sheets</h3>
-    <div class="hint">Paste the contents of the Drive file “TBZ PR portal links” to add its links to the hubs. They stay on this phone.</div>
+    <div class="hint">Paste or pick a file from Drive: the links file (“TBZ PR portal links”) adds links to the hubs; a requests file (e.g. “QND 2026 requests”) adds requests to My work. They stay on this phone.</div>
     <textarea id="linksIn" rows="3" placeholder='{"events":[{"name":"…","url":"https://…"}]}'></textarea>
-    <button class="btn" id="linksGo">Import links</button>
+    <div class="row"><button class="btn" id="linksGo">Import</button><label class="btn">From a file<input type="file" id="linksFile" accept=".json,.txt,application/json,text/plain" hidden></label></div>
     <div class="field" style="margin-top:10px"><div class="label">Master SOW (Google Doc link)</div><input type="url" id="mSow" value="${esc(db.prefs.masters?.sow || '')}">
       <div class="label" style="margin-top:8px">Master PRF (Google Sheet link)</div><input type="url" id="mPrf" value="${esc(db.prefs.masters?.prf || '')}">
       <div class="label" style="margin-top:8px">My name (requester on PRFs, signs reminders)</div><input type="text" data-k="myName"></div>
@@ -681,7 +681,9 @@ function settingsView() {
     <button class="btn danger" id="reset">Clear everything</button>`);
   bind(v, db.prefs);
   ['#mSow', '#mPrf'].forEach((sel) => ($(sel, v).onchange = () => { db.prefs.masters = { sow: $('#mSow', v).value.trim(), prf: $('#mPrf', v).value.trim() }; save(); }));
-  $('#linksGo', v).onclick = () => { try { const n = importLinks($('#linksIn', v).value); toast(n ? `Added ${n} link${n > 1 ? 's' : ''}` : 'No new links in that text'); $('#linksIn', v).value = ''; } catch { toast('That is not a links file'); } };
+  const imp = (t) => { try { const n = importLinks(t); if (n >= 0) toast(n ? `Added ${n} link${n > 1 ? 's' : ''}` : 'No new links in that text'); $('#linksIn', v).value = ''; } catch { toast('That is not a links or requests file'); } };
+  $('#linksGo', v).onclick = () => imp($('#linksIn', v).value);
+  $('#linksFile', v).onchange = async (e) => { const f = e.target.files[0]; if (f) imp(await f.text()); e.target.value = ''; };
   $('#fontFiles', v).onchange = async (e) => {
     let n = 0;
     for (const f of e.target.files) {
@@ -2775,15 +2777,16 @@ function nudgeText(r, stepKey) {
   const ev = r.eventId ? getEvent(r.eventId) : null;
   const what = `"${r.title || reqType(r).label}"${ev ? ` for ${ev.titleEN || ev.titleAR}` : ''}`;
   const hi = `Dear ${p.name || roleName(reqWho(r))},`;
-  if (stepKey === 'whatsapp') return `Hi ${p.name || ''}, a quick reminder about ${what}: it is at "${st[1]}" with you.${need} Could you update me when you can? Thank you${me ? ' - ' + me : ''}`;
+  const op = openPts(r, reqWho(r)), ask = op.length ? `\n\nWhat I need from you to move it forward:\n${ptsBlock(op)}` : '';
+  if (stepKey === 'whatsapp') return `Hi ${p.name || ''}, a quick reminder about ${what}: it is at "${st[1]}" with you.${need}${op.length ? ' Still to confirm: ' + op.map((x, i) => `(${i + 1}) ${x.text}`).join(' ') : ''} Could you update me when you can? Thank you${me ? ' - ' + me : ''}`;
   if (stepKey === 'escalate') {
     const L = reqPerson(r, 'leadership');
     const tried = r.nudges.filter((n) => n.stage === r.stage).map((n) => `${(LADDER.find((l) => l[0] === n.step) || [, n.step])[1]} on ${fmtDay(n.at)}`).join('; ') || 'none logged';
-    return { to: L.email || '', subject: `Support needed: ${r.title || reqType(r).label}`, body: `Dear ${L.name || ''},\n\n${what} has been waiting at "${st[1]}" with ${p.name || roleName(reqWho(r))} for ${days} working days (since ${fmtDay(r.stageAt)}).${need}\n\nFollow-ups so far: ${tried}.\n\nCould you help move it forward?\n\nThank you,\n${me}` };
+    return { to: L.email || '', subject: `Support needed: ${r.title || reqType(r).label}`, body: `Dear ${L.name || ''},\n\n${what} has been waiting at "${st[1]}" with ${p.name || roleName(reqWho(r))} for ${days} working days (since ${fmtDay(r.stageAt)}).${need}${ask}\n\nFollow-ups so far: ${tried}.\n\nCould you help move it forward?\n\nThank you,\n${me}` };
   }
   const firm = stepKey === 'email2';
   return { to: p.email || '', subject: `${firm ? 'Second reminder' : 'Reminder'}: ${r.title || reqType(r).label}`,
-    body: `${hi}\n\n${firm ? 'Following up on my earlier message about' : 'A gentle reminder about'} ${what}. It has been at the stage "${st[1]}" since ${fmtDay(r.stageAt)} (${days} working days).${need}\n\n${firm ? 'Could you let me know today where it stands, or what you need from me to move it forward?' : 'Could you let me know where it stands, or if you need anything from me?'}\n\nThank you,\n${me}` };
+    body: `${hi}\n\n${firm ? 'Following up on my earlier message about' : 'A gentle reminder about'} ${what}. It has been at the stage "${st[1]}" since ${fmtDay(r.stageAt)} (${days} working days).${need}${ask}\n\n${firm ? 'Could you let me know today where it stands, or what you need from me to move it forward?' : 'Could you let me know where it stands, or if you need anything from me?'}\n\nThank you,\n${me}` };
 }
 function doNudge(r, stepKey) {
   const p = reqPerson(r);
@@ -2814,6 +2817,7 @@ function reqRow(r) {
     r.closed ? 'Closed ' + fmtDay(r.closed) : esc(st[1]),
     who === 'me' ? '<b>with me</b>' : who !== 'done' ? `with ${esc(p.name || roleName(who))} · ${workdaysBetween(r.stageAt, Date.now())}d` : '',
     ev && esc(ev.titleEN || ev.titleAR),
+    openPts(r).length && `<span style="color:var(--orange,#c77700)">${openPts(r).length} to clarify</span>`,
     lt?.late ? '<span style="color:var(--red)">past the PUE lead time</span>' : lt?.latest ? 'submit by ' + esc(lt.latest) : '',
     nn && !nn.done ? (nn.overdue ? `<span style="color:var(--red)">nudge due: ${LADDER[nn.step][1]}</span>` : `next nudge ${fmtDay(nn.due)}`) : nn?.done ? '<span style="color:var(--red)">escalated</span>' : '',
   ].filter(Boolean).join(' · ');
@@ -2834,7 +2838,7 @@ function trackView() {
   const render = () => {
     $$('#tab button', v).forEach((b) => b.classList.toggle('on', b.dataset.v === tab));
     const open = db.requests.filter((r) => !r.closed);
-    let html = '';
+    let html = '', pts = [];
     if (tab === 'me') {
       const mine = open.filter((r) => reqWho(r) === 'me');
       const tasks = db.tasks.filter((t) => t.status !== 'done' && (t.urgent || (t.due && t.due <= addDays(today(), 3)))).slice(0, 12);
@@ -2842,15 +2846,18 @@ function trackView() {
       const newEng = db.engagements.filter((g) => g.status === 'new').length;
       html = `${newSubs ? `<a class="verify" style="display:block;text-decoration:none" href="#/inbox"><div class="label">${newSubs} new stor${newSubs > 1 ? 'ies' : 'y'} to review</div></a>` : ''}
         ${newEng ? `<a class="verify" style="display:block;text-decoration:none" href="#/engage"><div class="label">${newEng} opportunit${newEng > 1 ? 'ies' : 'y'} not routed yet</div></a>` : ''}
+        ${(() => { const n = open.reduce((a, r) => a + openPts(r).length, 0); return n ? `<a class="verify" style="display:block;text-decoration:none" href="#/track?t=them"><div class="label">${n} point${n > 1 ? 's' : ''} to clarify with others</div></a>` : ''; })()}
         <h3>Requests at my step (${mine.length})</h3><div class="list">${mine.map(reqRow).join('') || '<div class="hint">Nothing waiting on you.</div>'}</div>
         <h3>Tasks due soon (${tasks.length})</h3><div class="list">${tasks.map((t) => `<a class="item" href="#/task/${t.id}"><div class="main"><div class="t">${esc(t.title)}</div><div class="s">${esc([t.due, t.urgent && 'urgent'].filter(Boolean).join(' · '))}</div></div><span class="chev">›</span></a>`).join('') || '<div class="hint">None.</div>'}</div>`;
     } else if (tab === 'them') {
+      pts = ptsByPerson();
       const theirs = open.filter((r) => reqWho(r) !== 'me').sort((a, b) => (nextNudge(a)?.due || 0) - (nextNudge(b)?.due || 0));
       const due = theirs.filter((r) => nextNudge(r)?.overdue).length;
       const eng = db.engagements.filter((g) => ['routed', 'focal'].includes(g.status));
       const byWho = {}; theirs.forEach((r) => { const k = reqPerson(r).name || roleName(reqWho(r)); byWho[k] = (byWho[k] || 0) + 1; });
       html = `<div class="card"><div class="label">${theirs.length} waiting · ${due} nudge${due === 1 ? '' : 's'} due today</div>
           <div class="hint" style="margin:4px 0 0">${Object.entries(byWho).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${esc(k)}: <b>${n}</b>`).join(' · ') || 'Nothing waiting.'}</div></div>
+        ${pts.length ? `<h3>To clarify, by person</h3><div class="list">${pts.map((e, i) => `<div class="item"><div class="main"><div class="t">${esc(e.person.name || roleName(e.role))}</div><div class="s">${e.n} point${e.n > 1 ? 's' : ''} · ${e.reqs.length} request${e.reqs.length > 1 ? 's' : ''}</div></div><button class="btn" data-pe="${i}" style="flex:none;width:auto;padding:4px 10px;font-size:15px">✉︎ Ask</button></div>`).join('')}</div><h3>Waiting</h3>` : ''}
         <div class="list">${theirs.map(reqRow).join('')}</div>
         ${eng.length ? `<h3>Opportunities with leadership or a focal person</h3><div class="list">${eng.map((g) => `<a class="item" href="#/engage/${g.id}"><div class="main"><div class="t">${esc(g.title || 'Untitled')}</div><div class="s">${esc(statusName(g.status))}${g.org ? ' · ' + esc(g.org) : ''}</div></div><span class="chev">›</span></a>`).join('')}</div>` : ''}`;
     } else {
@@ -2858,6 +2865,11 @@ function trackView() {
       html = `<div class="list">${done.map(reqRow).join('') || '<div class="hint">Nothing closed yet.</div>'}</div>`;
     }
     $('#body', v).innerHTML = html;
+    $$('[data-pe]', v).forEach((b) => (b.onclick = () => {
+      const e = pts[+b.dataset.pe], m = ptsMail(e.role, e.reqs, e.person);
+      e.reqs.forEach((r) => reqLog(r, `Asked ${e.person.name || roleName(e.role)} to confirm ${openPts(r, e.role).length} point(s)`)); save();
+      location.href = `mailto:${encodeURIComponent(m.to)}?subject=${encodeURIComponent(m.subject)}&body=${encodeURIComponent(m.body)}`;
+    }));
   };
   $$('#tab button', v).forEach((b) => (b.onclick = () => { tab = b.dataset.v; history.replaceState(null, '', '#/track?t=' + tab); render(); }));
   render();
@@ -2884,6 +2896,7 @@ function reqView(id) {
       <div class="label" style="margin-top:8px">Needed by</div><input type="date" data-k="needBy">
       <div class="label" style="margin-top:8px">Folder or file in Drive (link)</div><input type="url" data-k="folder" placeholder="https://drive.google.com/…">
       ${r.folder ? `<a class="btn" style="margin-top:6px;display:block;text-align:center" href="${esc(r.folder)}" target="_blank">Open the folder</a>` : ''}</div>
+    ${ptsHtml(r)}
     ${ctxHtml(r)}
 
     <h3>Where it is</h3>
@@ -2925,7 +2938,7 @@ function reqView(id) {
     if (k === 'eventId') { const ev = getEvent(r.eventId); if (ev?.school && !r.school) r.school = ev.school; save(); }
     if (['needBy', 'eventId'].includes(k)) route();
   });
-  wireCtx(v, r);
+  wireCtx(v, r); wirePts(v, r);
   if ($('#newSup', v)) $('#newSup', v).onclick = (e) => { e.preventDefault(); const en = { id: uid('new'), name: r.vendor || '', status: 'Not contacted', category: 'Supplier' }; (db.entities.rows ||= []).push(en); save(); detour('#/entity/' + en.id, { kind: 'supplier', reqId: r.id, entId: en.id, back: '#/req/' + r.id, label: `${T.label}: ${r.title || 'request'}` }); };
   $('#next', v).onclick = () => { if (r.closed) { r.closed = 0; reqLog(r, 'Reopened'); save(); } else { const wasStock = reqStage(r)[0] === 'stock'; moveStage(r, 1); if (wasStock && r.items.length && confirm('Add these items to Stock?')) addToStock(r); } route(); };
   $('#back', v).onclick = () => { moveStage(r, -1); route(); };
@@ -3160,6 +3173,7 @@ function hubView(key, sub) {
 // Paste a JSON of links (from the Drive file "TBZ PR portal links") into Settings.
 function importLinks(text) {
   const o = parseAnswer(text); let n = 0;
+  if (Array.isArray(o.requests)) { const k = importRequests(o); toast(`Added ${k.rq} request${k.rq === 1 ? '' : 's'}${k.ev ? ` and ${k.ev} event${k.ev > 1 ? 's' : ''}` : ''}${k.skip ? ` · ${k.skip} already here` : ''}`, 5000); return -1; }
   if (o.masters && typeof o.masters === 'object') { db.prefs.masters = { ...(db.prefs.masters || {}), ...o.masters }; n++; }
   for (const [k, arr] of Object.entries(o)) if (Array.isArray(arr)) { const L = (db.prefs.links[k] ||= []); for (const l of arr) if (l.url && !L.some((x) => x.url === l.url)) { L.push({ name: l.name || 'Link', url: l.url }); n++; } }
   save(); return n;
@@ -3335,7 +3349,7 @@ ${proc ? `This is a QF PUE procurement. The Scope of Work (SOW) has: Objective (
 route is "goods" or "service"; tender is "competitive" (limited/open quotes) or "single" (single source, needs a justification).` : ''}
 
 Answer ONLY with JSON in this shape (omit what you can't fill):
-{"title":"","needBy":"YYYY-MM-DD","notes":""${proc ? ',"route":"goods|service","tender":"competitive|single","vendor":"","items":[{"desc":"","qty":"","uom":"","price":""}],"objective":["…"],"scope":["…"],"milestones":[{"what":"","when":""}],"timeframe":"e.g. by 10 December 2026","singleSource":"justification if single source"' : ''}}
+{"title":"","needBy":"YYYY-MM-DD","notes":""${proc ? ',"route":"goods|service","tender":"competitive|single","vendor":"","items":[{"desc":"","qty":"","uom":"","price":""}],"objective":["…"],"scope":["…"],"milestones":[{"what":"","when":""}],"timeframe":"e.g. by 10 December 2026","singleSource":"justification if single source"' : ''},"points":[{"section":"e.g. Item 3 or Timeline","text":"what is still undecided or unclear in the sources","who":"one of: ${ROLES.map((x) => x[0]).join('|')}"}]}
 
 Current request:
 ${JSON.stringify(cur, null, 1)}
@@ -3351,6 +3365,9 @@ function ctxProposal(r, o) {
   add('title', 'Title', r.title, o.title, (x) => (r.title = x));
   if (/^\d{4}-\d\d-\d\d$/.test(o.needBy || '')) add('needBy', 'Needed by', r.needBy, o.needBy, (x) => (r.needBy = x));
   add('notes', 'Notes (added)', '', o.notes, (x) => (r.notes = [r.notes, x].filter(Boolean).join('\n')));
+  const newPts = (Array.isArray(o.points) ? o.points : []).filter((p) => p && p.text && !ptsOf(r).some((q) => q.text === p.text));
+  if (newPts.length) P.push({ k: 'points', label: 'To clarify (added)', now: '', next: newPts.map((p) => `${p.section ? '[' + p.section + '] ' : ''}${p.text} → ${roleName(p.who || 'other')}`).join('\n'),
+    apply: () => newPts.forEach((p) => ptsOf(r).push({ id: uid('p'), section: String(p.section || ''), text: String(p.text), who: ROLES.some((x) => x[0] === p.who) ? p.who : 'other', status: 'open', answer: '', at: Date.now() })) });
   if (r.type === 'procurement') {
     if (['goods', 'service'].includes(o.route)) add('route', 'Goods or service', r.route, o.route, (x) => (r.route = x));
     if (['competitive', 'single'].includes(o.tender)) add('tender', 'Tender method', r.tender, o.tender, (x) => (r.tender = x));
@@ -3468,6 +3485,84 @@ function wireSow(v, r) {
   };
   $('#mkSow', v).onclick = () => make('sow');
   $('#mkPrf', v).onclick = () => make('prf');
+}
+
+// ---------- open points: what still needs to be clarified, and by whom ----------
+// Templates (SOW, PRF) keep their format; only a few sections change per request, and those are what gets discussed.
+// Each open point sits on a section or item, names the role who must answer, and goes into the follow-up emails.
+const PT_SECTIONS = ['Title', 'Objective', 'Scope', 'Items', 'Timeline', 'Route (PO / cash)', 'Budget', 'Dates', 'Approval', 'Other'];
+const ptsOf = (r) => (r.points ||= []);
+const openPts = (r, role) => ptsOf(r).filter((p) => p.status !== 'resolved' && (!role || p.who === role));
+const ptLabel = (p) => `${p.section ? '[' + p.section + '] ' : ''}${p.text}`;
+function ptsBlock(list) { return list.map((p, i) => `${i + 1}. ${ptLabel(p)}`).join('\n'); }
+// An email asking one person everything that is open with them, across one or more requests.
+function ptsMail(role, reqs, person = {}) {
+  const me = db.prefs.myName || '';
+  const parts = reqs.map((r) => { const ev = r.eventId ? getEvent(r.eventId) : null; return `${r.title || reqType(r).label}${ev ? ` (${ev.titleEN || ev.titleAR})` : ''}${r.needBy ? `, needed by ${r.needBy}` : ''}:\n${ptsBlock(openPts(r, role))}`; });
+  const n = reqs.reduce((s, r) => s + openPts(r, role).length, 0);
+  return { to: person.email || '', subject: `To confirm: ${reqs.length === 1 ? reqs[0].title : n + ' points'}`,
+    body: `Dear ${person.name || roleName(role)},\n\nTo finalise ${reqs.length === 1 ? 'this request' : 'these requests'}, could you confirm the following${reqs.some((r) => r.needBy) ? ' as soon as possible' : ''}:\n\n${parts.join('\n\n')}\n\nA short reply against each number is enough.\n\nThank you,\n${me}` };
+}
+function ptsHtml(r) {
+  const all = ptsOf(r), open = openPts(r);
+  const row = (p) => { const i = all.indexOf(p); return `<div class="item" style="align-items:flex-start"><div class="main"><div class="t" style="${p.status === 'resolved' ? 'text-decoration:line-through;color:var(--text2)' : ''}">${esc(p.text)}</div>
+    <div class="s">${esc([p.section, roleName(p.who || 'other') + (reqPerson(r, p.who).name ? ' · ' + reqPerson(r, p.who).name : '')].filter(Boolean).join(' · '))}${p.answer ? `<br><b>Answer:</b> ${esc(p.answer)}` : ''}</div></div>
+    <button class="btn" data-pr="${i}" style="flex:none;width:auto;padding:4px 10px;font-size:15px">${p.status === 'resolved' ? 'Reopen' : 'Answered'}</button><button class="btn" data-px="${i}" style="flex:none;width:auto;padding:4px 8px;font-size:15px">✕</button></div>`; };
+  const roles = [...new Set(open.map((p) => p.who || 'other'))];
+  return `<h3>To clarify (${open.length} open)</h3>
+    <div class="list" id="pts">${open.map(row).join('') || '<div class="hint">Nothing open. Add what still needs a decision: a section, an item, a date, the route.</div>'}</div>
+    ${roles.length ? `<div class="chips" style="margin-top:6px">${roles.map((k) => `<button data-pm="${esc(k)}">✉︎ Ask ${esc(reqPerson(r, k).name || roleName(k))} (${openPts(r, k).length})</button>`).join('')}</div>` : ''}
+    <details class="more" style="margin-top:6px"><summary>+ Add a point to clarify</summary><div class="in">
+      <textarea id="ptText" rows="2" placeholder="e.g. Ceiling bunting: approval to fix to the ceiling tiles, keep or remove?"></textarea>
+      <div class="pair" style="margin-top:6px"><input type="text" id="ptSec" list="ptSecs" placeholder="Section or item (e.g. Item 6)"><select id="ptWho">${ROLES.map(([k, n]) => `<option value="${k}">${esc(n)}</option>`).join('')}</select></div>
+      <datalist id="ptSecs">${PT_SECTIONS.concat((r.items || []).map((x, i) => `Item ${i + 1}`)).map((s) => `<option value="${esc(s)}">`).join('')}</datalist>
+      <button class="btn primary" id="ptAdd" style="width:100%;margin-top:6px">Add</button></div></details>
+    ${all.length > open.length ? `<details class="more"><summary>Answered (${all.length - open.length})</summary><div class="in"><div class="list">${all.filter((p) => p.status === 'resolved').map(row).join('')}</div></div></details>` : ''}`;
+}
+function wirePts(v, r) {
+  const all = ptsOf(r);
+  $$('[data-pr]', v).forEach((b) => (b.onclick = () => {
+    const p = all[+b.dataset.pr];
+    if (p.status === 'resolved') { p.status = 'open'; p.answer = ''; reqLog(r, 'Reopened: ' + p.text.slice(0, 60)); }
+    else { const a = prompt('What was decided? (optional)', p.answer || ''); if (a == null) return; p.status = 'resolved'; p.answer = a.trim(); p.doneAt = Date.now(); reqLog(r, 'Clarified: ' + p.text.slice(0, 60) + (p.answer ? ' → ' + p.answer.slice(0, 60) : '')); }
+    save(); route();
+  }));
+  $$('[data-px]', v).forEach((b) => (b.onclick = () => { if (confirm('Remove this point?')) { all.splice(+b.dataset.px, 1); save(); route(); } }));
+  $$('[data-pm]', v).forEach((b) => (b.onclick = () => {
+    const role = b.dataset.pm, m = ptsMail(role, [r], reqPerson(r, role));
+    reqLog(r, `Asked ${reqPerson(r, role).name || roleName(role)} to confirm ${openPts(r, role).length} point(s)`); save();
+    location.href = `mailto:${encodeURIComponent(m.to)}?subject=${encodeURIComponent(m.subject)}&body=${encodeURIComponent(m.body)}`;
+  }));
+  if ($('#ptAdd', v)) $('#ptWho', v).value = reqWho(r) !== 'me' && reqWho(r) !== 'done' ? reqWho(r) : 'slt';
+  $('#ptAdd', v).onclick = () => {
+    const text = $('#ptText', v).value.trim(); if (!text) return toast('Write the point first');
+    all.push({ id: uid('p'), section: $('#ptSec', v).value.trim(), text, who: $('#ptWho', v).value, status: 'open', answer: '', at: Date.now() }); reqLog(r, 'To clarify: ' + text.slice(0, 60)); save(); route();
+  };
+}
+// Across all open requests: who owes answers, and one email each.
+function ptsByPerson() {
+  const g = new Map();
+  for (const r of db.requests.filter((x) => !x.closed)) for (const p of openPts(r)) {
+    const role = p.who || 'other', per = reqPerson(r, role), key = (per.email || per.name || role).toLowerCase();
+    if (!g.has(key)) g.set(key, { role, person: per, reqs: new Set(), n: 0 });
+    const e = g.get(key); e.reqs.add(r); e.n++;
+  }
+  return [...g.values()].map((e) => ({ ...e, reqs: [...e.reqs] })).sort((a, b) => b.n - a.n);
+}
+
+// Import prepared requests (from a Drive file such as "QND 2026 requests (import into portal).json").
+// Adds the events and requests that are not on this phone yet; ones already here are left as they are.
+function importRequests(o) {
+  let ev = 0, rq = 0, skip = 0;
+  for (const e of o.events || []) { if (!e.id || db.events.some((x) => x.id === e.id)) continue; db.events.push(newEvent(e)); ev++; }
+  for (const q of o.requests || []) {
+    if (q.id && reqById(q.id)) { skip++; continue; }
+    const r = newRequest(REQ_TYPES[q.type] ? q.type : 'general', { ...q, id: q.id || uid('q') });
+    r.points = (q.points || []).map((p) => ({ id: p.id || uid('p'), section: p.section || '', text: String(p.text || ''), who: ROLES.some((x) => x[0] === p.who) ? p.who : 'other', status: p.status === 'resolved' ? 'resolved' : 'open', answer: p.answer || '', at: Date.now() }));
+    r.log = [...(q.log || []), { at: Date.now(), text: 'Imported' }];
+    db.requests.push(r); rq++;
+  }
+  save(); return { ev, rq, skip };
 }
 
 // ================= boot =================
