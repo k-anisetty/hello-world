@@ -139,3 +139,6 @@ details.more h3 { margin-left: 0; }
 .card .row .btn { min-height: 40px; font-size: 15px; }
 .steps { padding-left: 20px; margin: 6px 0; font-size: 15px; line-height: 1.45; } .steps li { margin: 8px 0; } .steps .btn { padding: 6px 12px; min-height: 0; margin-right: 6px; }
 .offline { border-left-color: var(--red); }
+.picker .item.picked { background: var(--tint-bg); }
+.picker .ar { color: var(--text2); font-weight: 400; margin-left: 6px; }
+.verify .fix { margin: -4px 0 10px 32px; }

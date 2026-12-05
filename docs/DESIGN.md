@@ -54,6 +54,7 @@ Carousel: up to 20 slides (4:5), each with its own photo, layout and text; share
 ## People lists (staff, students)
 Imported from Excel/CSV files (Files, Drive, OneDrive) or pasted from a spreadsheet; stored on the phone, work offline.
 Each list shows when it was last updated; a failed update keeps the previous list and says why. Lists over 30 days old are flagged.
+On the story screen: **Who's in this?** › Student / Staff / Search all. Students: list › grade › class › tap names (several at once); staff: list › grade › name; or type a name in English or Arabic. Picks join the event's people and are tagged on the story; on a speaker or quote layout the first pick is the speaker. Students get a bilingual class line (e.g. "Grade 5A student" / "الصف 5 - أ"). Missing Arabic names or positions can be typed straight into the "Check before posting" box. Students' Arabic names come from the feed, which matches them inside Google (by student number or QID, never sent to the phone).
 In an event: Speakers & people › **From people lists** (search, filter by list and grade). Complete bilingual entries count as checked.
 
 ### Linked source (one place for all lists)

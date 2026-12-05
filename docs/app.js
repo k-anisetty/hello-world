@@ -499,11 +499,9 @@ function speakersView(id, fromStory) {
   $('#add', v).onclick = () => { ev.speakers.unshift(newSpeaker()); save(); route(); };
   $('#fromList', v).onclick = () => personPicker($('#picker', v), (p, list) => {
     if (ev.speakers.some((x) => x.listId === p.id)) return toast('Already added');
-    const complete = !!(p.nameAR && p.nameEN && p.roleAR && p.roleEN);
-    // Names from an imported staff/student list count as checked when complete in both languages.
-    ev.speakers.unshift(newSpeaker({ nameEN: p.nameEN, nameAR: p.nameAR, roleEN: p.roleEN, roleAR: p.roleAR, listId: p.id, from: list.name, verified: complete }));
-    save(); toast(`Added ${p.nameEN || p.nameAR}${complete ? '' : ' (check the missing language)'}`); route();
-  });
+    const sp = personFromList(ev, p, list);
+    toast(`Added ${p.nameEN || p.nameAR}${sp.verified ? '' : ' (check the missing language)'}`); route();
+  }, { isPicked: (p) => ev.speakers.some((x) => x.listId === p.id) });
 }
 
 function detailsView(id) {
@@ -1037,7 +1035,7 @@ async function saveListsToFiles(lists) {
 }
 function whyFailed(err) {
   if (!navigator.onLine) return 'No internet connection';
-  if (err.name === 'AbortError') return `No reply within ${SYNC_TIMEOUT / 1000} seconds (weak signal or the source is slow)`;
+  if (err.name === 'AbortError') return 'No reply in time (weak signal, or the source is slow)';
   if (err.name === 'TypeError') return 'Could not reach the source (no internet, or the link is wrong or blocked)';
   return err.message;
 }
@@ -1047,7 +1045,8 @@ async function syncList(l, { force = false } = {}) {
   if (!force && Date.now() - (l.synced || 0) < SYNC_EVERY) return;
   if (!force && l.error && l.lastTry && Date.now() - l.lastTry < 10 * 60000) return; // failed a moment ago
   syncing.add(l.id); l.lastTry = Date.now();
-  const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), SYNC_TIMEOUT);
+  // Google scripts can take a while the first time (they convert Excel files), so they get longer.
+  const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), isScript(l.sourceUrl) ? SYNC_TIMEOUT * 3 : SYNC_TIMEOUT);
   try {
     const r = await fetch(sourceHref(l), { signal: ctl.signal, cache: 'no-store', redirect: 'follow' });
     if (!r.ok) throw new Error(`The source answered “${r.status} ${r.statusText || 'error'}”`);
@@ -1100,7 +1099,7 @@ function withKey(url) {
   try { const u = new URL(url.trim()); if (isScript(url) && !u.searchParams.has('key')) u.searchParams.set('key', sheetKey()); return u.href; } catch { return url.trim(); }
 }
 async function fetchJSON(url) {
-  const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), SYNC_TIMEOUT);
+  const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), SYNC_TIMEOUT * 3);
   try {
     const r = await fetch(url, { signal: ctl.signal, cache: 'no-store' });
     if (!r.ok) throw new Error(`The link answered “${r.status}”`);
@@ -1300,29 +1299,70 @@ function listView(id) {
   $('#del', v).onclick = () => { if (confirm('Delete this list from the phone?')) { db.lists = db.lists.filter((x) => x.id !== id); save(); go('#/people'); } };
 }
 
-// Search across all lists, filter by list and grade; onPick(person, list).
-function personPicker(box, onPick) {
-  if (!db.lists.length) { box.innerHTML = '<div class="verify"><div class="hint" style="margin:0">No people lists yet. <a href="#/people">Add one</a> (staff or students) first.</div></div>'; return; }
-  let listId = '', grade = '';
-  box.innerHTML = `${offlineNote()}<div class="card">
-    <input type="text" id="pq" placeholder="Search name">
+// Students or staff: list -> grade -> class -> name, or search. onPick(person, list). Stays open for several picks.
+const listKind = (l) => (l.kind || (/student|pupil|طلاب|طالب/i.test(l.name) ? 'students' : 'staff'));
+const gradeSort = (a, b) => {
+  const rank = (g) => (g === 'PS3' ? -3 : g === 'PS4' ? -2 : g === 'KG' ? -1 : parseInt(g, 10) || 99);
+  return rank(a) - rank(b) || a.localeCompare(b);
+};
+const gradeLabel = (g) => (/^\d+$/.test(g) ? 'Grade ' + g : g);
+// Position line for a student, from the list's grade and class.
+const SECTION_AR = { A: 'أ', B: 'ب', C: 'ج', D: 'د', E: 'هـ', F: 'و' };
+function studentRole(p) {
+  const g = p.grade || '', sec = (p.section || '').toUpperCase();
+  const en = g ? `${/^\d+$/.test(g) ? 'Grade ' + g + sec : g + (sec ? ' ' + sec : '')} student` : 'Student';
+  const gAR = g === 'KG' ? 'الروضة' : /^PS\d$/.test(g) ? 'التمهيدي ' + g.slice(2) : g ? 'الصف ' + g : '';
+  const ar = gAR ? `${gAR}${sec.length === 1 && SECTION_AR[sec] ? ' - ' + SECTION_AR[sec] : ''}` : '';
+  return { roleEN: en, roleAR: ar };
+}
+// Add someone from a list to the event's people (once), and return them.
+function personFromList(ev, p, list) {
+  const had = ev.speakers.find((x) => x.listId === p.id);
+  if (had) return had;
+  const student = listKind(list) === 'students';
+  const role = student ? studentRole(p) : { roleEN: p.roleEN, roleAR: p.roleAR };
+  const o = { nameEN: p.nameEN, nameAR: p.nameAR, roleEN: role.roleEN || '', roleAR: role.roleAR || '', listId: p.id, from: list.name, student };
+  // Names from an imported list count as checked when complete in both languages.
+  const sp = newSpeaker({ ...o, verified: !!(o.nameAR && o.nameEN && o.roleAR && o.roleEN) });
+  ev.speakers.unshift(sp); save();
+  return sp;
+}
+function personPicker(box, onPick, { kind = '', isPicked = () => false } = {}) {
+  const lists = db.lists.filter((l) => !kind || listKind(l) === kind);
+  if (!lists.length) {
+    box.innerHTML = `<div class="verify"><div class="hint" style="margin:0">No ${kind === 'students' ? 'student' : kind === 'staff' ? 'staff' : ''} lists yet. <a href="#/people">Add or link one</a> first.</div></div>`;
+    return;
+  }
+  let listId = lists.length === 1 ? lists[0].id : '', grade = '', section = '';
+  box.innerHTML = `${offlineNote(lists)}<div class="card picker">
+    <input type="text" enterkeyhint="search" autocomplete="off" id="pq" placeholder="Search ${kind === 'students' ? 'student' : kind === 'staff' ? 'staff' : ''} name (English or Arabic)">
     <div class="chips" id="pl" style="margin-top:8px"></div>
     <div class="chips" id="pg" style="margin-top:6px"></div>
+    <div class="chips" id="ps" style="margin-top:6px"></div>
     <div class="list" id="pr" style="margin-top:8px"></div></div>`;
+  const chipRow = (sel, items, curV, set) => {
+    $(sel, box).innerHTML = items.length > 1 ? items.map(([v, n]) => `<button data-v="${esc(v)}" class="${v === curV ? 'on' : ''}">${esc(n)}</button>`).join('') : '';
+    $$(sel + ' button', box).forEach((b) => (b.onclick = () => { set(b.dataset.v); render(); }));
+  };
   const render = () => {
-    $('#pl', box).innerHTML = [['', 'All lists'], ...db.lists.map((l) => [l.id, l.name])].map(([id, n]) => `<button data-v="${id}" class="${id === listId ? 'on' : ''}">${esc(n)}</button>`).join('');
-    const lists = db.lists.filter((l) => !listId || l.id === listId);
-    const grades = [...new Set(lists.flatMap((l) => l.people.map((p) => p.grade)).filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-    $('#pg', box).innerHTML = grades.length ? [['', 'All grades'], ...grades.map((g) => [g, 'Grade ' + g])].map(([g, n]) => `<button data-v="${esc(g)}" class="${g === grade ? 'on' : ''}">${esc(n)}</button>`).join('') : '';
+    chipRow('#pl', [['', 'All'], ...lists.map((l) => [l.id, l.name])], listId, (v) => { listId = v; grade = section = ''; });
+    const inList = lists.filter((l) => !listId || l.id === listId);
+    const grades = [...new Set(inList.flatMap((l) => l.people.map((p) => p.grade)).filter(Boolean))].sort(gradeSort);
+    chipRow('#pg', grades.length ? [['', 'All grades'], ...grades.map((g) => [g, gradeLabel(g)])] : [], grade, (v) => { grade = v; section = ''; });
+    const sections = grade ? [...new Set(inList.flatMap((l) => l.people.filter((p) => p.grade === grade).map((p) => p.section)).filter(Boolean))].sort() : [];
+    chipRow('#ps', sections.length ? [['', 'All classes'], ...sections.map((x) => [x, `${gradeLabel(grade)} ${x}`])] : [], section, (v) => { section = v; });
     const q = $('#pq', box).value.trim().toLowerCase();
-    const rows = lists.flatMap((l) => l.people.map((p) => [p, l])).filter(([p]) => (!grade || p.grade === grade) && (!q || [p.nameEN, p.nameAR, p.roleEN].join(' ').toLowerCase().includes(q))).slice(0, 60);
-    $('#pr', box).innerHTML = rows.map(([p, l], i) => `<button class="item" data-i="${i}"><div class="main"><div class="t">${esc(p.nameEN || p.nameAR)}</div><div class="s">${esc([p.roleEN, p.grade && 'Grade ' + p.grade + (p.section ? ' ' + p.section : ''), l.name].filter(Boolean).join(' · '))}</div></div><span style="color:var(--tint)">Add</span></button>`).join('') || '<div class="hint">Nobody found.</div>';
-    $$('#pl button', box).forEach((b) => (b.onclick = () => { listId = b.dataset.v; grade = ''; render(); }));
-    $$('#pg button', box).forEach((b) => (b.onclick = () => { grade = b.dataset.v; render(); }));
-    $$('#pr .item', box).forEach((b) => (b.onclick = () => onPick(...rows[+b.dataset.i])));
+    const all = inList.flatMap((l) => l.people.map((p) => [p, l]))
+      .filter(([p]) => (!grade || p.grade === grade) && (!section || p.section === section) && (!q || [p.nameEN, p.nameAR, p.roleEN].join(' ').toLowerCase().includes(q)));
+    // Long lists: ask to narrow down rather than show hundreds.
+    const narrow = !q && !grade && all.length > 80;
+    const rows = narrow ? [] : all.sort((a, b) => (a[0].nameEN || a[0].nameAR).localeCompare(b[0].nameEN || b[0].nameAR)).slice(0, 150);
+    $('#pr', box).innerHTML = narrow ? `<div class="hint">${all.length} people. Choose a grade or type a name.</div>`
+      : rows.map(([p, l], i) => { const on = isPicked(p); return `<button class="item${on ? ' picked' : ''}" data-i="${i}"><div class="main"><div class="t">${esc(p.nameEN || p.nameAR)}${p.nameAR && p.nameEN ? ` <span dir="rtl" class="ar">${esc(p.nameAR)}</span>` : ''}</div><div class="s">${esc([p.roleEN, p.grade && gradeLabel(p.grade) + (p.section ? ' ' + p.section : ''), lists.length > 1 && !listId ? l.name : ''].filter(Boolean).join(' · '))}${p.nameAR ? '' : ' · <span style="color:var(--orange)">no Arabic name</span>'}</div></div><span style="color:var(--tint)">${on ? '✓' : 'Add'}</span></button>`; }).join('') || '<div class="hint">Nobody found.</div>';
+    $$('#pr .item', box).forEach((b) => (b.onclick = () => { onPick(...rows[+b.dataset.i]); render(); }));
   };
   wireOfflineNote(box);
-  $('#pq', box).oninput = render; render(); $('#pq', box).focus();
+  $('#pq', box).oninput = render; render();
 }
 
 // ================= carousel =================
@@ -1468,6 +1508,10 @@ function storyView(id, sid) {
       </div>
     </div>
     <div id="fields"></div>
+    <div class="field" id="who"><div class="label">Who's in this?</div>
+      <div class="chips" id="inClip"></div>
+      <div class="seg" id="whoKind" style="margin-top:8px"><button data-v="students">Student</button><button data-v="staff">Staff</button><button data-v="">Search all</button></div>
+      <div id="whoPicker" style="margin-top:8px"></div></div>
     <div id="people"></div>
     <div class="sticky-actions"><button class="btn primary big" id="make">Make</button><div class="hint center" id="blocked"></div></div>
 
@@ -1558,8 +1602,38 @@ function storyView(id, sid) {
       + (list.length ? '<div class="hint">Grey text comes from the event. Type to change it for this story only.</div>' : '');
     bind($('#fields', v), st, () => draw());
   };
+  // Who's in this: picked people are added to the event and tagged on this story; for a name card, the first pick is the speaker.
+  const inClip = () => {
+    const ids = [...new Set([st.speakerId, ...st.people].filter(Boolean))];
+    $('#inClip', v).innerHTML = ids.map((i) => spById(ev, i)).filter(Boolean).map((p) => `<button data-x="${p.id}" class="on">${esc(p.nameEN || p.nameAR || 'Unnamed')}${p.id === st.speakerId ? ' · speaker' : ''} ✕<small>${esc(p.roleEN || '')}</small></button>`).join('')
+      || '<span class="hint" style="margin:0">Nobody picked. Optional for coverage; needed for a speaker.</span>';
+    $$('#inClip button', v).forEach((b) => (b.onclick = () => {
+      const x = b.dataset.x; st.people = st.people.filter((i) => i !== x); if (st.speakerId === x) st.speakerId = null;
+      save(); inClip(); people(); draw(); refreshPicker?.();
+    }));
+  };
+  let refreshPicker = null;
+  let whoKind = null;
+  const whoSeg = () => {
+    $$('#whoKind button', v).forEach((b) => b.classList.toggle('on', b.dataset.v === whoKind));
+    $$('#whoKind button', v).forEach((b) => (b.onclick = () => {
+      whoKind = whoKind === b.dataset.v ? null : b.dataset.v; whoSeg();
+      const box = $('#whoPicker', v);
+      if (whoKind === null) { box.innerHTML = ''; refreshPicker = null; return; }
+      const tagged = (p) => { const sp = ev.speakers.find((x) => x.listId === p.id); return !!sp && (st.people.includes(sp.id) || st.speakerId === sp.id); };
+      const open = () => personPicker(box, (p, list) => {
+        const sp = personFromList(ev, p, list);
+        if (tagged(p)) { st.people = st.people.filter((i) => i !== sp.id); if (st.speakerId === sp.id) st.speakerId = null; }
+        else if (needsSpeaker() && !st.speakerId) st.speakerId = sp.id;
+        else st.people = [...new Set([...st.people, sp.id])];
+        save(); inClip(); people(); draw();
+      }, { kind: whoKind, isPicked: tagged });
+      refreshPicker = open; open();
+    }));
+  };
+  const needsSpeaker = () => st.kind === 'speaker' || st.template === 'speaker' || st.template === 'quote';
   const people = () => {
-    const showsName = st.kind === 'speaker' || st.template === 'speaker' || st.template === 'quote';
+    const showsName = needsSpeaker();
     const opts = ev.speakers.map((s) => `<option value="${s.id}" ${s.id === st.speakerId ? 'selected' : ''}>${esc(s.nameEN || s.nameAR || 'Unnamed')}${s.roleEN ? ' · ' + esc(s.roleEN) : ''}</option>`).join('');
     const check = peopleToCheck(ev, st);
     $('#people', v).innerHTML = `
@@ -1567,12 +1641,17 @@ function storyView(id, sid) {
         <select id="spSel"><option value="">Choose…</option>${opts}</select>
         <a href="#/event/${ev.id}/speakers/${st.id}" style="display:block;margin-top:8px;font-size:15px">Add or edit people</a></div>` : ''}
       ${check.length ? `<div class="verify"><div class="label">Check before posting</div><div class="hint" style="margin:0">Name and position, in both languages.</div>
-        ${check.map((p) => `<label><input type="checkbox" data-v="${p.id}" ${p.verified ? 'checked' : ''}><span><span dir="rtl">${esc(p.nameAR || '— الاسم ناقص')} · ${esc(p.roleAR || '— المنصب ناقص')}</span><br>${esc(p.nameEN || '— name missing')} · ${esc(p.roleEN || '— position missing')}</span></label>`).join('')}</div>` : ''}`;
+        ${check.map((p) => `<label><input type="checkbox" data-v="${p.id}" ${p.verified ? 'checked' : ''}><span><span dir="rtl">${esc(p.nameAR || '— الاسم ناقص')} · ${esc(p.roleAR || '— المنصب ناقص')}</span><br>${esc(p.nameEN || '— name missing')} · ${esc(p.roleEN || '— position missing')}</span></label>
+          ${!(p.nameAR && p.nameEN && p.roleAR && p.roleEN) ? `<div class="pair fix" data-p="${p.id}">${[['nameAR', 'الاسم بالعربية', 'rtl'], ['roleAR', 'المنصب بالعربية', 'rtl'], ['nameEN', 'Name in English', 'ltr'], ['roleEN', 'Position in English', 'ltr']].filter(([k]) => !p[k]).map(([k, ph, d]) => `<input type="text" dir="${d}" data-f="${k}" placeholder="${ph}">`).join('')}</div>` : ''}`).join('')}</div>` : ''}`;
     $('#tags', v).innerHTML = ev.speakers.filter((s) => !(showsName && s.id === st.speakerId))
       .map((s) => `<button data-id="${s.id}" class="${st.people.includes(s.id) ? 'on' : ''}">${esc(s.nameEN || s.nameAR || 'Unnamed')}<small>${esc(s.roleEN || '')}</small></button>`).join('') || '<span class="hint" style="margin:0">Nobody listed yet.</span>';
-    $('#spSel', v)?.addEventListener('change', (e) => { st.speakerId = e.target.value || null; st.people = st.people.filter((x) => x !== st.speakerId); save(); people(); draw(); });
-    $$('#tags button', v).forEach((b) => (b.onclick = () => { const i = b.dataset.id; st.people = st.people.includes(i) ? st.people.filter((x) => x !== i) : [...st.people, i]; save(); people(); }));
-    $$('.verify input', v).forEach((c) => (c.onchange = () => {
+    $('#spSel', v)?.addEventListener('change', (e) => { st.speakerId = e.target.value || null; st.people = st.people.filter((x) => x !== st.speakerId); save(); people(); inClip(); draw(); });
+    $$('.fix', v).forEach((row) => {
+      const p = spById(ev, row.dataset.p);
+      $$('input', row).forEach((inp) => (inp.onchange = () => { p[inp.dataset.f] = inp.value.trim(); save(); draw(); if (p.nameAR && p.nameEN && p.roleAR && p.roleEN) people(); }));
+    });
+    $$('#tags button', v).forEach((b) => (b.onclick = () => { const i = b.dataset.id; st.people = st.people.includes(i) ? st.people.filter((x) => x !== i) : [...st.people, i]; save(); people(); inClip(); }));
+    $$('.verify input[type=checkbox]', v).forEach((c) => (c.onchange = () => {
       const p = spById(ev, c.dataset.v);
       if (c.checked && !(p.nameAR && p.nameEN && p.roleAR && p.roleEN)) { c.checked = false; toast('Name or position is missing in one language. Tap “Add or edit people”.'); return; }
       p.verified = c.checked; save(); updateMake();
@@ -1585,7 +1664,7 @@ function storyView(id, sid) {
     $('#make', v).textContent = `Make ${FORMATS[st.format]?.label.toLowerCase() || 'story'}${md?.kind === 'video' ? ' video' : ''}`;
     $('#make', v).disabled = !!r; $('#blocked', v).textContent = r;
   };
-  layouts(); fields(); people();
+  layouts(); fields(); people(); inClip(); whoSeg();
 
   // media
   const showSource = () => {
