@@ -11,6 +11,18 @@
 - Single user for now. Data stays on the phone; events can be exported/imported as a file.
 - Arabic above English everywhere text is bilingual.
 
+## External engagement
+Log an opportunity (entity, date, links, description) → external focal contacts (Call / WhatsApp / Email buttons)
+→ **send to leadership** (Primary / Middle / Both; emails set in Settings; draft with ChatGPT) → **school focals**
+(from people lists or typed; each with what they're responsible for) → tasks and a dated **communication log**.
+"Support for a focal" tasks count the work done for others (shown per person).
+
+## Tasks & notes
+One registry. **Capture** by voice (keyboard 🎤): add as one task, or collect notes and **Sort with ChatGPT**
+(paste back: tasks with requester, urgency, importance, due date, size and a message draft).
+Today view, method to pick: **Eisenhower** (do now / schedule / quick or hand over / later; due within 2 days counts as urgent),
+**1-3-5** (1 big, 3 medium, 5 small), or **by date**. Each task: draft with ChatGPT, open in Mail or WhatsApp.
+
 ## Structure and navigation
 Real app navigation: a top bar with a **Back** button and a **Home** button on every screen.
 Each screen has its own address (#hash), so the iPhone swipe-back and the browser Back work too.

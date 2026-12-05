@@ -131,3 +131,9 @@ details.more h3 { margin-left: 0; }
 .result-media img, .result-media video { max-height: 50vh; max-width: 100%; border-radius: 12px; background: repeating-conic-gradient(#ccc 0 25%, #fff 0 50%) 0 0 / 20px 20px; }
 .toast { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 90px); transform: translateX(-50%); background: rgba(40,40,40,.92); color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 15px; z-index: 30; max-width: 90vw; text-align: center; }
 .sheet-card > .btn, #result > .btn { display: flex; width: 100%; margin-top: 8px; }
+.quads { display: grid; gap: 12px; }
+.quad { border-radius: 12px; padding: 10px; background: var(--fill); }
+.quad.q-do { border-left: 4px solid var(--red); } .quad.q-plan { border-left: 4px solid var(--tint); }
+.quad.q-quick { border-left: 4px solid var(--orange); } .quad.q-later { border-left: 4px solid var(--text2); }
+.quad .list .item { padding: 9px 12px; }
+.card .row .btn { min-height: 40px; font-size: 15px; }

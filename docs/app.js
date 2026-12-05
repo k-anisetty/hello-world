@@ -303,6 +303,11 @@ const ROUTES = [
   [/^#\/look\/([\w-]+)$/, lookView],
   [/^#\/sizes$/, sizesView],
   [/^#\/settings$/, settingsView],
+  [/^#\/tasks$/, tasksView],
+  [/^#\/tasks\/done$/, doneTasksView],
+  [/^#\/task\/(\w+)$/, taskView],
+  [/^#\/engage$/, engageListView],
+  [/^#\/engage\/(\w+)$/, engageView],
 ];
 function route() {
   if (leave) { leave(); leave = null; }
@@ -317,10 +322,10 @@ function homeView() {
   show('TBZ PR Portal', null, `
     <div class="hero"><img src="icons/icon-192.png" alt="" style="border-radius:12px"><div><h1>PR Portal</h1><div class="hint">Tariq Bin Ziad School</div></div></div>
     <div class="tiles">
+      <a class="tile" href="#/tasks"><span class="ic">✓</span><b>Tasks &amp; notes</b><span>${(() => { const o = (db.tasks || []).filter((t) => t.status !== 'done'); const d = o.filter((t) => t.important && (t.urgent || (t.due && t.due <= new Date().toISOString().slice(0, 10)))).length; return o.length ? `${o.length} open${d ? ' · ' + d + ' to do now' : ''}` : 'Capture by voice'; })()}</span></a>
+      <a class="tile" href="#/engage"><span class="ic">🤝</span><b>External engagement</b><span>${(db.engagements || []).filter((g) => !['done', 'declined'].includes(g.status)).length} open</span></a>
       <a class="tile" href="#/social"><span class="ic">📱</span><b>Social content</b><span>Stories, reels, posts, carousels</span></a>
       <a class="tile" href="#/people"><span class="ic">👥</span><b>People lists</b><span>${db.lists.length ? db.lists.reduce((n, l) => n + l.people.length, 0) + ' people · ' + listsAge() : 'Staff and students'}</span></a>
-      <div class="tile off"><span class="ic">📰</span><b>Newsletters</b><span>Coming later</span></div>
-      <div class="tile off"><span class="ic">📊</span><b>Reports</b><span>Coming later</span></div>
       <a class="tile" href="#/settings"><span class="ic">⚙︎</span><b>Settings</b><span>Font, handle, data</span></a>
     </div>`);
 }
@@ -578,6 +583,9 @@ function settingsView() {
     <h3>Brand font</h3>
     <div class="hint" id="fontStatus">${fontOK ? 'QF brand font is loaded. ✓' : 'QF font not found. Stories use the phone’s font until you load the QF files.'}</div>
     <label class="btn">Load QF font files<input type="file" id="fontFiles" accept=".woff2,.woff,.ttf,.otf,font/*" multiple hidden></label>
+    <h3>Leadership (for routing engagements)</h3>
+    <div class="field"><div class="label">Primary leadership email(s)</div><input type="text" data-k="primaryLead" inputmode="email" placeholder="name@school.qa, other@school.qa">
+      <div class="label" style="margin-top:10px">Middle leadership email(s)</div><input type="text" data-k="middleLead" inputmode="email"></div>
     <h3>Instagram</h3>
     <div class="field"><div class="label">Handle</div><input type="text" data-k="handle"></div>
     <label class="check"><input type="checkbox" data-k="showHandle"> Show the handle on stories</label>
@@ -593,6 +601,304 @@ function settingsView() {
     if (n) { fontOK = true; thumbCache.clear(); $('#fontStatus', v).textContent = `Loaded ${n} font file${n > 1 ? 's' : ''}. ✓`; }
   };
   $('#reset', v).onclick = () => { if (confirm('Delete all events, looks and settings on this phone?')) { localStorage.removeItem(LS); location.hash = '#/'; location.reload(); } };
+}
+
+// ================= external engagement + tasks & notes =================
+// Engagements: opportunities from outside entities. Tasks: one registry for everything to do,
+// prioritised by a method you pick (Eisenhower matrix, 1-3-5, due date).
+const STATUSES = [['new', 'Logged'], ['routed', 'Sent to leadership'], ['focal', 'Focal assigned'], ['active', 'In progress'], ['done', 'Done'], ['declined', 'Declined']];
+const statusName = (k) => (STATUSES.find((x) => x[0] === k) || STATUSES[0])[1];
+const SOURCES = [['verbal', 'In person'], ['call', 'Phone call'], ['whatsapp', 'WhatsApp'], ['email', 'Email'], ['meeting', 'Meeting'], ['note', 'My own note']];
+const today = () => new Date().toISOString().slice(0, 10);
+const newEngagement = (o = {}) => ({ id: uid('g'), title: '', org: '', status: 'new', due: '', description: '', links: '', route: '', external: [], focals: [], log: [], created: Date.now(), ...o });
+const newContact = (o = {}) => ({ id: uid('k'), name: '', role: '', area: '', email: '', phone: '', ...o });
+const newTask = (o = {}) => ({ id: uid('t'), title: '', notes: '', engagementId: '', requestedBy: '', source: 'note', urgent: false, important: true, due: '', size: 'medium', status: 'todo', forOthers: false, draftSubject: '', draftBody: '', emailTo: '', created: Date.now(), ...o });
+db.engagements ||= []; db.tasks ||= []; db.inbox ||= [];
+db.prefs.method ||= 'eisenhower';
+const engById = (id) => db.engagements.find((g) => g.id === id);
+
+// Clickable contact links.
+const digits = (p) => { let d = String(p || '').replace(/[^\d]/g, ''); if (d.length === 8) d = '974' + d; return d; };
+const telHref = (p) => 'tel:+' + digits(p);
+const waHref = (p, text = '') => `https://wa.me/${digits(p)}${text ? '?text=' + encodeURIComponent(text) : ''}`;
+const mailHref = (to, subject = '', body = '') => `mailto:${encodeURIComponent(to || '').replace(/%2C/g, ',').replace(/%40/g, '@')}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+function contactLinks(c) {
+  return [
+    c.phone ? `<a class="btn" href="${telHref(c.phone)}">Call</a><a class="btn" href="${waHref(c.phone)}" target="_blank">WhatsApp</a>` : '',
+    c.email ? `<a class="btn" href="${mailHref(c.email)}">Email</a>` : '',
+  ].join('');
+}
+const linkify = (text) => esc(text).replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank">$1</a>');
+
+function isOverdue(t) { return t.status !== 'done' && t.due && t.due < today(); }
+function quadrant(t) { return t.urgent && t.important ? 'do' : t.important ? 'plan' : t.urgent ? 'quick' : 'later'; }
+const QUADS = [['do', 'Do now', 'Urgent and important'], ['plan', 'Schedule', 'Important, not urgent'], ['quick', 'Quick or hand over', 'Urgent, less important'], ['later', 'Later or drop', 'Neither']];
+// Urgency rises automatically as the due date gets close.
+function effectiveUrgent(t) { if (t.urgent) return true; if (!t.due) return false; return (new Date(t.due) - new Date(today())) / 86400000 <= 2; }
+
+function taskRow(t) {
+  const g = engById(t.engagementId);
+  const bits = [t.due && (isOverdue(t) ? `<span style="color:var(--red)">overdue ${esc(t.due)}</span>` : esc(t.due)), g && esc(g.title), t.forOthers && t.requestedBy && 'for ' + esc(t.requestedBy)].filter(Boolean).join(' · ');
+  return `<div class="item ${t.status === 'done' ? 'done' : ''}"><input type="checkbox" data-done="${t.id}" ${t.status === 'done' ? 'checked' : ''} style="width:24px;height:24px;accent-color:var(--green);flex:0 0 auto">
+    <a href="#/task/${t.id}" class="main" style="color:inherit;text-decoration:none"><div class="t">${esc(t.title || 'Untitled task')}</div>${bits ? `<div class="s">${bits}</div>` : ''}</a>
+    ${t.forOthers ? '<span class="badge speaker">support</span>' : ''}</div>`;
+}
+function bindTaskRows(root) {
+  $$('[data-done]', root).forEach((c) => (c.onchange = () => { const t = db.tasks.find((x) => x.id === c.dataset.done); t.status = c.checked ? 'done' : 'todo'; t.doneAt = c.checked ? Date.now() : 0; save(); route(); }));
+}
+
+// ---------- AI prompts (copy to ChatGPT, paste back) ----------
+function sortPrompt(text) {
+  const engs = db.engagements.filter((g) => g.status !== 'done').map((g) => `- ${g.title}${g.org ? ' (' + g.org + ')' : ''}`).join('\n');
+  return `I am the communications/PR focal of a school. Turn my notes below into a clear task list. Today is ${today()}.
+${engs ? 'My open engagements:\n' + engs + '\n' : ''}
+Notes (spoken, may be messy):
+"""
+${text}
+"""
+
+Rules: one task per action I must take. If someone asked me to do something for them, set "forOthers": true and "requestedBy" to their name. Mark "urgent" if it has a near deadline, "important" if it matters for the school or the engagement. size: "big" (half a day+), "medium" (an hour), "small" (minutes). If a task needs an email or message, write a short, polite, professional draft in the language the person would expect (English or Arabic).
+Reply with ONLY one JSON code block:
+{"tasks":[{"title":"","notes":"","engagement":"exact title from my list or empty","requestedBy":"","forOthers":false,"source":"verbal|call|whatsapp|email|meeting|note","urgent":false,"important":true,"due":"YYYY-MM-DD or empty","size":"medium","emailTo":"","draftSubject":"","draftBody":""}]}`;
+}
+function draftPrompt(t) {
+  const g = engById(t.engagementId);
+  return `Draft a short, warm, professional message for me (school communications focal) to send.
+${g ? `Engagement: ${g.title}${g.org ? ' with ' + g.org : ''}. ${g.description || ''}\nSchool focals: ${g.focals.map((f) => `${f.name} (${f.area || f.role})`).join(', ') || 'none yet'}\n` : ''}Task: ${t.title}
+${t.notes ? 'Details: ' + t.notes + '\n' : ''}${t.requestedBy ? 'Requested by / about: ' + t.requestedBy + '\n' : ''}Write in the language the recipient expects (English, or Arabic for Arabic-speaking staff and families).
+Reply with ONLY one JSON code block: {"subject":"","body":""}`;
+}
+function updatePrompt(g) {
+  return `Draft an update email from me (school communications focal) to the school focals of this engagement.
+Engagement: ${g.title}${g.org ? ' with ' + g.org : ''}. Status: ${statusName(g.status)}. ${g.due ? 'Date: ' + g.due + '.' : ''}
+${g.description || ''}
+Focals: ${g.focals.map((f) => `${f.name} (${f.area || f.role})`).join(', ') || 'none yet'}
+Recent notes:
+${g.log.slice(-6).map((l) => '- ' + new Date(l.at).toLocaleDateString('en-GB') + ': ' + l.text).join('\n') || '- none'}
+Open tasks:
+${db.tasks.filter((t) => t.engagementId === g.id && t.status !== 'done').map((t) => '- ' + t.title + (t.due ? ' (by ' + t.due + ')' : '')).join('\n') || '- none'}
+Clear, friendly, with next steps and who does what. Reply with ONLY one JSON code block: {"subject":"","body":""}`;
+}
+function routePrompt(g) {
+  return `Draft a short email from me (school communications focal) to the ${g.route === 'middle' ? 'Middle School' : g.route === 'both' ? 'Primary and Middle School' : 'Primary School'} leadership, asking them to nominate the teacher(s) or activity lead(s) for this external opportunity.
+Opportunity: ${g.title}${g.org ? ' from ' + g.org : ''}. ${g.due ? 'Date/deadline: ' + g.due + '.' : ''}
+${g.description || ''}
+${g.links ? 'Links: ' + g.links : ''}
+Reply with ONLY one JSON code block: {"subject":"","body":""}`;
+}
+
+// ---------- Tasks & notes ----------
+function tasksView() {
+  const open = db.tasks.filter((t) => t.status !== 'done');
+  const m = db.prefs.method;
+  let body = '';
+  if (m === 'eisenhower') {
+    body = `<div class="quads">${QUADS.map(([q, name, hint]) => {
+      const ts = open.filter((t) => quadrant({ ...t, urgent: effectiveUrgent(t) }) === q).sort((a, b) => (a.due || '9').localeCompare(b.due || '9'));
+      return `<div class="quad q-${q}"><div class="label">${name} <span class="badge">${ts.length}</span></div><div class="hint" style="margin:0 0 6px">${hint}</div><div class="list">${ts.map(taskRow).join('') || '<div class="hint">Nothing here.</div>'}</div></div>`;
+    }).join('')}</div>`;
+  } else if (m === '135') {
+    const pick = (size, n) => open.filter((t) => t.size === size).sort((a, b) => (effectiveUrgent(b) - effectiveUrgent(a)) || (b.important - a.important) || (a.due || '9').localeCompare(b.due || '9')).slice(0, n);
+    body = [['big', 1, '1 big thing'], ['medium', 3, '3 medium'], ['small', 5, '5 small']].map(([s, n, label]) => `<h3>${label}</h3><div class="list">${pick(s, n).map(taskRow).join('') || '<div class="hint">Nothing.</div>'}</div>`).join('');
+  } else {
+    const ts = [...open].sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999'));
+    body = `<div class="list">${ts.map(taskRow).join('') || '<div class="hint">Nothing to do.</div>'}</div>`;
+  }
+  const support = {};
+  for (const t of db.tasks.filter((x) => x.forOthers)) { const k = t.requestedBy || 'Someone'; (support[k] ||= { open: 0, done: 0 }); support[k][t.status === 'done' ? 'done' : 'open']++; }
+  const doneToday = db.tasks.filter((t) => t.status === 'done' && t.doneAt && new Date(t.doneAt).toISOString().slice(0, 10) === today());
+  const v = show('Tasks & notes', '#/', `
+    <div class="field">
+      <div class="label">Capture</div>
+      <textarea id="cap" rows="3" placeholder="Tap the 🎤 on the keyboard and speak: who, what, by when…"></textarea>
+      <div class="row" style="margin-bottom:0"><button class="btn" id="capTask">Add as one task</button><button class="btn primary" id="capSort">Sort with ChatGPT</button></div>
+    </div>
+    ${db.inbox.length ? `<div class="verify"><div class="label">${db.inbox.length} note${db.inbox.length > 1 ? 's' : ''} waiting to be sorted</div>
+      ${db.inbox.map((n) => `<div class="hint" style="margin:4px 0">• ${esc(n.text)}</div>`).join('')}
+      <textarea id="ans" rows="3" placeholder="Paste ChatGPT's answer here"></textarea>
+      <div class="row" style="margin-bottom:0"><button class="btn primary" id="ansGo">Make tasks</button><button class="btn" id="reSort">Copy again</button><button class="btn ghost" id="clr">Clear</button></div></div>` : ''}
+    <h3>Today · ${open.length} open${doneToday.length ? ` · ${doneToday.length} done today` : ''}</h3>
+    <div class="seg" id="method"><button data-v="eisenhower">Eisenhower</button><button data-v="135">1-3-5</button><button data-v="due">By date</button></div>
+    <div style="margin-top:12px">${body}</div>
+    ${Object.keys(support).length ? `<h3>Support given to others</h3><div class="list">${Object.entries(support).map(([who, c]) => `<div class="item"><div class="main"><div class="t">${esc(who)}</div><div class="s">${c.done} done · ${c.open} open</div></div></div>`).join('')}</div>` : ''}
+    <button class="btn" id="newTask" style="width:100%;margin-top:16px">+ Type a task</button>
+    ${db.tasks.some((t) => t.status === 'done') ? '<a class="btn ghost" href="#/tasks/done" style="width:100%">Done tasks</a>' : ''}`);
+  $$('#method button', v).forEach((b) => { b.classList.toggle('on', b.dataset.v === m); b.onclick = () => { db.prefs.method = b.dataset.v; save(); route(); }; });
+  bindTaskRows(v);
+  $('#capTask', v).onclick = () => { const t = $('#cap', v).value.trim(); if (!t) return; const task = newTask({ title: t.split('\n')[0].slice(0, 120), notes: t }); db.tasks.push(task); save(); go('#/task/' + task.id); };
+  $('#capSort', v).onclick = () => {
+    const t = $('#cap', v).value.trim(); if (!t && !db.inbox.length) return toast('Say or type something first');
+    if (t) db.inbox.push({ id: uid('n'), text: t, at: Date.now() });
+    save(); openAI(sortPrompt(db.inbox.map((n) => n.text).join('\n---\n')), 'chatgpt'); route();
+  };
+  $('#reSort', v)?.addEventListener('click', () => openAI(sortPrompt(db.inbox.map((n) => n.text).join('\n---\n')), 'chatgpt'));
+  $('#clr', v)?.addEventListener('click', () => { if (confirm('Delete the waiting notes?')) { db.inbox = []; save(); route(); } });
+  $('#ansGo', v)?.addEventListener('click', () => {
+    try {
+      const o = parseAnswer($('#ans', v).value); const list = o.tasks || o.stories || [];
+      for (const p of list) {
+        const g = db.engagements.find((x) => x.title && p.engagement && x.title.toLowerCase() === String(p.engagement).toLowerCase());
+        db.tasks.push(newTask({ title: p.title || '', notes: p.notes || '', engagementId: g?.id || '', requestedBy: p.requestedBy || '', forOthers: !!p.forOthers, source: p.source || 'note',
+          urgent: !!p.urgent, important: p.important !== false, due: /^\d{4}-\d{2}-\d{2}$/.test(p.due || '') ? p.due : '', size: ['big', 'medium', 'small'].includes(p.size) ? p.size : 'medium',
+          emailTo: p.emailTo || '', draftSubject: p.draftSubject || '', draftBody: p.draftBody || '' }));
+      }
+      db.inbox = []; save(); toast(`${list.length} tasks added`); route();
+    } catch (e) { toast('Could not read that: ' + e.message, 5000); }
+  });
+  $('#newTask', v).onclick = () => { const t = newTask(); db.tasks.push(t); save(); go('#/task/' + t.id); };
+}
+
+function doneTasksView() {
+  const done = db.tasks.filter((t) => t.status === 'done').sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
+  const v = show('Done tasks', '#/tasks', `<div class="list">${done.map(taskRow).join('')}</div>`);
+  bindTaskRows(v);
+}
+
+function taskView(id) {
+  const t = db.tasks.find((x) => x.id === id); if (!t) return location.replace('#/tasks');
+  const g = engById(t.engagementId);
+  const back = g ? `#/engage/${g.id}` : '#/tasks';
+  const people = g ? [...g.external, ...g.focals] : [];
+  const v = show('Task', back, `
+    <div class="field"><textarea class="prose" data-k="title" rows="2" placeholder="What needs doing"></textarea>
+      <textarea data-k="notes" rows="3" placeholder="Details" style="margin-top:8px"></textarea></div>
+    <div class="field">
+      <label class="check"><input type="checkbox" data-k="important"> Important</label>
+      <label class="check"><input type="checkbox" data-k="urgent"> Urgent</label>
+      <div class="hint" style="margin:0 0 8px">→ ${QUADS.find((q) => q[0] === quadrant({ ...t, urgent: effectiveUrgent(t) }))[1]}${!t.urgent && effectiveUrgent(t) ? ' (due within 2 days)' : ''}</div>
+      <div class="label">Due</div><input type="date" data-k="due">
+      <div class="label" style="margin-top:10px">Size</div>
+      <div class="seg" id="size"><button data-v="small">Minutes</button><button data-v="medium">About an hour</button><button data-v="big">Half a day +</button></div>
+    </div>
+    <div class="field">
+      <div class="label">Engagement</div>
+      <select data-k="engagementId"><option value="">None</option>${db.engagements.map((x) => `<option value="${x.id}">${esc(x.title || 'Untitled')}</option>`).join('')}</select>
+      <label class="check"><input type="checkbox" data-k="forOthers"> Support I'm giving someone else (counts as their request)</label>
+      <input type="text" data-k="requestedBy" placeholder="Requested by" list="ppl">
+      <datalist id="ppl">${people.map((p) => `<option value="${esc(p.name)}">`).join('')}</datalist>
+      <div class="label" style="margin-top:10px">Came from</div>
+      <select data-k="source">${SOURCES.map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select>
+    </div>
+    <h3>Message</h3>
+    <div class="field">
+      <input type="text" data-k="emailTo" placeholder="To (email or phone)" list="to">
+      <datalist id="to">${people.flatMap((p) => [p.email, p.phone]).filter(Boolean).map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
+      <input type="text" data-k="draftSubject" placeholder="Subject" style="margin-top:8px">
+      <textarea class="prose" data-k="draftBody" rows="6" placeholder="Message" style="margin-top:8px"></textarea>
+      <div class="row"><button class="btn" id="aiDraft">Draft with ChatGPT</button><a class="btn primary" id="send">Open in Mail</a></div>
+      <textarea id="aiAns" rows="3" placeholder="Paste the draft answer here" hidden></textarea>
+      <button class="btn" id="aiUse" hidden style="width:100%">Use this draft</button>
+    </div>
+    <label class="check" style="margin:16px"><input type="checkbox" id="done" ${t.status === 'done' ? 'checked' : ''}> Done</label>
+    <button class="btn danger" id="del" style="width:100%">Delete task</button>`);
+  const upd = () => {
+    const to = t.emailTo.trim(); const isPhone = to && !to.includes('@');
+    const a = $('#send', v);
+    a.textContent = isPhone ? 'Open in WhatsApp' : 'Open in Mail';
+    a.href = isPhone ? waHref(to, (t.draftSubject ? t.draftSubject + '\n\n' : '') + t.draftBody) : mailHref(to, t.draftSubject, t.draftBody);
+    a.target = isPhone ? '_blank' : '';
+  };
+  bind(v, t, (k) => { if (k === 'urgent' || k === 'important' || k === 'due') route(); upd(); });
+  upd();
+  $$('#size button', v).forEach((b) => { b.classList.toggle('on', b.dataset.v === t.size); b.onclick = () => { t.size = b.dataset.v; save(); route(); }; });
+  $('#aiDraft', v).onclick = () => { openAI(draftPrompt(t), 'chatgpt'); $('#aiAns', v).hidden = $('#aiUse', v).hidden = false; };
+  $('#aiUse', v).onclick = () => { try { const o = parseAnswer($('#aiAns', v).value); t.draftSubject = o.subject || t.draftSubject; t.draftBody = o.body || t.draftBody; save(); route(); } catch (e) { toast('Could not read that: ' + e.message); } };
+  $('#done', v).onchange = (e) => { t.status = e.target.checked ? 'done' : 'todo'; t.doneAt = e.target.checked ? Date.now() : 0; save(); };
+  $('#del', v).onclick = () => { if (confirm('Delete this task?')) { db.tasks = db.tasks.filter((x) => x.id !== t.id); save(); go(back); } };
+}
+
+// ---------- External engagement ----------
+function engageListView() {
+  const order = ['new', 'routed', 'focal', 'active', 'done', 'declined'];
+  const gs = [...db.engagements].sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status) || (a.due || '9').localeCompare(b.due || '9'));
+  const v = show('External engagement', '#/', `
+    <button class="btn primary big" id="new">+ Log an opportunity</button>
+    ${order.map((s) => { const xs = gs.filter((g) => g.status === s); return xs.length ? `<h3>${statusName(s)}</h3><div class="list">${xs.map((g) => {
+      const open = db.tasks.filter((t) => t.engagementId === g.id && t.status !== 'done').length;
+      return `<a class="item" href="#/engage/${g.id}"><div class="main"><div class="t">${esc(g.title || 'Untitled')}</div><div class="s">${esc([g.org, g.due, g.focals.length && g.focals.length + ' focal' + (g.focals.length > 1 ? 's' : ''), open && open + ' open task' + (open > 1 ? 's' : '')].filter(Boolean).join(' · '))}</div></div><span class="chev">›</span></a>`;
+    }).join('')}</div>` : ''; }).join('') || '<div class="hint">Nothing logged yet.</div>'}`);
+  $('#new', v).onclick = () => { const g = newEngagement(); db.engagements.push(g); save(); go('#/engage/' + g.id); };
+}
+
+function engageView(id) {
+  const g = engById(id); if (!g) return location.replace('#/engage');
+  const tasks = db.tasks.filter((t) => t.engagementId === g.id);
+  const support = tasks.filter((t) => t.forOthers);
+  const lead = g.route === 'middle' ? db.prefs.middleLead : g.route === 'both' ? [db.prefs.primaryLead, db.prefs.middleLead].filter(Boolean).join(',') : db.prefs.primaryLead;
+  const contactCard = (c, kind) => `<div class="card" data-c="${c.id}" data-kind="${kind}">
+      <div class="pair"><input type="text" data-k="name" placeholder="Name"><input type="text" data-k="${kind === 'focals' ? 'area' : 'role'}" placeholder="${kind === 'focals' ? 'Responsible for (e.g. Ardha, choir)' : 'Position'}">
+      <input type="text" data-k="email" placeholder="Email" inputmode="email"><input type="text" data-k="phone" placeholder="Mobile / WhatsApp" inputmode="tel"></div>
+      <div class="row" style="margin-bottom:0">${contactLinks(c)}<button class="btn ghost" data-rm style="flex:0 0 auto">Remove</button></div></div>`;
+  const v = show(g.title || 'Engagement', '#/engage', `
+    <div class="field">
+      <input type="text" data-k="title" placeholder="Opportunity, e.g. National Day operetta">
+      <input type="text" data-k="org" placeholder="External entity" style="margin-top:8px">
+      <textarea class="prose" data-k="description" rows="3" placeholder="What is it, what do they need" style="margin-top:8px"></textarea>
+      <div class="label" style="margin-top:10px">Date or deadline</div><input type="date" data-k="due">
+      <textarea data-k="links" rows="2" placeholder="Links (one per line)" style="margin-top:8px"></textarea>
+      ${g.links ? `<div class="hint" style="margin:6px 0 0;white-space:pre-line">${linkify(g.links)}</div>` : ''}
+    </div>
+    <div class="label" style="margin:12px 0 6px">Status</div>
+    <select id="status">${STATUSES.map(([k, n]) => `<option value="${k}" ${k === g.status ? 'selected' : ''}>${n}</option>`).join('')}</select>
+
+    <h3>External focal</h3>
+    <div id="ext">${g.external.map((c) => contactCard(c, 'external')).join('')}</div>
+    <button class="btn" id="addExt" style="width:100%">+ External contact</button>
+
+    <h3>1 · Send to leadership</h3>
+    <div class="field">
+      <div class="seg" id="route"><button data-v="primary">Primary</button><button data-v="middle">Middle</button><button data-v="both">Both</button></div>
+      ${lead ? '' : '<div class="hint" style="margin:8px 0 0">Add the leadership emails in Settings to fill the “To”.</div>'}
+      <div class="row" style="margin-bottom:0"><button class="btn" id="routeAI">Draft with ChatGPT</button><a class="btn primary" id="routeSend" href="${mailHref(lead || '', 'Nomination needed: ' + (g.title || ''), '')}">Email leadership</a></div>
+      <textarea id="routeAns" rows="3" placeholder="Paste the draft here" hidden></textarea>
+    </div>
+
+    <h3>2 · School focals</h3>
+    <div id="foc">${g.focals.map((c) => contactCard(c, 'focals')).join('')}</div>
+    <div class="row"><button class="btn primary" id="focList">+ From people lists</button><button class="btn" id="addFoc">+ Type one</button></div>
+    <div id="picker"></div>
+    ${g.focals.length ? `<div class="row"><a class="btn" id="mailFocals" href="${mailHref(g.focals.map((f) => f.email).filter(Boolean).join(','), 'Update: ' + (g.title || ''), '')}">Email all focals</a><button class="btn" id="updAI">Draft update with ChatGPT</button></div>
+      <textarea id="updAns" rows="3" placeholder="Paste the draft here" hidden></textarea>` : ''}
+
+    <h3>Tasks${support.length ? ` · support given: ${support.filter((t) => t.status === 'done').length} done, ${support.filter((t) => t.status !== 'done').length} open` : ''}</h3>
+    <div class="list">${tasks.map(taskRow).join('') || '<div class="hint">No tasks yet.</div>'}</div>
+    <div class="row"><button class="btn" id="addTask">+ My task</button><button class="btn" id="addSupport">+ Support for a focal</button></div>
+
+    <h3>Communication log</h3>
+    <div class="field"><textarea id="logText" rows="2" placeholder="What was said, by whom (🎤 works here)"></textarea>
+      <div class="row" style="margin-bottom:0"><select id="logSrc" style="flex:1">${SOURCES.map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select><button class="btn primary" id="logAdd" style="flex:0 0 auto">Add</button></div></div>
+    <div class="list">${[...g.log].reverse().map((l) => `<div class="item"><div class="main"><div class="s">${new Date(l.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} · ${esc((SOURCES.find((s) => s[0] === l.source) || ['', ''])[1])}</div><div class="t" style="font-size:15px;white-space:pre-line">${linkify(l.text)}</div></div></div>`).join('')}</div>
+    <button class="btn danger" id="del" style="width:100%;margin-top:20px">Delete engagement</button>`);
+  bind($('.field', v), g, (k) => { if (k === 'title') $('#barTitle').textContent = g.title || 'Engagement'; });
+  $('#status', v).onchange = (e) => { g.status = e.target.value; save(); };
+  $$('#route button', v).forEach((b) => { b.classList.toggle('on', b.dataset.v === g.route); b.onclick = () => { g.route = b.dataset.v; save(); route(); }; });
+  bindTaskRows(v);
+  for (const kind of ['external', 'focals']) {
+    $$(`[data-kind=${kind}]`, v).forEach((c) => {
+      const ct = g[kind].find((x) => x.id === c.dataset.c);
+      bind(c, ct);
+      $('[data-rm]', c).onclick = () => { if (confirm('Remove?')) { g[kind] = g[kind].filter((x) => x !== ct); save(); route(); } };
+    });
+  }
+  $('#addExt', v).onclick = () => { g.external.push(newContact()); save(); route(); };
+  $('#addFoc', v).onclick = () => { g.focals.push(newContact()); if (g.status === 'new' || g.status === 'routed') g.status = 'focal'; save(); route(); };
+  $('#focList', v).onclick = () => personPicker($('#picker', v), (p) => {
+    g.focals.push(newContact({ name: p.nameEN || p.nameAR, role: p.roleEN, email: p.email || '', phone: p.phone || '', listId: p.id }));
+    if (g.status === 'new' || g.status === 'routed') g.status = 'focal';
+    save(); toast('Added ' + (p.nameEN || p.nameAR)); route();
+  });
+  // Pasting the draft fills the mail link; tapping the link opens Mail with it.
+  const draftInto = (btn, ans, link, prompt, linkFor) => {
+    $(btn, v).onclick = () => { openAI(prompt(), 'chatgpt'); $(ans, v).hidden = false; };
+    $(ans, v).oninput = () => { try { const o = parseAnswer($(ans, v).value); $(link, v).href = linkFor(o); $(link, v).textContent += ' ✓'; toast('Draft ready. Tap ' + $(link, v).textContent.replace(' ✓', '')); } catch { /* wait for the full paste */ } };
+  };
+  draftInto('#routeAI', '#routeAns', '#routeSend', () => routePrompt(g), (o) => mailHref(lead || '', o.subject, o.body));
+  if ($('#updAI', v)) draftInto('#updAI', '#updAns', '#mailFocals', () => updatePrompt(g), (o) => mailHref(g.focals.map((f) => f.email).filter(Boolean).join(','), o.subject, o.body));
+  $('#routeSend', v).addEventListener('click', () => { if (g.status === 'new') { g.status = 'routed'; save(); } });
+  $('#addTask', v).onclick = () => { const t = newTask({ engagementId: g.id }); db.tasks.push(t); save(); go('#/task/' + t.id); };
+  $('#addSupport', v).onclick = () => { const t = newTask({ engagementId: g.id, forOthers: true, requestedBy: g.focals[0]?.name || '' }); db.tasks.push(t); save(); go('#/task/' + t.id); };
+  $('#logAdd', v).onclick = () => { const text = $('#logText', v).value.trim(); if (!text) return; g.log.push({ at: Date.now(), text, source: $('#logSrc', v).value }); save(); route(); };
+  $('#del', v).onclick = () => { if (confirm('Delete this engagement? Its tasks stay in Tasks.')) { db.engagements = db.engagements.filter((x) => x.id !== g.id); db.tasks.forEach((t) => { if (t.engagementId === g.id) t.engagementId = ''; }); save(); go('#/engage'); } };
 }
 
 // ================= people lists (staff, students) =================
@@ -615,6 +921,8 @@ const COLS = {
   grade: ['grade', 'class', 'year', 'الصف'],
   section: ['section', 'homeroom', 'group', 'الشعبة'],
   dept: ['department', 'dept', 'school', 'phase', 'القسم'],
+  email: ['email', 'e-mail', 'email address', 'البريد', 'البريد الإلكتروني'],
+  phone: ['phone', 'mobile', 'whatsapp', 'mobile number', 'phone number', 'الجوال', 'الهاتف'],
 };
 function parseRows(rows) {
   rows = rows.filter((r) => r.some((c) => String(c ?? '').trim()));
@@ -627,7 +935,7 @@ function parseRows(rows) {
   const get = (r, k) => (idx[k] >= 0 ? String(r[idx[k]] ?? '').trim() : '');
   return rows.slice(1).map((r) => ({
     id: uid('m'), nameEN: get(r, 'nameEN'), nameAR: get(r, 'nameAR'), roleEN: get(r, 'roleEN'), roleAR: get(r, 'roleAR'),
-    grade: get(r, 'grade'), section: get(r, 'section'), dept: get(r, 'dept'),
+    grade: get(r, 'grade'), section: get(r, 'section'), dept: get(r, 'dept'), email: get(r, 'email'), phone: get(r, 'phone'),
   })).filter((p) => p.nameEN || p.nameAR);
 }
 function parseDelimited(text) {
