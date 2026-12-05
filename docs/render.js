@@ -51,12 +51,12 @@ setLook(LOOKS[0]);
 export const FONT = '"QF", "Geeza Pro", "SF Arabic", system-ui, -apple-system, sans-serif';
 
 export const TEMPLATES = {
-  cover:   { label: 'Cover',    hint: 'Opening slide: event title, date, logo' },
+  cover:   { label: 'Cover',    hint: 'Opening: event title and date' },
   speaker: { label: 'Speaker',  hint: 'Name + role lower third' },
   caption: { label: 'Caption',  hint: 'Narration line over the moment' },
   quote:   { label: 'Quote',    hint: 'Key phrase or quote in a navy box' },
   card:    { label: 'Card',     hint: 'Full navy card, no photo needed' },
-  plain:   { label: 'Logo only', hint: 'Just the logo bug and handle' },
+  plain:   { label: 'No text', hint: 'Footage only, nothing on top' },
 };
 
 // ---------- helpers ----------
@@ -129,16 +129,16 @@ function vGradient(ctx, y0, y1, c0, c1, cMid = null) {
 }
 
 const navyA = (a) => `rgba(${P.scrim[0]},${P.scrim[1]},${P.scrim[2]},${a})`;
-const logoBig = (assets) => (P.dark ? assets.discWhiteText : assets.color);
 
-// Brand element: outline triangles + circle (TBZ graphic device), gold line art.
-function brandPattern(ctx, cx, cy, size, alpha = 0.35, color = P.accent) {
-  ctx.save();
-  ctx.globalAlpha *= alpha; ctx.strokeStyle = color; ctx.lineWidth = 2.5;
-  const tri = (x, y, s) => { ctx.beginPath(); ctx.moveTo(x, y - s); ctx.lineTo(x + s * 0.87, y + s * 0.5); ctx.lineTo(x - s * 0.87, y + s * 0.5); ctx.closePath(); ctx.stroke(); };
-  tri(cx, cy, size); tri(cx + size * 0.75, cy + size * 0.1, size * 0.85);
-  ctx.beginPath(); ctx.arc(cx, cy + size * 0.15, size * 0.42, 0, Math.PI * 2); ctx.stroke();
-  ctx.restore();
+// Official TBZ brand element (line art of triangles and circles), per guide 2.5:
+// zoom/crop to use part of it, rotate only 0/90/180 degrees, thin stroke in gold or white.
+// assets.elements maps a colour to a loaded image of the element in that colour.
+function brandElement(ctx, assets, { cx, cy, w, rot = 0, alpha = 0.6 }) {
+  const img = assets?.elements?.get(P.accent);
+  if (!img || !img.width) return;
+  const h = w * img.height / img.width;
+  ctx.save(); ctx.globalAlpha *= alpha; ctx.translate(cx, cy); ctx.rotate(rot * Math.PI / 180);
+  ctx.drawImage(img, -w / 2, -h / 2, w, h); ctx.restore();
 }
 
 function drawImageFit(ctx, img, x, y, h, alpha = 1) {
@@ -160,10 +160,6 @@ export function drawMedia(ctx, media, view = { zoom: 1, x: 0, y: 0 }) {
   const oy = (H - dh) / 2 + ((dh - H) / 2) * (view.y || 0);
   ctx.drawImage(media, ox, oy, dw, dh);
   return true;
-}
-
-function logoBug(ctx, assets, a) {
-  drawImageFit(ctx, assets.disc, 72, SAFE_TOP - 20 * K, 128 * K, a);
 }
 
 function handleLine(ctx, s, a) {
@@ -250,10 +246,8 @@ T.cover = (ctx, s, t, assets, hasMedia) => {
     vGradient(ctx, 0, H * 0.32, navyA(0.55), navyA(0));
     vGradient(ctx, H * 0.33, H, navyA(0), navyA(0.96), navyA(0.72));
   }
-  const a0 = anim(t, 0.1);
-  const lh = 330 * K;
-  const lw = logoBig(assets) ? logoBig(assets).width * lh / logoBig(assets).height : 0;
-  drawImageFit(ctx, logoBig(assets), (W - lw) / 2, SAFE_TOP - 10 * K + (1 - a0) * -20, lh, a0);
+  // part of the brand element across the top right, cropped by the frame
+  brandElement(ctx, assets, { cx: W * 0.7, cy: SAFE_TOP + 150 * K, w: 1450 * K, alpha: (hasMedia ? 0.5 : 0.75) * anim(t, 0.1) });
 
   const items = [
     { en: (s.kickerEN || '').toUpperCase(), ar: s.kickerAR, weight: 600, size: 32, color: P.accent, tracking: 4, maxLines: 1, after: 22 },
@@ -265,12 +259,10 @@ T.cover = (ctx, s, t, assets, hasMedia) => {
   const h = measureStacked(ctx, s, items, maxW);
   stackedCentered(ctx, s, items, SAFE_BOTTOM - h, maxW, (i) => anim(t, 0.35 + i * 0.15));
   handleLine(ctx, s, anim(t, 1.0));
-  brandPattern(ctx, W - 40, H - 120 * K, 150 * K, 0.25 * anim(t, 0.6));
 };
 
 T.speaker = (ctx, s, t, assets, hasMedia) => {
   if (hasMedia) vGradient(ctx, H * 0.52, H, navyA(0), navyA(0.95), navyA(0.7));
-  logoBug(ctx, assets, anim(t, 0.1));
   bilingualBlock(ctx, s, [
     { en: s.nameEN, ar: s.nameAR, weight: 700, size: 56, color: P.nameColor, maxLines: 2, minSize: 40, after: 0 },
     { rule: true, gap: 46 },
@@ -281,7 +273,6 @@ T.speaker = (ctx, s, t, assets, hasMedia) => {
 
 T.caption = (ctx, s, t, assets, hasMedia) => {
   if (hasMedia) vGradient(ctx, H * 0.4, H, navyA(0), navyA(0.95), navyA(0.72));
-  logoBug(ctx, assets, anim(t, 0.1));
   const lang = s.lang || 'both';
   const L = 90, R = W - 90, maxW = R - L;
   // stacked full width: kicker, AR (right), EN (left)
@@ -311,7 +302,6 @@ T.caption = (ctx, s, t, assets, hasMedia) => {
 
 T.quote = (ctx, s, t, assets, hasMedia) => {
   if (hasMedia) vGradient(ctx, H * 0.36, H, navyA(0), navyA(0.55));
-  logoBug(ctx, assets, anim(t, 0.1));
   const items = [
     { en: s.textEN, ar: s.textAR, weight: 700, size: 54, color: P.nameColor, maxLines: 5, minSize: 36, after: 10 },
     { rule: true, gap: 44 },
@@ -337,12 +327,8 @@ T.quote = (ctx, s, t, assets, hasMedia) => {
 T.card = (ctx, s, t, assets, hasMedia) => {
   // navy card; media (if any) shows faintly through
   ctx.fillStyle = hasMedia ? navyA(0.86) : P.bg; ctx.fillRect(0, 0, W, H);
-  brandPattern(ctx, W - 60, H * 0.22, 260 * K, 0.22 * anim(t, 0.2));
-  brandPattern(ctx, 80, H - 260 * K, 200 * K, 0.18 * anim(t, 0.3));
-  const a0 = anim(t, 0.1);
-  const lh = 300 * K;
-  const lw = logoBig(assets) ? logoBig(assets).width * lh / logoBig(assets).height : 0;
-  drawImageFit(ctx, logoBig(assets), (W - lw) / 2, SAFE_TOP + 20 * K, lh, a0);
+  brandElement(ctx, assets, { cx: W * 0.8, cy: SAFE_TOP - 90 * K, w: 1100 * K, alpha: 0.7 * anim(t, 0.1) });
+  brandElement(ctx, assets, { cx: W * 0.12, cy: H + 40 * K, w: 1000 * K, rot: 180, alpha: 0.45 * anim(t, 0.2) });
   const items = [
     { en: (s.kickerEN || '').toUpperCase(), ar: s.kickerAR, weight: 600, size: 32, color: P.accent, tracking: 4, maxLines: 1, after: 24 },
     { en: s.titleEN, ar: s.titleAR, weight: 700, size: 74, color: P.title, maxLines: 4, minSize: 48, after: 4 },
@@ -351,13 +337,12 @@ T.card = (ctx, s, t, assets, hasMedia) => {
   ].filter((it) => it.rule || it.en || it.ar);
   const maxW = W - 200;
   const h = measureStacked(ctx, s, items, maxW);
-  const top = Math.max(SAFE_TOP + lh + 80 * K, (SAFE_TOP + lh + 40 + SAFE_BOTTOM - h) / 2 + 40 * K);
+  const top = Math.max(SAFE_TOP + 60 * K, (SAFE_TOP + SAFE_BOTTOM - h) / 2);
   stackedCentered(ctx, s, items, top, maxW, (i) => anim(t, 0.35 + i * 0.15));
   handleLine(ctx, s, anim(t, 0.9));
 };
 
 T.plain = (ctx, s, t, assets) => {
-  logoBug(ctx, assets, anim(t, 0.1));
   handleLine(ctx, s, anim(t, 0.5));
 };
 
@@ -369,14 +354,15 @@ function roundRect(ctx, x, y, w, h, r) {
 
 // ---------- entry ----------
 // slide: { template, lang, ...texts, view }  media: <img>|<video>|null  t: seconds or null (still)
-export function renderFrame(ctx, slide, media, assets, t = null, { safeGuides = false } = {}) {
+export function renderFrame(ctx, slide, media, assets, t = null, { safeGuides = false, transparent = false } = {}) {
   setFormat(slide.format);
   setLook(slide.look);
   if (ctx.canvas.height !== H) ctx.canvas.height = H;
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.fillStyle = P.bg; ctx.fillRect(0, 0, W, H);
-  const hasMedia = drawMedia(ctx, media, slide.view);
+  if (transparent) ctx.clearRect(0, 0, W, H); else { ctx.fillStyle = P.bg; ctx.fillRect(0, 0, W, H); }
+  // An overlay is laid over footage later, so it keeps the shading meant for footage.
+  const hasMedia = transparent || drawMedia(ctx, media, slide.view);
   (T[slide.template] || T.caption)(ctx, slide, t, assets, hasMedia);
   if (safeGuides) {
     ctx.fillStyle = 'rgba(255,60,60,0.18)';

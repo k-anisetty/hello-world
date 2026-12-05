@@ -312,7 +312,7 @@ window.addEventListener('hashchange', route);
 // ================= screens =================
 function homeView() {
   show('TBZ PR Portal', null, `
-    <div class="hero"><img src="assets/logo-disc-whitetext.png" alt=""><div><h1>PR Portal</h1><div class="hint">Tariq Bin Ziad School</div></div></div>
+    <div class="hero"><img src="icons/icon-192.png" alt="" style="border-radius:12px"><div><h1>PR Portal</h1><div class="hint">Tariq Bin Ziad School</div></div></div>
     <div class="tiles">
       <a class="tile" href="#/social"><span class="ic">📱</span><b>Social content</b><span>Events, stories, posts, reels</span></a>
       <div class="tile off"><span class="ic">📰</span><b>Newsletters</b><span>Coming later</span></div>
@@ -324,7 +324,7 @@ function homeView() {
 function socialView() {
   const latest = [...db.events].sort((a, b) => (b.opened || b.created) - (a.opened || a.created))[0];
   show('Social content', '#/', `
-    ${latest ? `<a class="item" href="#/event/${latest.id}"><div class="main"><div class="s">Continue</div><div class="t">${esc(latest.titleEN || latest.titleAR || 'Untitled event')}</div></div><span>›</span></a>` : ''}
+    ${latest ? `<a class="item" href="#/event/${latest.id}"><div class="main"><div class="s">Continue</div><div class="t">${esc(latest.titleEN || latest.titleAR || 'Untitled event')}</div></div><span class="chev">›</span></a>` : ''}
     <div class="tiles">
       <a class="tile" href="#/events"><span class="ic">🗓</span><b>Events</b><span>${db.events.length} event${db.events.length === 1 ? '' : 's'}</span></a>
       <a class="tile" href="#/looks"><span class="ic">🎨</span><b>Looks</b><span>Colour sets for events</span></a>
@@ -339,7 +339,7 @@ function eventsView() {
   const item = (e) => {
     const done = e.stories.filter((s) => s.status === 'done').length, look = lookById(e.lookId);
     return `<a class="item" href="#/event/${e.id}"><div class="swatch" style="background:${look.bg};border-color:${look.accent}"></div>
-      <div class="main"><div class="t">${esc(e.titleEN || e.titleAR || 'Untitled event')}</div><div class="s">${esc(e.date || 'No date')} · ${done}/${e.stories.length} done</div></div><span>›</span></a>`;
+      <div class="main"><div class="t">${esc(e.titleEN || e.titleAR || 'Untitled event')}</div><div class="s">${esc(e.date || 'No date')} · ${done}/${e.stories.length} done</div></div><span class="chev">›</span></a>`;
   };
   const v = show('Events', '#/social', `
     <button class="btn primary big" id="newEvent">+ New event</button>
@@ -385,8 +385,8 @@ function eventView(id) {
     <button class="btn" id="addPlanned">+ Add planned story</button>
     <h3>Event</h3>
     <div class="list">
-      <a class="item" href="#/event/${id}/speakers"><div class="main"><div class="t">Speakers &amp; people</div><div class="s">${ev.speakers.length} listed${unchecked ? ` · ${unchecked} not checked yet` : ''}</div></div><span>›</span></a>
-      <a class="item" href="#/event/${id}/details"><div class="main"><div class="t">Details &amp; look</div><div class="s">Name, date, look, caption, export</div></div><span>›</span></a>
+      <a class="item" href="#/event/${id}/speakers"><div class="main"><div class="t">Speakers &amp; people</div><div class="s">${ev.speakers.length} listed${unchecked ? ` · ${unchecked} not checked yet` : ''}</div></div><span class="chev">›</span></a>
+      <a class="item" href="#/event/${id}/details"><div class="main"><div class="t">Details &amp; look</div><div class="s">Name, date, look, caption, export</div></div><span class="chev">›</span></a>
     </div>`);
   $('#unplanned', v).onclick = () => { const s = newStory({ unplanned: true, time: nowHHMM(), label: 'Unplanned' }); ev.stories.push(s); save(); go(`#/event/${id}/story/${s.id}`); };
   $('#addPlanned', v).onclick = () => { const s = newStory({ label: 'New story' }); ev.stories.push(s); save(); go(`#/event/${id}/story/${s.id}`); };
@@ -501,9 +501,9 @@ function lookView(id) {
          <label class="check"><input type="checkbox" data-k="dark"> Dark look (light text, logo with white letters)</label>
          <div class="colors">${COLS.map(([k, l]) => `<label><input type="color" data-k="${k}">${l}</label>`).join('')}</div>`}
     <div class="row"><button class="btn" id="copy">Make a copy</button>${builtIn ? '' : '<button class="btn danger" id="del">Delete</button>'}</div>`);
-  const thumbs = () => { $('#th', v).src = lookThumb(look); $('#th2', v).src = lookThumb(look, 'post'); };
+  const thumbs = () => { if (!$('#th', v)) return; $('#th', v).src = lookThumb(look); $('#th2', v).src = lookThumb(look, 'post'); };
   thumbs();
-  if (!builtIn) bind(v, look, () => thumbs());
+  if (!builtIn) bind(v, look, async () => { await ensureElements(); thumbs(); });
   $('#copy', v).onclick = () => { const c = { ...look, id: uid('look'), name: look.name + ' copy', note: '' }; db.looks.push(c); save(); go(`#/look/${c.id}`); };
   $('#del', v)?.addEventListener('click', () => {
     if (!confirm('Delete this look? Events using it go back to TBZ Classic.')) return;
@@ -545,95 +545,128 @@ function settingsView() {
 
 // ================= story screen =================
 const mediaFor = new Map(); // story id -> { kind, el, url, duration, trim }
-let cur = null;             // { ev, st, canvas, ctx, playing }
+let cur = null;             // { ev, st, canvas, ctx, playing, draw }
 let exporting = false;
 let lastResult = null;
+let moreOpen = false;
 
 const TEXT_FIELDS = {
   cover: [['title', 'Title'], ['sub', 'Date · place'], ['kicker', 'Small line above']],
-  caption: [['text', 'Caption on screen'], ['kicker', 'Small line above']],
+  caption: [['text', 'Caption'], ['kicker', 'Small line above']],
   quote: [['text', 'Quote']],
   card: [['title', 'Title'], ['text', 'Text']],
   speaker: [],
   plain: [],
 };
 
+// iPhone Safari only decodes a video after play() and only if the element is in the page.
+async function openVideo(url) {
+  const el = document.createElement('video');
+  el.muted = true; el.playsInline = true; el.preload = 'auto';
+  el.setAttribute('playsinline', ''); el.setAttribute('muted', '');
+  el.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none';
+  document.body.appendChild(el);
+  el.src = url;
+  const wait = (ev, ms, msg) => new Promise((res, rej) => {
+    const tm = setTimeout(() => rej(new Error(msg)), ms);
+    el.addEventListener(ev, () => { clearTimeout(tm); res(); }, { once: true });
+    el.addEventListener('error', () => { clearTimeout(tm); rej(new Error('This video format could not be opened')); }, { once: true });
+  });
+  try {
+    if (el.readyState < 1) await wait('loadedmetadata', 30000, 'The video took too long to open');
+    try { await el.play(); } catch { /* still fine for drawing on most phones */ }
+    el.pause();
+    if (el.readyState < 2) await wait('loadeddata', 15000, 'The video took too long to open');
+    el.currentTime = 0.05;
+    await wait('seeked', 8000, 'The video could not be read').catch(() => {});
+    return el;
+  } catch (e) { el.remove(); throw e; }
+}
+
 function storyView(id, sid) {
   const ev = getEvent(id); const st = ev?.stories.find((s) => s.id === sid);
   if (!st) return location.replace(ev ? `#/event/${id}` : '#/events');
   st.people ||= []; st.view ||= { zoom: 1, x: 0, y: 0 };
-  const m = mediaFor.get(st.id);
-  const v = show(st.label || 'Story', `#/event/${id}`, `
-    <div class="row" style="flex-wrap:nowrap"><input type="time" data-k="time" style="flex:0 0 110px"><input type="text" data-k="label" placeholder="Story name"></div>
-    <div class="seg" id="kind"><button data-v="coverage">Coverage</button><button data-v="speaker">Speaker</button></div>
-    <div class="hint">${st.kind === 'speaker' ? 'Speaker: the person talks to camera; their name card is shown. Usually a Reel.' : 'Coverage: footage with captions on screen, no name card.'}</div>
-    <details ${st.shot ? 'open' : ''}><summary class="label">What to film</summary><textarea class="prose" data-k="shot" rows="2" placeholder="e.g. wide shot of the Ardha, 10 s"></textarea></details>
-    ${st.status === 'done' ? '<div class="hint">✓ Posted. You can still change and make it again.</div>' : ''}
-
-    <h3>1 · Photo or video</h3>
-    <div id="pick">
+  const fileInputs = `
       <div class="row">
-        <label class="btn">📷 Take photo<input type="file" accept="image/*" capture="environment" hidden></label>
-        <label class="btn">🎥 Record video<input type="file" accept="video/*" capture="environment" hidden></label>
+        <label class="btn primary">📷 Take photo<input type="file" accept="image/*" capture="environment" hidden></label>
+        <label class="btn primary">🎥 Record video<input type="file" accept="video/*" capture="environment" hidden></label>
       </div>
-      <label class="btn" style="width:100%">🖼 Choose from library<input type="file" accept="image/*,video/*" hidden></label>
-      <div class="hint">No photo? Skip this: the story is made as a coloured card.</div>
-    </div>
-    <div class="row" id="chosen" hidden><div class="main" id="srcLabel" style="flex:1;align-self:center"></div><button class="btn ghost" id="change" style="flex:0 0 auto">Change</button></div>
-    <div class="hint" id="loading" hidden>Opening the video…</div>
-
-    <h3>2 · Look &amp; layout</h3>
-    <div class="seg" id="fmt">${Object.entries(FORMATS).map(([k, f]) => `<button data-v="${k}">${f.label} <small>${f.ratio}</small></button>`).join('')}</div>
+      <label class="btn" style="width:100%">Choose from library<input type="file" accept="image/*,video/*" hidden></label>`;
+  const v = show(st.label || 'Story', `#/event/${id}`, `
+    ${st.shot ? `<div class="shot"><b>Film:</b> ${esc(st.shot)}</div>` : ''}
+    ${st.status === 'done' ? '<div class="hint">✓ Posted. You can still change it and make it again.</div>' : ''}
+    <div id="pick">${fileInputs}<div class="hint">No photo? Skip this and the story is made as a coloured card.</div></div>
+    <div class="status" id="loading" hidden><span class="spinner"></span><span id="loadingText">Opening the video…</span></div>
     <div class="stage-wrap"><canvas id="stage" width="1080" height="1920"></canvas>
       <div class="stage-tools">
-        <button class="btn" id="play" hidden style="flex:0 0 auto">▶︎ Play</button>
-        <input type="range" id="zoom" min="1" max="3" step="0.01" hidden style="flex:1 1 140px">
+        <button class="btn" id="play" hidden style="flex:0 0 auto;min-height:40px">▶︎ Play</button>
+        <button class="btn ghost" id="change" hidden style="flex:0 0 auto;min-height:40px">Replace</button>
       </div>
-      <div class="hint center" id="dragHint" hidden>Drag the photo to move it; slider to zoom.</div>
+    </div>
+    <div id="fields"></div>
+    <div id="people"></div>
+    <div class="sticky-actions"><button class="btn primary big" id="make">Make</button><div class="hint center" id="blocked"></div></div>
+
+    <details class="more" id="more" ${moreOpen ? 'open' : ''}><summary>More options</summary><div class="in">
+      <h3>Kind</h3>
+      <div class="seg" id="kind"><button data-v="coverage">Coverage</button><button data-v="speaker">Speaker</button></div>
+      <div class="hint" style="margin-left:0">${st.kind === 'speaker' ? 'Speaker talks to camera; name card shown. Usually a Reel.' : 'Coverage: footage with captions, no name card.'}</div>
+      <h3>Size</h3>
+      <div class="seg" id="fmt">${Object.entries(FORMATS).map(([k, f]) => `<button data-v="${k}">${f.label} <small>${f.ratio}</small></button>`).join('')}</div>
+      <h3>Layout</h3>
+      <div class="chips" id="layouts"></div>
+      <h3>Languages on screen</h3>
+      <div class="seg" id="lang"><button data-v="both">Both</button><button data-v="ar">Arabic</button><button data-v="en">English</button></div>
+      <h3>Framing</h3>
+      <div class="hint" style="margin-left:0">Drag the preview to move the photo or video.</div>
+      <label class="check">Zoom <input type="range" id="zoom" min="1" max="3" step="0.01"></label>
       <div class="trim" id="trimWrap" hidden>
         <label>Start <input type="range" id="trimStart" min="0" step="0.1"></label>
         <label>End <input type="range" id="trimEnd" min="0" step="0.1"></label>
-        <div class="hint" id="trimInfo"></div>
+        <div class="hint" id="trimInfo" style="margin-left:0"></div>
       </div>
-      <label class="check hint"><input type="checkbox" id="guides"> Show where Instagram's buttons cover the screen</label>
-    </div>
-    <div class="label">Layout</div>
-    <div class="chips" id="layouts"></div>
-    <div class="label" style="margin-top:12px">Languages on screen</div>
-    <div class="seg" id="lang"><button data-v="both">Both</button><button data-v="ar">Arabic</button><button data-v="en">English</button></div>
-
-    <h3>3 · Text</h3>
-    <div id="fields"></div>
-    <details class="card" id="aiBox"><summary class="label">✨ Write this story's text with ChatGPT</summary>
+      <label class="check"><input type="checkbox" id="guides"> Show where Instagram's buttons cover the screen</label>
+      <h3>People speaking in this clip</h3>
+      <div class="hint" style="margin-left:0">Not shown on screen, but their names are checked before posting.</div>
+      <div class="chips" id="tags"></div>
+      <a class="btn" href="#/event/${ev.id}/speakers/${st.id}" style="width:100%;margin-top:8px">Add or edit people</a>
+      <h3>Write the text with ChatGPT</h3>
       <input type="text" id="aiNote" placeholder="What did you film? (optional)">
-      <div class="row"><button class="btn primary" id="aiGo">Copy &amp; open ChatGPT</button><button class="btn" id="aiCopy">Copy only</button></div>
-      <textarea id="aiAnswer" rows="5" placeholder="Paste the answer here"></textarea>
+      <div class="row"><button class="btn" id="aiGo">Copy &amp; open ChatGPT</button><button class="btn" id="aiCopy">Copy only</button></div>
+      <textarea id="aiAnswer" rows="4" placeholder="Paste the answer here"></textarea>
       <button class="btn" id="aiUse" style="width:100%;margin-top:8px">Use this text</button>
-    </details>
-
-    <h3 id="peopleH">4 · People</h3>
-    <div id="people"></div>
-
-    <h3>5 · Instagram caption</h3>
-    <textarea class="prose" dir="rtl" data-k="captionAR" rows="3"></textarea>
-    <textarea class="prose" data-k="captionEN" rows="3" style="margin-top:8px"></textarea>
-    <input type="text" data-k="hashtags" style="margin-top:8px">
-    <div class="hint">Empty fields use the event's default caption.</div>
-
-    <div class="sticky-actions"><button class="btn primary big" id="make">Make</button><div class="hint center" id="blocked"></div></div>
-    <button class="btn ghost" id="delStory" style="width:100%">Delete this story</button>`);
+      <h3>Instagram caption</h3>
+      <div class="pair">
+        <textarea dir="rtl" data-k="captionAR" rows="3"></textarea>
+        <textarea data-k="captionEN" rows="3"></textarea>
+        <input type="text" data-k="hashtags">
+      </div>
+      <div class="hint" style="margin-left:0">Empty fields use the event's caption.</div>
+      <h3>Story</h3>
+      <div class="pair"><input type="time" data-k="time"><input type="text" data-k="label" placeholder="Story name">
+        <textarea data-k="shot" rows="2" placeholder="What to film"></textarea></div>
+      <h3>Fast option</h3>
+      <button class="btn" id="overlay" style="width:100%">Make text overlay only (PNG)</button>
+      <div class="hint" style="margin-left:0">A see-through image of the text and design, no video inside. In Instagram, add your video, then paste the overlay on top as a sticker. Instant, but the text doesn't animate.</div>
+      <button class="btn danger" id="delStory" style="width:100%;margin-top:16px">Delete this story</button>
+    </div></details>`);
 
   const canvas = $('#stage', v);
   cur = { ev, st, canvas, ctx: canvas.getContext('2d'), playing: false };
-  const draw = () => { if (!cur || exporting) return; renderFrame(cur.ctx, slideFor(ev, st), mediaFor.get(st.id)?.el || null, assets, null, { safeGuides: $('#guides', v).checked }); canvas.style.aspectRatio = `1080/${canvas.height}`; };
+  const draw = () => {
+    if (!cur || exporting) return;
+    renderFrame(cur.ctx, slideFor(ev, st), mediaFor.get(st.id)?.el || null, assets, null, { safeGuides: $('#guides', v).checked });
+    canvas.style.aspectRatio = `1080/${canvas.height}`;
+  };
   cur.draw = draw;
+  $('#more', v).addEventListener('toggle', (e) => { moreOpen = e.target.open; });
 
-  bind(v, st, (k) => { if (k === 'label') $('#barTitle').textContent = st.label || 'Story'; draw(); });
+  bind($('#more', v), st, (k) => { if (k === 'label') $('#barTitle').textContent = st.label || 'Story'; draw(); });
   $('[data-k=captionAR]', v).placeholder = ev.captionAR || 'التعليق بالعربية';
   $('[data-k=captionEN]', v).placeholder = ev.captionEN || 'Caption in English';
   $('[data-k=hashtags]', v).placeholder = ev.hashtags || '#TBZ';
 
-  // kind / format / language
   const seg = (sel, key, onSet) => {
     const box = $(sel, v);
     const mark = () => $$('button', box).forEach((b) => b.classList.toggle('on', b.dataset.v === st[key]));
@@ -645,40 +678,37 @@ function storyView(id, sid) {
     else if (st.template === 'speaker') st.template = 'caption';
     save(); route();
   });
-  seg('#fmt', 'format', () => { $('#make', v).textContent = makeLabel(); });
+  seg('#fmt', 'format', () => updateMake());
   seg('#lang', 'lang');
 
-  // layouts
   const layouts = () => {
     $('#layouts', v).innerHTML = Object.entries(TEMPLATES).map(([k, t]) => `<button data-v="${k}" class="${k === st.template ? 'on' : ''}">${t.label}<small>${t.hint}</small></button>`).join('');
     $$('#layouts button', v).forEach((b) => (b.onclick = () => { st.template = b.dataset.v; save(); layouts(); fields(); people(); draw(); }));
   };
-  // text fields
   const fields = () => {
     const d = defaultsFor(ev, st);
     const list = TEXT_FIELDS[st.template] || [];
-    $('#fields', v).innerHTML = list.map(([k, label]) => `<div class="field"><div class="label">${label}</div>
-      <textarea class="prose" dir="rtl" rows="2" data-k="${k}AR" placeholder="${esc(d[k + 'AR'] || 'بالعربية')}"></textarea>
-      <textarea class="prose" rows="2" data-k="${k}EN" placeholder="${esc(d[k + 'EN'] || 'In English')}" style="margin-top:6px"></textarea></div>`).join('')
-      + (list.length ? '<div class="hint">Grey text comes from the event; type to change it for this story only.</div>' : '<div class="hint">This layout shows the speaker\'s name and position (below).</div>');
+    // Default view: only the main text. Secondary lines live under "Small line" etc. but stay short.
+    $('#fields', v).innerHTML = list.map(([k, label], i) => `<div class="field" ${i > 0 ? 'data-secondary' : ''}><div class="label">${label}</div><div class="pair">
+      <textarea dir="rtl" rows="2" data-k="${k}AR" placeholder="${esc(d[k + 'AR'] || 'بالعربية')}"></textarea>
+      <textarea rows="2" data-k="${k}EN" placeholder="${esc(d[k + 'EN'] || 'In English')}"></textarea></div></div>`).join('')
+      + (list.length ? '<div class="hint">Grey text comes from the event. Type to change it for this story only.</div>' : '');
     bind($('#fields', v), st, () => draw());
   };
-  // people & verification
   const people = () => {
     const showsName = st.kind === 'speaker' || st.template === 'speaker' || st.template === 'quote';
     const opts = ev.speakers.map((s) => `<option value="${s.id}" ${s.id === st.speakerId ? 'selected' : ''}>${esc(s.nameEN || s.nameAR || 'Unnamed')}${s.roleEN ? ' · ' + esc(s.roleEN) : ''}</option>`).join('');
-    const chips = ev.speakers.filter((s) => !(showsName && s.id === st.speakerId)).map((s) => `<button data-id="${s.id}" class="${st.people.includes(s.id) ? 'on' : ''}">${esc(s.nameEN || s.nameAR || 'Unnamed')}<small>${esc(s.roleEN || '')}</small></button>`).join('');
     const check = peopleToCheck(ev, st);
     $('#people', v).innerHTML = `
-      ${showsName ? `<div class="field"><div class="label">${st.template === 'quote' && st.kind !== 'speaker' ? 'Quote by' : 'Speaker (name card)'}</div>
-        <select id="spSel"><option value="">Choose…</option>${opts}</select></div>` : ''}
-      <div class="label">${showsName ? 'Others speaking in this clip' : 'People speaking in this clip'} <span class="hint">(not shown, but checked)</span></div>
-      <div class="chips" id="pc">${chips || '<span class="hint">Nobody listed yet.</span>'}</div>
-      <a class="btn" href="#/event/${ev.id}/speakers/${st.id}" style="width:100%;margin-top:8px">+ Add or edit people</a>
-      ${check.length ? `<div class="verify"><div class="label">Check before posting: name and position, both languages</div>
-        ${check.map((p) => `<label><input type="checkbox" data-v="${p.id}" ${p.verified ? 'checked' : ''}><span><b dir="rtl">${esc(p.nameAR || '— الاسم ناقص')}</b> · <span dir="rtl">${esc(p.roleAR || '— المنصب ناقص')}</span><br><b>${esc(p.nameEN || '— name missing')}</b> · ${esc(p.roleEN || '— position missing')}</span></label>`).join('')}</div>` : ''}`;
+      ${showsName ? `<div class="field"><div class="label">${st.template === 'quote' && st.kind !== 'speaker' ? 'Quote by' : 'Speaker'}</div>
+        <select id="spSel"><option value="">Choose…</option>${opts}</select>
+        <a href="#/event/${ev.id}/speakers/${st.id}" style="display:block;margin-top:8px;font-size:15px">Add or edit people</a></div>` : ''}
+      ${check.length ? `<div class="verify"><div class="label">Check before posting</div><div class="hint" style="margin:0">Name and position, in both languages.</div>
+        ${check.map((p) => `<label><input type="checkbox" data-v="${p.id}" ${p.verified ? 'checked' : ''}><span><span dir="rtl">${esc(p.nameAR || '— الاسم ناقص')} · ${esc(p.roleAR || '— المنصب ناقص')}</span><br>${esc(p.nameEN || '— name missing')} · ${esc(p.roleEN || '— position missing')}</span></label>`).join('')}</div>` : ''}`;
+    $('#tags', v).innerHTML = ev.speakers.filter((s) => !(showsName && s.id === st.speakerId))
+      .map((s) => `<button data-id="${s.id}" class="${st.people.includes(s.id) ? 'on' : ''}">${esc(s.nameEN || s.nameAR || 'Unnamed')}<small>${esc(s.roleEN || '')}</small></button>`).join('') || '<span class="hint" style="margin:0">Nobody listed yet.</span>';
     $('#spSel', v)?.addEventListener('change', (e) => { st.speakerId = e.target.value || null; st.people = st.people.filter((x) => x !== st.speakerId); save(); people(); draw(); });
-    $$('#pc button', v).forEach((b) => (b.onclick = () => { const i = b.dataset.id; st.people = st.people.includes(i) ? st.people.filter((x) => x !== i) : [...st.people, i]; save(); people(); }));
+    $$('#tags button', v).forEach((b) => (b.onclick = () => { const i = b.dataset.id; st.people = st.people.includes(i) ? st.people.filter((x) => x !== i) : [...st.people, i]; save(); people(); }));
     $$('.verify input', v).forEach((c) => (c.onchange = () => {
       const p = spById(ev, c.dataset.v);
       if (c.checked && !(p.nameAR && p.nameEN && p.roleAR && p.roleEN)) { c.checked = false; toast('Name or position is missing in one language. Tap “Add or edit people”.'); return; }
@@ -686,62 +716,66 @@ function storyView(id, sid) {
     }));
     updateMake();
   };
-  const makeLabel = () => `Make ${FORMATS[st.format]?.label.toLowerCase() || 'story'}`;
   const updateMake = () => {
     const r = blockReason(ev, st);
-    $('#make', v).textContent = makeLabel(); $('#make', v).disabled = !!r; $('#blocked', v).textContent = r ? r + ' (section 4)' : '';
+    const md = mediaFor.get(st.id);
+    $('#make', v).textContent = `Make ${FORMATS[st.format]?.label.toLowerCase() || 'story'}${md?.kind === 'video' ? ' video' : ''}`;
+    $('#make', v).disabled = !!r; $('#blocked', v).textContent = r;
   };
   layouts(); fields(); people();
 
   // media
   const showSource = () => {
     const md = mediaFor.get(st.id);
-    $('#pick', v).hidden = !!md; $('#chosen', v).hidden = !md;
-    $('#srcLabel', v).textContent = md ? (md.kind === 'video' ? `🎥 Video · ${md.duration.toFixed(0)} s` : '📷 Photo') : '';
-    $('#play', v).hidden = md?.kind !== 'video'; $('#zoom', v).hidden = $('#dragHint', v).hidden = !md;
+    $('#pick', v).hidden = !!md; $('#change', v).hidden = !md;
+    $('#play', v).hidden = md?.kind !== 'video';
     $('#zoom', v).value = st.view.zoom || 1;
     $('#trimWrap', v).hidden = md?.kind !== 'video';
     if (md?.kind === 'video') setupTrim(md);
+    updateMake();
   };
   const setupTrim = (md) => {
     const d = md.duration, s = $('#trimStart', v), e = $('#trimEnd', v);
     s.max = e.max = d.toFixed(1); s.value = md.trim.start; e.value = md.trim.end;
-    const upd = () => {
+    const upd = (seek) => {
       let a = +s.value, b = +e.value;
       if (b - a < 1) { if (document.activeElement === s) a = Math.max(0, b - 1); else b = Math.min(d, a + 1); }
       if (b - a > 60) { if (document.activeElement === s) b = a + 60; else a = b - 60; }
       s.value = a; e.value = b; md.trim = { start: a, end: b };
-      $('#trimInfo', v).textContent = `${a.toFixed(1)} s → ${b.toFixed(1)} s (${(b - a).toFixed(1)} s)`;
-      if (!cur.playing) { md.el.currentTime = a; md.el.onseeked = () => { draw(); md.el.onseeked = null; }; }
+      $('#trimInfo', v).textContent = `${a.toFixed(1)} s → ${b.toFixed(1)} s (${(b - a).toFixed(1)} s)${d > 60 ? ' · max 60 s per story' : ''}`;
+      if (seek && !cur.playing) { md.el.currentTime = a; md.el.addEventListener('seeked', draw, { once: true }); }
     };
-    s.oninput = e.oninput = upd; upd();
+    s.oninput = e.oninput = () => upd(true); upd(false);
   };
-  $$('#pick input[type=file]', v).forEach((inp) => (inp.onchange = async () => {
+  $$('input[type=file]', v).forEach((inp) => (inp.onchange = async () => {
     const file = inp.files[0]; inp.value = ''; if (!file) return;
     stop();
-    const old = mediaFor.get(st.id); if (old) URL.revokeObjectURL(old.url);
+    const old = mediaFor.get(st.id);
+    if (old) { URL.revokeObjectURL(old.url); if (old.kind === 'video') old.el.remove(); mediaFor.delete(st.id); }
     const url = URL.createObjectURL(file);
-    if (file.type.startsWith('video/')) {
-      $('#loading', v).hidden = false;
-      const el = document.createElement('video');
-      el.playsInline = true; el.muted = true; el.preload = 'auto'; el.setAttribute('playsinline', ''); el.src = url;
-      try { await new Promise((res, rej) => { el.onloadeddata = res; el.onerror = () => rej(new Error('Could not open this video')); }); }
-      catch (err) { $('#loading', v).hidden = true; toast(err.message); return; }
-      $('#loading', v).hidden = true;
-      mediaFor.set(st.id, { kind: 'video', el, url, duration: el.duration, trim: { start: 0, end: Math.min(el.duration, 60) } });
-    } else {
-      const img = await loadImg(url); if (!img) { toast('Could not open this image'); return; }
-      mediaFor.set(st.id, { kind: 'image', el: img, url });
+    $('#pick', v).hidden = true; $('#loading', v).hidden = false;
+    $('#loadingText', v).textContent = file.type.startsWith('video/') ? `Opening the video (${(file.size / 1048576).toFixed(0)} MB)…` : 'Opening the photo…';
+    try {
+      if (file.type.startsWith('video/') || /\.(mov|mp4|m4v)$/i.test(file.name)) {
+        const el = await openVideo(url);
+        mediaFor.set(st.id, { kind: 'video', el, url, duration: el.duration, trim: { start: 0, end: Math.min(el.duration, 60) } });
+      } else {
+        const img = await loadImg(url); if (!img) throw new Error('Could not open this photo');
+        mediaFor.set(st.id, { kind: 'image', el: img, url });
+      }
+    } catch (err) {
+      URL.revokeObjectURL(url); $('#loading', v).hidden = true; showSource();
+      toast(err.message + '. Try again, or use “Make text overlay only” under More options.', 6000); return;
     }
+    $('#loading', v).hidden = true;
     if (st.template === 'card') { st.template = st.kind === 'speaker' ? 'speaker' : 'caption'; layouts(); fields(); }
     st.view = { zoom: 1, x: 0, y: 0 }; save();
     showSource(); draw();
   }));
-  $('#change', v).onclick = () => { stop(); $('#pick', v).hidden = false; $('#chosen', v).hidden = true; };
+  $('#change', v).onclick = () => { stop(); $('#pick', v).hidden = false; $('#change', v).hidden = true; $('#pick', v).scrollIntoView({ behavior: 'smooth', block: 'center' }); };
   $('#guides', v).onchange = draw;
   $('#zoom', v).oninput = (e) => { st.view.zoom = +e.target.value; save(); if (!cur.playing) draw(); };
 
-  // drag to frame the photo/video
   let drag = null;
   canvas.addEventListener('pointerdown', (e) => { if (!mediaFor.get(st.id)) return; drag = { x: e.clientX, y: e.clientY, vx: st.view.x, vy: st.view.y }; canvas.setPointerCapture(e.pointerId); });
   canvas.addEventListener('pointermove', (e) => {
@@ -752,7 +786,6 @@ function storyView(id, sid) {
   const endDrag = () => { if (drag) { drag = null; save(); } };
   canvas.addEventListener('pointerup', endDrag); canvas.addEventListener('pointercancel', endDrag);
 
-  // preview playback
   const loop = () => {
     const md = mediaFor.get(st.id);
     if (!cur?.playing || !md) return;
@@ -769,7 +802,6 @@ function storyView(id, sid) {
     md.el.play().then(() => { cur.playing = true; $('#play', v).textContent = '❚❚ Pause'; loop(); }).catch(() => toast('Tap again to play'));
   };
 
-  // story text from ChatGPT
   $('#aiGo', v).onclick = () => openAI(storyPrompt(ev, st, $('#aiNote', v).value), 'chatgpt');
   $('#aiCopy', v).onclick = async () => toast((await copyText(storyPrompt(ev, st, $('#aiNote', v).value))) ? 'Prompt copied' : 'Could not copy');
   $('#aiUse', v).onclick = () => {
@@ -782,6 +814,7 @@ function storyView(id, sid) {
   };
 
   $('#make', v).onclick = () => makeStory(ev, st);
+  $('#overlay', v).onclick = () => makeOverlay(ev, st);
   $('#delStory', v).onclick = () => { if (confirm('Delete this story from the plan?')) { ev.stories = ev.stories.filter((s) => s.id !== st.id); mediaFor.delete(st.id); save(); go(`#/event/${ev.id}`); } };
 
   showSource(); draw();
@@ -803,62 +836,72 @@ let audioCtx = null;
 function audioFor(video) {
   if (audioGraphs.has(video)) return audioGraphs.get(video);
   const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return null;
-  audioCtx ||= new AC();
-  const src = audioCtx.createMediaElementSource(video), dest = audioCtx.createMediaStreamDestination();
-  src.connect(dest);
-  const g = { ac: audioCtx, dest }; audioGraphs.set(video, g); return g;
+  try {
+    audioCtx ||= new AC();
+    const src = audioCtx.createMediaElementSource(video), dest = audioCtx.createMediaStreamDestination();
+    src.connect(dest);
+    const g = { ac: audioCtx, dest }; audioGraphs.set(video, g); return g;
+  } catch { return null; }
 }
 function openSheet() { $('#sheet').hidden = false; $('#progress').hidden = false; $('#result').hidden = true; $('#closeSheet').hidden = true; setProgress('Preparing…', 0, ''); }
 function setProgress(label, f, hint) { $('#progressLabel').textContent = label; $('#progressBar').style.width = Math.round(clamp(f, 0, 1) * 100) + '%'; if (hint != null) $('#progressHint').textContent = hint; }
 
-async function makeStory(ev, st) {
+function makeStory(ev, st) {
   if (exporting || !cur) return;
   const r = blockReason(ev, st); if (r) return toast(r);
   const md = mediaFor.get(st.id);
-  if (md?.kind === 'video') { md.el.pause(); cur.playing = false; }
-  openSheet();
-  exporting = true;
-  try {
-    const slide = slideFor(ev, st);
-    if (md?.kind === 'video') await exportVideo(ev, st, slide, md);
-    else {
-      setProgress('Making the image…', 0.5, '');
-      renderFrame(cur.ctx, slide, md?.el || null, assets, null);
-      const blob = await new Promise((res) => cur.canvas.toBlob(res, 'image/jpeg', 0.93));
-      showResult(ev, st, new File([blob], fileBase(ev, st) + '.jpg', { type: 'image/jpeg' }));
-    }
-  } catch (err) {
-    console.error(err);
-    setProgress('Something went wrong: ' + (err.message || err), 0, 'Close and try again. If it keeps failing, try a shorter clip.');
-  } finally {
-    exporting = false; $('#closeSheet').hidden = false; cur?.draw();
+  openSheet(); exporting = true;
+  let started = null;
+  if (md?.kind === 'video') {
+    // Start playback right inside the tap: iPhone only plays sound that a tap started.
+    const v = md.el; v.pause(); cur.playing = false;
+    const graph = audioFor(v); graph?.ac.resume();
+    v.currentTime = md.trim.start; v.muted = false;
+    started = v.play();
   }
+  (async () => {
+    try {
+      const slide = slideFor(ev, st);
+      if (md?.kind === 'video') await exportVideo(ev, st, slide, md, started);
+      else {
+        setProgress('Making the image…', 0.5, '');
+        renderFrame(cur.ctx, slide, md?.el || null, assets, null);
+        const blob = await new Promise((res) => cur.canvas.toBlob(res, 'image/jpeg', 0.93));
+        showResult(ev, st, new File([blob], fileBase(ev, st) + '.jpg', { type: 'image/jpeg' }));
+      }
+    } catch (err) {
+      console.error(err);
+      if (md?.kind === 'video') { md.el.pause(); md.el.muted = true; }
+      setProgress('Could not make the video: ' + (err.message || err), 0, 'Close and try again. If it keeps failing, use “Make text overlay only (PNG)” under More options and add the video in Instagram.');
+    } finally {
+      exporting = false; $('#closeSheet').hidden = false; cur?.draw();
+    }
+  })();
 }
 
-async function exportVideo(ev, st, slide, md) {
+async function exportVideo(ev, st, slide, md, started) {
   const mime = pickMime();
-  if (!mime || !cur.canvas.captureStream) throw new Error('This browser cannot record video. Update iOS, or use Safari.');
+  if (!mime || !cur.canvas.captureStream) throw new Error('this browser cannot record video (update iOS)');
   const v = md.el, { start, end } = md.trim, total = end - start;
-  setProgress('Getting the video ready…', 0, 'The video plays through once while it is recorded, so this takes as long as the clip.');
-  const graph = audioFor(v);
-  if (graph?.ac.state === 'suspended') await graph.ac.resume();
-  v.muted = false;
+  setProgress('Starting…', 0, 'The video plays through once while it is recorded, so this takes as long as the clip.');
+  try { await started; } catch (e) { throw new Error('the video would not play (' + e.name + ')'); }
+  const graph = audioGraphs.get(v);
   const vStream = cur.canvas.captureStream(30);
   const tracks = [...vStream.getVideoTracks(), ...(graph ? graph.dest.stream.getAudioTracks() : [])];
-  const rec = new MediaRecorder(new MediaStream(tracks), { mimeType: mime, videoBitsPerSecond: 10_000_000, audioBitsPerSecond: 160_000 });
+  const rec = new MediaRecorder(new MediaStream(tracks), { mimeType: mime, videoBitsPerSecond: 8_000_000, audioBitsPerSecond: 128_000 });
   const chunks = []; rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
   const stopped = new Promise((res) => (rec.onstop = res));
-  v.currentTime = start;
-  await new Promise((res) => (v.onseeked = res)); v.onseeked = null;
-  renderFrame(cur.ctx, slide, v, assets, 0);
-  rec.start(500);
-  await v.play();
-  await new Promise((res) => {
+  renderFrame(cur.ctx, slide, v, assets, Math.max(0, v.currentTime - start));
+  rec.start(1000);
+  await new Promise((res, rej) => {
+    let lastT = -1, lastMove = performance.now();
     const tick = () => {
       const t = v.currentTime - start;
-      renderFrame(cur.ctx, slide, v, assets, t);
-      setProgress(`Recording… ${Math.min(t, total).toFixed(0)} of ${total.toFixed(0)} s`, t / total, 'Keep this screen open and the phone unlocked until it finishes.');
+      renderFrame(cur.ctx, slide, v, assets, Math.max(0, t));
+      setProgress(`Recording… ${clamp(t, 0, total).toFixed(0)} of ${total.toFixed(0)} s`, t / total, 'Keep this screen open and the phone unlocked until it finishes.');
       if (v.currentTime >= end || v.ended) return res();
+      if (v.currentTime !== lastT) { lastT = v.currentTime; lastMove = performance.now(); }
+      else if (performance.now() - lastMove > 8000) return rej(new Error('the video stopped playing'));
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
@@ -868,19 +911,35 @@ async function exportVideo(ev, st, slide, md) {
   rec.stop(); await stopped;
   vStream.getTracks().forEach((t) => t.stop());
   const type = mime.split(';')[0];
-  showResult(ev, st, new File([new Blob(chunks, { type })], fileBase(ev, st) + (type === 'video/mp4' ? '.mp4' : '.webm'), { type }));
+  const blob = new Blob(chunks, { type });
+  if (!blob.size) throw new Error('the recording came out empty');
+  showResult(ev, st, new File([blob], fileBase(ev, st) + (type === 'video/mp4' ? '.mp4' : '.webm'), { type }));
+}
+
+async function makeOverlay(ev, st) {
+  const r = blockReason(ev, st); if (r) return toast(r);
+  openSheet(); setProgress('Making the overlay…', 0.5, '');
+  const c = document.createElement('canvas'); c.width = 1080; c.height = 1920;
+  renderFrame(c.getContext('2d'), slideFor(ev, st), null, assets, null, { transparent: true });
+  const blob = await new Promise((res) => c.toBlob(res, 'image/png'));
+  showResult(ev, st, new File([blob], fileBase(ev, st) + '-overlay.png', { type: 'image/png' }), true);
+  $('#closeSheet').hidden = false;
 }
 
 function captionFor(ev, st) {
   return [st.captionAR || ev.captionAR, st.captionEN || ev.captionEN, st.hashtags || ev.hashtags].filter(Boolean).join('\n\n');
 }
-function showResult(ev, st, file) {
+function showResult(ev, st, file, overlay = false) {
   if (lastResult) URL.revokeObjectURL(lastResult.url);
   const url = URL.createObjectURL(file);
-  lastResult = { file, url, ev, st };
+  lastResult = { file, url, ev, st, overlay };
   const kind = FORMATS[st.format]?.label || 'Story';
   $('#shareErr').textContent = '';
-  $('#shareHint').innerHTML = `In the list that opens, tap <b>Instagram</b>, then <b>${kind}</b>. If Instagram isn't listed, tap <b>${file.type.startsWith('video/') ? 'Save Video' : 'Save Image'}</b>, then <b>Open Instagram</b> and pick it from your recents.${st.format !== 'story' ? ' Copy the caption first, then paste it in Instagram.' : ''}`;
+  $('#shareBtn').textContent = overlay ? 'Save or share overlay' : 'Send to Instagram';
+  $('#copyImage').hidden = !overlay;
+  $('#shareHint').innerHTML = overlay
+    ? '1. In Instagram, start a story with your video. 2. Come back here, tap <b>Copy overlay</b>. 3. Back in Instagram, tap <b>Add sticker</b> (or press and hold, Paste) and stretch it to fill the screen.'
+    : `In the list that opens, tap <b>Instagram</b>, then <b>${kind}</b>. If Instagram isn't listed, tap <b>${file.type.startsWith('video/') ? 'Save Video' : 'Save Image'}</b>, then open Instagram and pick it from your recents.${st.format !== 'story' ? ' Copy the caption first.' : ''}`;
   $('#progress').hidden = true; $('#result').hidden = false;
   $('#resultMedia').innerHTML = file.type.startsWith('video/') ? `<video src="${url}" controls playsinline loop></video>` : `<img src="${url}" alt="Preview">`;
   $('#markDone').textContent = st.status === 'done' ? 'Posted ✓ (back to event)' : 'Mark as posted ✓';
@@ -890,12 +949,17 @@ $('#shareBtn').addEventListener('click', async () => {
   const data = { files: [lastResult.file] };
   if (navigator.canShare && navigator.canShare(data)) {
     try { await navigator.share(data); $('#shareErr').textContent = ''; }
-    catch (e) { if (e.name !== 'AbortError') $('#shareErr').textContent = `Sharing failed (${e.name}: ${e.message}). Press and hold the preview and choose Save, then Open Instagram.`; }
-  } else $('#shareErr').textContent = 'This browser can’t share files. Press and hold the preview and choose Save, then Open Instagram.';
+    catch (e) { if (e.name !== 'AbortError') $('#shareErr').textContent = `Sharing failed (${e.name}: ${e.message}). Press and hold the preview and choose Save, then open Instagram.`; }
+  } else $('#shareErr').textContent = 'This browser can’t share files. Press and hold the preview and choose Save, then open Instagram.';
+});
+$('#copyImage').addEventListener('click', async () => {
+  if (!lastResult) return;
+  try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': lastResult.file })]); toast('Overlay copied. Now open Instagram.'); }
+  catch { toast('Could not copy. Press and hold the preview, then Copy.'); }
 });
 $('#copyCaption').addEventListener('click', async () => {
   if (!lastResult) return;
-  const t = captionFor(lastResult.ev, lastResult.st); if (!t) return toast('No caption yet: add one in the story or the event details');
+  const t = captionFor(lastResult.ev, lastResult.st); if (!t) return toast('No caption yet. Add one under More options or in the event details.');
   toast((await copyText(t)) ? 'Caption copied' : 'Could not copy');
 });
 $('#markDone').addEventListener('click', () => {
@@ -905,12 +969,26 @@ $('#markDone').addEventListener('click', () => {
 });
 $('#closeSheet').addEventListener('click', () => { if (!exporting) $('#sheet').hidden = true; });
 
+// Brand element in each look's accent colour (official SVG from the brand guide).
+let elementSvg = null;
+async function ensureElements() {
+  assets.elements ||= new Map();
+  try { elementSvg ||= await (await fetch('assets/brand-element.svg')).text(); } catch { return; }
+  const colours = [...new Set(allLooks().map((l) => l.accent))].filter((c) => !assets.elements.has(c));
+  await Promise.all(colours.map(async (c) => {
+    // Big render size so the thin line stays crisp when zoomed; stroke kept thin per the guide.
+    const svg = elementSvg.replace('<svg ', '<svg width="1892" height="1625" ').replace(/#bc9a60/gi, c).replace(/stroke-width:\s*\.76px/, 'stroke-width: 1.3px');
+    const img = await loadImg('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg));
+    if (img) assets.elements.set(c, img);
+  }));
+}
+
 // ================= boot =================
 (async function boot() {
   [assets.disc, assets.discWhiteText, assets.white, assets.color] = await Promise.all([
     loadImg('assets/logo-disc.png'), loadImg('assets/logo-disc-whitetext.png'), loadImg('assets/logo-white.png'), loadImg('assets/logo-color.png'),
   ]);
-  await loadFonts();
+  await Promise.all([loadFonts(), ensureElements()]);
   if (!db.events.length) {
     const old = load('tbz.pack.v1');
     try {

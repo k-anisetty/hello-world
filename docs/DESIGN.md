@@ -1,6 +1,10 @@
 # TBZ PR Portal: design (agreed with the user, 5 Dec 2026)
 
 ## Principles
+- The **app** looks like a plain iPhone app (system font, grouped lists, light/dark). The **brand** applies only to what it makes (stories, posts, reels).
+- Simple by default: photo/video, preview, text, Make. Everything else sits under **More options**.
+- No logo on stories: Instagram already shows the account. Brand = colours, QF font and the official brand element
+  (assets/brand-element.svg from the guide; used cropped/zoomed, rotated 0/90/180 only, thin stroke, per guide 2.5).
 - Functionality first, polish after. Build in phases; test each on the iPhone.
 - No running costs: everything on the phone. AI text through ChatGPT/Claude copy-paste (free).
   A paid API key stays optional for later.
@@ -66,6 +70,11 @@ A gallery of looks to pick from when creating an event; new looks can be made by
 - **National Day: TBZ**: TBZ layout and QF font, official Qatar maroon (not the TBZ maroon), committee slogan.
 - **National Day: State**: follows the National Day committee's own brand guide (colours, slogan).
   The official maroon value is a placeholder until checked against the committee guide.
+
+## Video: two ways
+- **Make video**: the phone plays the clip once and records it with the animated text on top (takes as long as the clip).
+- **Fast option, text overlay only (PNG)**: a see-through image of the design. Post the original video in Instagram and paste
+  the overlay as a sticker. Instant, no animation.
 
 ## Subtitles (phase 2)
 - **Transcribe** button with language: Auto-detect / Arabic / English.
