@@ -1,5 +1,5 @@
 // TBZ PR Portal — phase 1: structure (events, plans, stories, looks, navigation).
-import { renderFrame, LOOKS, FORMATS, TEMPLATES } from './render.js';
+import { renderFrame, LOOKS, FORMATS, TEMPLATES, FONT } from './render.js';
 import { drawCertificate, CERT_TYPES, pageSize, makePDF, canvasToJpeg } from './cert.js';
 
 // ================= storage =================
@@ -361,6 +361,16 @@ const ROUTES = [
   [/^#\/engage$/, engageListView],
   [/^#\/engage\/(\w+)$/, engageView],
   [/^#\/certs$/, certsView],
+  [/^#\/certs\/tpl\/([\w-]+)$/, tplView],
+  [/^#\/track(?:\?.*)?$/, trackView],
+  [/^#\/newreq(?:\?.*)?$/, newReqView],
+  [/^#\/req\/(\w+)$/, reqView],
+  [/^#\/roles$/, rolesView],
+  [/^#\/stock$/, stockView],
+  [/^#\/inbox(?:\?.*)?$/, inboxView],
+  [/^#\/sub\/(\w+)$/, subView],
+  [/^#\/edunation$/, edunationView],
+  [/^#\/hub\/(\w+)(?:\/(\w+))?$/, hubView],
   [/^#\/certs\/register$/, registerView],
   [/^#\/certs\/signers$/, signersView],
   [/^#\/cert\/(\w+)$/, certView],
@@ -382,12 +392,13 @@ function homeView() {
     <div class="hero"><img src="icons/icon-192.png" alt="" style="border-radius:12px"><div><h1>PR Portal</h1><div class="hint">Tariq Bin Ziad School</div></div></div>
     ${offlineNote()}
     <div class="tiles">
-      <a class="tile" href="#/tasks"><span class="ic">✓</span><b>Tasks &amp; notes</b><span>${(() => { const o = (db.tasks || []).filter((t) => t.status !== 'done'); const d = o.filter((t) => t.important && (t.urgent || (t.due && t.due <= new Date().toISOString().slice(0, 10)))).length; return o.length ? `${o.length} open${d ? ' · ' + d + ' to do now' : ''}` : 'Capture by voice'; })()}</span></a>
-      <a class="tile" href="#/social"><span class="ic">📱</span><b>Social content</b><span>Stories, reels, posts, carousels</span></a>
+      <a class="tile" href="#/track"><span class="ic">⏳</span><b>My work</b><span>${(() => { const o = (db.requests || []).filter((r) => !r.closed); const me = o.filter((r) => reqWho(r) === 'me').length; const due = o.filter((r) => reqWho(r) !== 'me' && nextNudge(r)?.overdue).length; const s = (db.subs || []).filter((x) => x.status === 'new').length; return o.length || s ? `${me} with me · ${o.length - me} waiting${due ? ' · ' + due + ' to nudge' : ''}${s ? ' · ' + s + ' new stories' : ''}` : 'Requests, follow-ups, tasks'; })()}</span></a>
+      <a class="tile" href="#/hub/events"><span class="ic">📅</span><b>Events</b><span>Stories, approvals, food, imprest</span></a>
+      <a class="tile" href="#/hub/content"><span class="ic">📰</span><b>Content &amp; publications</b><span>Social, stories inbox, Edunation</span></a>
+      <a class="tile" href="#/hub/procurement"><span class="ic">🛒</span><b>Procurement &amp; stock</b><span>PRF, PUE process, warehouse</span></a>
+      <a class="tile" href="#/relations"><span class="ic">🏛</span><b>Partnerships &amp; media</b><span>${(() => { const r = db.entities?.rows || []; const o = (db.engagements || []).filter((g) => !['done', 'declined'].includes(g.status)).length; return r.length ? `${r.filter((e) => (e.status || 'Not contacted') === 'Not contacted').length} to reach · ${o} open` : `Entities, media, donors · ${o} open`; })()}</span></a>
       <a class="tile" href="#/certs"><span class="ic">🎖</span><b>Certificates</b><span>${(() => { const n = (db.certs?.campaigns || []).reduce((a, c) => a + (c.issued || []).length, 0); return n ? n + ' issued' : 'Appreciation, Kafu, Akhlaquna…'; })()}</span></a>
-      <a class="tile" href="#/relations"><span class="ic">🏛</span><b>External relations</b><span>${(() => { const r = db.entities?.rows || []; const o = (db.engagements || []).filter((g) => !['done', 'declined'].includes(g.status)).length; return r.length ? `${r.filter((e) => (e.status || 'Not contacted') === 'Not contacted').length} to reach · ${o} open` : `Entities, media, donors · ${o} open`; })()}</span></a>
-      <a class="tile" href="#/people"><span class="ic">👥</span><b>People lists</b><span>${db.lists.length ? db.lists.reduce((n, l) => n + l.people.length, 0) + ' people · ' + listsAge() : 'Staff and students'}</span></a>
-      ${consentLists().length ? `<a class="tile" href="#/consent"><span class="ic">📷</span><b>Media consent</b><span>${(() => { const s = consentStats(consentStudents()); return `${s.public} of ${s.total} ready · ${s.pending} no reply`; })()}</span></a>` : ''}
+      <a class="tile" href="#/people"><span class="ic">👥</span><b>People &amp; consent</b><span>${consentLists().length ? (() => { const s = consentStats(consentStudents()); return `${s.public} of ${s.total} cleared · ${s.pending} no reply`; })() : db.lists.length ? db.lists.reduce((n, l) => n + l.people.length, 0) + ' people · ' + listsAge() : 'Staff and students'}</span></a>
       <a class="tile" href="#/settings"><span class="ic">⚙︎</span><b>Settings</b><span>Font, handle, data</span></a>
     </div>`);
   wireOfflineNote($('#view'));
@@ -448,7 +459,7 @@ function eventsView() {
     return `<a class="item" href="#/event/${e.id}"><div class="swatch" style="background:${look.bg};border-color:${look.accent}"></div>
       <div class="main"><div class="t">${esc(e.titleEN || e.titleAR || 'Untitled event')}</div><div class="s">${esc(e.date || 'No date')} · ${done}/${e.stories.length} done</div></div><span class="chev">›</span></a>`;
   };
-  const v = show('Events', '#/social', `
+  const v = show('Events', '#/hub/events', `
     <button class="btn primary big" id="newEvent">+ New event</button>
     <h3>Upcoming</h3><div class="list">${up.map(item).join('') || '<div class="hint">No upcoming events.</div>'}</div>
     ${past.length ? `<h3>Past</h3><div class="list">${past.map(item).join('')}</div>` : ''}
@@ -494,7 +505,10 @@ function eventView(id) {
     <div class="list">
       <a class="item" href="#/event/${id}/speakers"><div class="main"><div class="t">Speakers &amp; people</div><div class="s">${ev.speakers.length} listed${unchecked ? ` · ${unchecked} not checked yet` : ''}</div></div><span class="chev">›</span></a>
       <a class="item" href="#/event/${id}/details"><div class="main"><div class="t">Details &amp; look</div><div class="s">Name, date, look, caption, export</div></div><span class="chev">›</span></a>
-    </div>`);
+    </div>
+    <h3>Requests</h3>
+    <div class="list">${(db.requests || []).filter((r) => r.eventId === id).map(reqRow).join('') || '<div class="hint">No purchases, approvals or follow-ups yet.</div>'}</div>
+    <a class="btn" href="#/newreq?event=${id}" style="display:block;text-align:center;margin-top:8px">+ Request (purchase, food, imprest, approval)</a>`);
   $('#unplanned', v).onclick = () => { const s = newStory({ unplanned: true, time: nowHHMM(), label: 'Unplanned' }); ev.stories.push(s); save(); go(`#/event/${id}/story/${s.id}`); };
   $('#addPlanned', v).onclick = () => createPiece(ev, 'story');
   $('#addReel', v).onclick = () => createPiece(ev, 'reel');
@@ -654,8 +668,14 @@ function settingsView() {
     <div class="hint">${db.events.length} events · ${db.looks.length} custom looks. Export events from each event's Details.</div>
     <label class="check"><input type="checkbox" id="noCopy" ${db.prefs.noCopy ? 'checked' : ''}> Don’t keep linked people lists on this phone</label>
     <div class="hint">On: names and consent are fetched from Drive each time you open the app and are gone when you close it. Nothing is stored on the phone, but the lists need a connection. Off: a copy is kept so they also work offline. People you add to an event are kept either way.</div>
+    <h3>Linked folders &amp; sheets</h3>
+    <div class="hint">Paste the contents of the Drive file “TBZ PR portal links” to add its links to the hubs. They stay on this phone.</div>
+    <textarea id="linksIn" rows="3" placeholder='{"events":[{"name":"…","url":"https://…"}]}'></textarea>
+    <button class="btn" id="linksGo">Import links</button>
+    <div class="field" style="margin-top:10px"><div class="label">Working days between reminders</div><input type="number" min="1" max="10" data-k="nudgeGap"></div>
     <button class="btn danger" id="reset">Clear everything</button>`);
   bind(v, db.prefs);
+  $('#linksGo', v).onclick = () => { try { const n = importLinks($('#linksIn', v).value); toast(n ? `Added ${n} link${n > 1 ? 's' : ''}` : 'No new links in that text'); $('#linksIn', v).value = ''; } catch { toast('That is not a links file'); } };
   $('#fontFiles', v).onchange = async (e) => {
     let n = 0;
     for (const f of e.target.files) {
@@ -686,7 +706,7 @@ db.prefs.method ||= 'eisenhower';
 const engById = (id) => db.engagements.find((g) => g.id === id);
 
 // Clickable contact links.
-const digits = (p) => { let d = String(p || '').replace(/[^\d]/g, ''); if (d.length === 8) d = '974' + d; return d; };
+const digits = (p) => String(p || '').replace(/\D/g, '').replace(/^00/, '').replace(/^(\d{8})$/, '974$1');
 const telHref = (p) => 'tel:+' + digits(p);
 const waHref = (p, text = '') => `https://wa.me/${digits(p)}${text ? '?text=' + encodeURIComponent(text) : ''}`;
 const mailHref = (to, subject = '', body = '') => `mailto:${encodeURIComponent(to || '').replace(/%2C/g, ',').replace(/%40/g, '@')}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
@@ -2207,6 +2227,7 @@ function certsView() {
     <div class="hint">Every certificate uses the same locked design: <b>School</b> (TBZ) or <b>Official</b> (QF standard). Pick a kind to start.</div>
     <div class="tiles small">${Object.entries(CERT_TYPES).map(([k, t]) => `<button class="tile" data-t="${k}"><b>${esc(t.label)}</b><span>${t.frame === 'official' ? 'Official (QF)' : 'School (TBZ)'}</span></button>`).join('')}</div>
     ${db.certs.queue.length ? `<div class="verify offline"><div class="label">${db.certs.queue.length} certificate(s) not in the register yet</div><div class="hint" style="margin:4px 0 0">${esc(db.certs.lastLogError || 'They are sent when the app is online and the feed is linked.')}</div><button class="btn" id="flush" style="margin-top:8px">Send now</button></div>` : ''}
+    ${tplListHtml()}
     <h3>Campaigns</h3>
     <div class="list">${camps.map((c) => `<a class="item" href="#/cert/${c.id}"><div class="main"><div class="t">${esc(c.occasionEN || c.occasionAR || CERT_TYPES[c.type]?.label || 'Certificate')}</div>
       <div class="s">${esc(CERT_TYPES[c.type]?.label || '')} · ${c.recipients.length} people · ${c.issued.length ? 'issued ' + fmtWhen(c.issued[c.issued.length - 1].at) : 'not issued'}</div></div><span class="chev">›</span></a>`).join('') || '<div class="hint">None yet.</div>'}</div>
@@ -2215,6 +2236,7 @@ function certsView() {
       <a class="item" href="#/certs/signers"><div class="main"><div class="t">Signatures</div><div class="s">${db.prefs.signers.length ? db.prefs.signers.map((g) => esc(g.nameEN || g.nameAR)).join(', ') : 'Add who signs'}</div></div><span class="chev">›</span></a>
     </div>`);
   $$('[data-t]', v).forEach((b) => (b.onclick = () => { const c = newCampaign(b.dataset.t); db.certs.campaigns.push(c); save(); go('#/cert/' + c.id); }));
+  $('#tplAdd', v).onclick = () => { const t = { ...db.prefs.certTemplates[0], id: uid('tpl'), name: 'New design', lang: 'both', hasImg: false, color: '#002554', accent: '#BD9A5F', nameY: 0.47, nameSize: 9, lineY: 0.55, reasonY: 0.63, reasonSize: 4.4, dateX: 0.18, dateY: 0.86, dateSize: 4, signY: 0.86 }; db.prefs.certTemplates.push(t); save(); go('#/certs/tpl/' + t.id); };
   if ($('#flush', v)) $('#flush', v).onclick = async () => { await flushCertQueue(); toast(db.certs.queue.length ? 'Still not sent: ' + (db.certs.lastLogError || '') : 'Register updated ✓'); route(); };
 }
 
@@ -2286,6 +2308,7 @@ function certView(id) {
     <div class="field"><div class="label">Date on the certificate</div><input type="date" data-k="date"></div>
     <div class="field"><div class="label">Signed by</div><div class="chips" id="sgn"></div><a href="#/certs/signers" style="font-size:15px">Add or edit signers</a></div>
     <h3>Design</h3>
+    <select id="tplSel" style="width:100%;margin-bottom:8px"><option value="">Standard design (locked)</option>${db.prefs.certTemplates.map((t) => `<option value="${t.id}" ${c.tplId === t.id ? 'selected' : ''}>${esc(t.name)}${t.hasImg ? '' : ' · artwork missing'}</option>`).join('')}</select>
     <div class="seg" id="frame"><button data-v="school">School (TBZ)</button><button data-v="official">Official (QF)</button></div>
     <div class="seg" id="lang" style="margin-top:8px"><button data-v="both">Both</button><button data-v="ar">Arabic</button><button data-v="en">English</button></div>
     <details class="more"><summary>Wording</summary><div class="in">
@@ -2317,6 +2340,8 @@ function certView(id) {
     ${c.issued.length ? `<div class="hint">Issued: ${c.issued.map((x) => `${fmtWhen(x.at)} (${x.count})`).join(' · ')}</div>` : ''}
     <button class="btn danger" id="del" style="width:100%;margin-top:18px">Delete campaign</button>`);
   bind(v, c, () => draw());
+  $('#tplSel', v).onchange = (e) => { c.tplId = e.target.value; save(); $('#frame', v).style.display = c.tplId ? 'none' : ''; draw(); };
+  $('#frame', v).style.display = c.tplId ? 'none' : '';
   const segs = () => {
     $$('#frame button', v).forEach((b) => { b.classList.toggle('on', b.dataset.v === c.frame); b.onclick = () => { c.frame = b.dataset.v; save(); segs(); draw(); }; });
     $$('#lang button', v).forEach((b) => { b.classList.toggle('on', b.dataset.v === c.lang); b.onclick = () => { c.lang = b.dataset.v; save(); segs(); draw(); }; });
@@ -2330,9 +2355,9 @@ function certView(id) {
   const draw = async () => {
     await certAssets();
     clearTimeout(drawing);
-    drawing = setTimeout(() => {
+    drawing = setTimeout(async () => {
       const r = c.recipients.find((x) => x.id === previewId) || c.recipients[0] || { kind: 'student', nameEN: 'Name', nameAR: 'الاسم' };
-      drawCertificate($('#prev', v), certFor(c, r, 'XXXX-XXXXX'), CERT_ASSETS, { mode: 'school', pxPerMm: 2.6 });
+      await drawAny($('#prev', v), certFor(c, r, 'XXXX-XXXXX'), c, { mode: 'school', pxPerMm: 2.6 });
       $('#prevWho', v).textContent = c.recipients.length ? `Preview: ${recName(r)}${c.recipients.length > 1 ? ' (tap a name to preview it)' : ''}` : 'Preview with sample text';
     }, 60);
   };
@@ -2394,18 +2419,18 @@ function certView(id) {
     try {
       await certAssets();
       const at = Date.now(), pages = [], files = [], rows = [];
-      const cv = document.createElement('canvas');
+      const cv = document.createElement('canvas'); let pw = P.w, ph = P.h;
       for (const [i, r] of list.entries()) {
         prog.textContent = `Making ${i + 1} of ${list.length}…`; await new Promise((res) => setTimeout(res, 0));
         const serial = certSerial(c); const cert = certFor(c, r, serial);
-        drawCertificate(cv, cert, CERT_ASSETS, { mode, pxPerMm });
+        const dim = await drawAny(cv, cert, c, { mode, pxPerMm }); pw = dim.w; ph = dim.h;
         if (kind === 'pdf') pages.push({ jpeg: await canvasToJpeg(cv, 0.9), w: cv.width, h: cv.height });
         else files.push(new File([await new Promise((res) => cv.toBlob(res, 'image/png'))], `${safeName(recName(r))} ${serial}.png`, { type: 'image/png' }));
         r.serial = serial; r.issuedAt = at;
-        rows.push({ serial, issuedAt: new Date(at).toISOString(), campaign: c.occasionEN || c.occasionAR || T.label, type: T.label, frame: c.frame, kind: r.kind, nameEN: cert.nameEN, nameAR: cert.nameAR, grade: r.grade || '', section: r.section || '', parentOf: r.childEN || '', position: cert.positionEN || cert.positionAR || '', reasonEN: cert.reasonEN || '', reasonAR: cert.reasonAR || '', signedBy: cert.signers.map((g) => g.nameEN || g.nameAR).join(', '), print: mode });
+        rows.push({ serial, issuedAt: new Date(at).toISOString(), campaign: c.occasionEN || c.occasionAR || T.label, type: T.label, frame: c.tplId ? (tplById(c.tplId)?.name || 'Original') : c.frame, kind: r.kind, nameEN: cert.nameEN, nameAR: cert.nameAR, grade: r.grade || '', section: r.section || '', parentOf: r.childEN || '', position: cert.positionEN || cert.positionAR || '', reasonEN: cert.reasonEN || '', reasonAR: cert.reasonAR || '', signedBy: cert.signers.map((g) => g.nameEN || g.nameAR).join(', '), print: mode });
       }
       const label = `${safeName(c.occasionEN || T.label)} ${c.date}`;
-      if (kind === 'pdf') files.push(new File([makePDF(pages, P.w, P.h, label)], `${label}${list.length === 1 ? ' ' + safeName(recName(list[0])) : ''}.pdf`, { type: 'application/pdf' }));
+      if (kind === 'pdf') files.push(new File([makePDF(pages, pw, ph, label)], `${label}${list.length === 1 ? ' ' + safeName(recName(list[0])) : ''}.pdf`, { type: 'application/pdf' }));
       c.issued.push({ at, count: list.length, mode }); db.certs.queue.push(...rows); save();
       prog.textContent = `Made ${list.length} certificate${list.length > 1 ? 's' : ''} ✓`;
       await shareFiles(files);
@@ -2607,6 +2632,615 @@ function entityView(id) {
     try { await flushEntityQueue(); $('#saved', v).textContent = 'Saved to Drive ✓'; } catch (err) { $('#saved', v).textContent = `Saved on this phone; Drive will be updated when online (${whyFailed(err)}).`; }
   };
   leave = () => { if (dirty) saveEntity(e); };
+}
+
+// ================= requests, follow-ups and hubs =================
+// One register for everything that moves through other people: procurement, cash imprest, food services,
+// event approvals, design reviews and plain follow-ups. Each request has stages; each stage is "with me" or with a role.
+// When it sits with someone else, the nudge ladder suggests the next step: email, second email, WhatsApp, call, meet, escalate.
+db.requests ||= [];
+db.subs ||= [];
+db.stock ||= [];
+db.prefs.links ||= {};
+db.prefs.roles ||= {};
+db.prefs.nudgeGap ||= 2;
+
+const ROLES = [
+  ['owner', 'Request owner (staff who needs it)'], ['slt', 'SLT approver'], ['admin', 'School procurement coordinator'], ['director', 'Director (DocuSign)'],
+  ['pue', 'PUE Procurement'], ['supplier', 'Supplier / service provider'], ['warehouse', 'QF Warehouse'], ['finance', 'Finance'],
+  ['facilities', 'Facilities'], ['it', 'IT'], ['designer', 'Designer'], ['edunation', 'PUE Edunation team'], ['leadership', 'Leadership (escalation)'], ['other', 'Someone else'],
+];
+const roleName = (k) => (ROLES.find((r) => r[0] === k) || [k, k])[1];
+const LADDER = [
+  ['email', 'Email reminder', '✉︎'], ['email2', 'Second email', '✉︎'], ['whatsapp', 'WhatsApp', '💬'],
+  ['call', 'Call', '📞'], ['meet', 'Meet in person', '🚶'], ['escalate', 'Escalate to leadership', '⬆︎'],
+];
+// Stages: k, label, who ('me' or a role), hint.
+const REQ_TYPES = {
+  procurement: {
+    label: 'Procurement (PUE, PRF)', icon: '🛒',
+    stages: [
+      ['need', 'Define the need', 'me', 'Purpose, specification, quantity, need-by date and an estimate. Draft the Scope of Work.'],
+      ['slt', 'SLT approval', 'slt', 'Written approval from the relevant SLT member (justification, budget, priority).'],
+      ['prf', 'PRF prepared with approval attached', 'admin', 'The coordinator prepares the PRF and SOW, attaches the SLT approval and sends it for signature.'],
+      ['sign', 'Director signs (DocuSign)', 'director', ''],
+      ['pue', 'Raised with PUE Procurement (MR no.)', 'pue', 'Record the MR number. Supplier contact goes through PUE Procurement from here on.'],
+      ['quotes', 'Quotations and technical evaluation', 'me', 'Answer clarifications and send the technical evaluation within 5 working days of receiving bids.'],
+      ['po', 'PO issued to the supplier', 'pue', 'Record the PO number. Any change from now on must go through PUE Procurement.'],
+      ['deliver', 'Delivered / service done', 'supplier', ''],
+      ['close', 'WCC or delivery note submitted', 'me', 'Service: close the WCC on the system. Goods: delivered to the QF Warehouse with a delivery note; invoice follows.'],
+      ['stock', 'Received at school and stocked', 'warehouse', 'Count what arrived and add it to Stock.'],
+    ],
+    docs: ['PRF', 'Scope of Work (SOW)', 'Single-source justification', 'SLT approval', 'Director signature', 'Quotation(s)', 'Technical evaluation', 'PO', 'Delivery note / WCC', 'Invoice'],
+  },
+  imprest: {
+    label: 'Cash imprest (petty cash)', icon: '💵',
+    stages: [
+      ['form', 'Fill the cash imprest form', 'me', 'Amount, purpose and the items or services.'],
+      ['sign', 'Signed and approved', 'director', ''],
+      ['funds', 'Funds received', 'finance', ''],
+      ['buy', 'Purchase made', 'me', 'Keep every receipt.'],
+      ['settle', 'Receipts and settlement submitted', 'finance', ''],
+    ],
+    docs: ['Cash imprest form', 'Signed form', 'Receipts', 'Settlement summary'],
+  },
+  food: {
+    label: 'Food & hospitality', icon: '🍽',
+    stages: [
+      ['form', 'Hospitality request form', 'me', 'Date, time, place, number of guests, menu.'],
+      ['approve', 'Approved', 'slt', ''],
+      ['vendor', 'Confirmed with the caterer', 'supplier', ''],
+      ['served', 'Served on the day', 'supplier', ''],
+      ['close', 'Sign-off and feedback', 'me', ''],
+    ],
+    docs: ['Hospitality Services Event Request Form', 'Menu / quotation'],
+  },
+  approval: {
+    label: 'Event approval (PUE / NCC)', icon: '✅',
+    stages: [
+      ['draft', 'Prepare the event details', 'me', 'Name, date, place, audience, partners, media.'],
+      ['submit', 'Submitted for approval', 'pue', ''],
+      ['ok', 'Approved', 'me', 'File the approval in the event folder.'],
+    ],
+    docs: ['Event details', 'Approval'],
+  },
+  design: {
+    label: 'Design, print or branding review', icon: '🎨',
+    stages: [
+      ['brief', 'Brief received', 'me', 'What, for whom, sizes, deadline, Arabic and English text.'],
+      ['draft', 'Draft design', 'designer', ''],
+      ['review', 'Review with the requester', 'owner', ''],
+      ['brand', 'Brand check and approval', 'me', 'Logo, colours, fonts, both languages, values.'],
+      ['final', 'Final files sent / printed', 'me', ''],
+    ],
+    docs: ['Brief', 'Draft', 'Approved final'],
+  },
+  general: {
+    label: 'Follow-up (anything else)', icon: '↻',
+    stages: [
+      ['ask', 'Ask sent', 'me', ''],
+      ['wait', 'Waiting for their reply', 'other', ''],
+      ['done', 'Answered', 'me', ''],
+    ],
+    docs: [],
+  },
+};
+const reqById = (id) => db.requests.find((r) => r.id === id);
+const reqType = (r) => REQ_TYPES[r.type] || REQ_TYPES.general;
+const reqStage = (r) => reqType(r).stages[Math.min(r.stage || 0, reqType(r).stages.length - 1)];
+const reqWho = (r) => (r.closed ? 'done' : reqStage(r)[2]);
+function newRequest(type = 'general', o = {}) {
+  return { id: uid('q'), type, title: '', eventId: '', stage: 0, stageAt: Date.now(), people: {}, nudges: [], docs: {}, items: [], route: 'goods', tender: 'competitive',
+    needBy: '', amount: '', vendor: '', vendorId: '', mr: '', po: '', folder: '', notes: '', log: [], created: Date.now(), closed: 0, ...o };
+}
+const reqLog = (r, text) => { r.log.push({ at: Date.now(), text }); };
+// The person a request is waiting on: set on the request, else the default for the role (Settings → Who's who).
+const reqPerson = (r, role = reqWho(r)) => ({ ...(db.prefs.roles[role] || {}), ...(r.people?.[role] || {}) });
+
+// Working days (Qatar: Friday and Saturday off).
+const isWorkday = (d) => ![5, 6].includes(d.getDay());
+function addWorkdays(t, n) { const d = new Date(t); let k = 0; while (k < n) { d.setDate(d.getDate() + 1); if (isWorkday(d)) k++; } return d.getTime(); }
+function workdaysBetween(a, b) { let n = 0; const d = new Date(a); d.setHours(0, 0, 0, 0); const e = new Date(b); e.setHours(0, 0, 0, 0); while (d < e) { d.setDate(d.getDate() + 1); if (isWorkday(d)) n++; } return n; }
+const fmtDay = (t) => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+// Next nudge: which step, and when it is due.
+function nextNudge(r) {
+  if (reqWho(r) === 'me' || reqWho(r) === 'done') return null;
+  const mine = r.nudges.filter((n) => n.stage === r.stage);
+  const step = Math.min(mine.length, LADDER.length - 1);
+  const from = mine.length ? mine[mine.length - 1].at : r.stageAt;
+  const due = addWorkdays(from, db.prefs.nudgeGap || 2);
+  return { step, due, overdue: Date.now() >= due, done: mine.length >= LADDER.length, count: mine.length };
+}
+// PUE procurement lead times (PUE-PROC-001), working days, excluding delivery.
+function leadTime(r) {
+  const a = +String(r.amount || itemsTotal(r)).replace(/[^\d.]/g, '') || 0;
+  const days = a <= 50000 ? 25 : a <= 100000 ? 40 : a <= 250000 ? 50 : a <= 500000 ? 75 : null;
+  if (!r.needBy || days == null) return { days, amount: a };
+  const buffer = r.route === 'goods' ? 10 : 5;
+  let d = new Date(r.needBy), k = 0; while (k < days + buffer) { d.setDate(d.getDate() - 1); if (isWorkday(d)) k++; }
+  return { days, buffer, amount: a, latest: d.toISOString().slice(0, 10), late: today() > d.toISOString().slice(0, 10) };
+}
+const itemsTotal = (r) => (r.items || []).reduce((s, x) => s + (+x.qty || 0) * (+x.price || 0), 0);
+
+function nudgeText(r, stepKey) {
+  const st = reqStage(r), p = reqPerson(r), me = db.prefs.myName || '';
+  const days = workdaysBetween(r.stageAt, Date.now());
+  const need = r.needBy ? ` It is needed by ${r.needBy}.` : '';
+  const ev = r.eventId ? getEvent(r.eventId) : null;
+  const what = `"${r.title || reqType(r).label}"${ev ? ` for ${ev.titleEN || ev.titleAR}` : ''}`;
+  const hi = `Dear ${p.name || roleName(reqWho(r))},`;
+  if (stepKey === 'whatsapp') return `Hi ${p.name || ''}, a quick reminder about ${what}: it is at "${st[1]}" with you.${need} Could you update me when you can? Thank you${me ? ' - ' + me : ''}`;
+  if (stepKey === 'escalate') {
+    const L = reqPerson(r, 'leadership');
+    const tried = r.nudges.filter((n) => n.stage === r.stage).map((n) => `${(LADDER.find((l) => l[0] === n.step) || [, n.step])[1]} on ${fmtDay(n.at)}`).join('; ') || 'none logged';
+    return { to: L.email || '', subject: `Support needed: ${r.title || reqType(r).label}`, body: `Dear ${L.name || ''},\n\n${what} has been waiting at "${st[1]}" with ${p.name || roleName(reqWho(r))} for ${days} working days (since ${fmtDay(r.stageAt)}).${need}\n\nFollow-ups so far: ${tried}.\n\nCould you help move it forward?\n\nThank you,\n${me}` };
+  }
+  const firm = stepKey === 'email2';
+  return { to: p.email || '', subject: `${firm ? 'Second reminder' : 'Reminder'}: ${r.title || reqType(r).label}`,
+    body: `${hi}\n\n${firm ? 'Following up on my earlier message about' : 'A gentle reminder about'} ${what}. It has been at the stage "${st[1]}" since ${fmtDay(r.stageAt)} (${days} working days).${need}\n\n${firm ? 'Could you let me know today where it stands, or what you need from me to move it forward?' : 'Could you let me know where it stands, or if you need anything from me?'}\n\nThank you,\n${me}` };
+}
+function doNudge(r, stepKey) {
+  const p = reqPerson(r);
+  if (stepKey === 'email' || stepKey === 'email2' || stepKey === 'escalate') {
+    const m = nudgeText(r, stepKey);
+    location.href = `mailto:${encodeURIComponent(m.to)}?subject=${encodeURIComponent(m.subject)}&body=${encodeURIComponent(m.body)}`;
+  } else if (stepKey === 'whatsapp') {
+    const n = digits(p.phone); window.open(`https://wa.me/${n}?text=${encodeURIComponent(nudgeText(r, 'whatsapp'))}`, '_blank');
+    if (!n) toast('No number saved: pick the chat in WhatsApp', 4000);
+  } else if (stepKey === 'call') {
+    if (p.phone) location.href = `tel:${p.phone.replace(/[^\d+]/g, '')}`; else toast('No number saved for them');
+  }
+  r.nudges.push({ at: Date.now(), step: stepKey, stage: r.stage });
+  reqLog(r, `${(LADDER.find((l) => l[0] === stepKey) || [, stepKey])[1]} (${p.name || roleName(reqWho(r))})`);
+  save();
+}
+function moveStage(r, by) {
+  const n = reqType(r).stages.length;
+  if (by > 0 && r.stage >= n - 1) { r.closed = Date.now(); reqLog(r, 'Closed'); }
+  else { r.stage = Math.max(0, Math.min(n - 1, r.stage + by)); r.closed = 0; r.stageAt = Date.now(); reqLog(r, `${by > 0 ? 'Moved to' : 'Back to'}: ${reqStage(r)[1]}`); }
+  save();
+}
+
+function reqRow(r) {
+  const st = reqStage(r), who = reqWho(r), nn = nextNudge(r), ev = r.eventId ? getEvent(r.eventId) : null, p = reqPerson(r);
+  const lt = r.type === 'procurement' && r.stage <= 1 ? leadTime(r) : null;
+  const bits = [
+    r.closed ? 'Closed ' + fmtDay(r.closed) : esc(st[1]),
+    who === 'me' ? '<b>with me</b>' : who !== 'done' ? `with ${esc(p.name || roleName(who))} · ${workdaysBetween(r.stageAt, Date.now())}d` : '',
+    ev && esc(ev.titleEN || ev.titleAR),
+    lt?.late ? '<span style="color:var(--red)">past the PUE lead time</span>' : lt?.latest ? 'submit by ' + esc(lt.latest) : '',
+    nn && !nn.done ? (nn.overdue ? `<span style="color:var(--red)">nudge due: ${LADDER[nn.step][1]}</span>` : `next nudge ${fmtDay(nn.due)}`) : nn?.done ? '<span style="color:var(--red)">escalated</span>' : '',
+  ].filter(Boolean).join(' · ');
+  return `<a class="item" href="#/req/${r.id}"><span style="font-size:22px">${reqType(r).icon}</span><div class="main"><div class="t">${esc(r.title || reqType(r).label)}</div><div class="s">${bits}</div></div><span class="chev">›</span></a>`;
+}
+
+// ---------- My work: one place for what is with me and what is with others ----------
+function trackView() {
+  const qs = new URLSearchParams(location.hash.split('?')[1] || '');
+  let tab = qs.get('t') || 'me';
+  const v = show('My work', '#/', `
+    <div class="seg" id="tab"><button data-v="me">With me</button><button data-v="them">Waiting on others</button><button data-v="done">Closed</button></div>
+    <div id="body" style="margin-top:12px"></div>
+    <h3>Start</h3>
+    <div class="tiles small">${Object.entries(REQ_TYPES).map(([k, t]) => `<a class="tile" href="#/newreq?type=${k}"><span class="ic">${t.icon}</span><b>${esc(t.label)}</b></a>`).join('')}</div>
+    <div class="list" style="margin-top:12px"><a class="item" href="#/tasks"><div class="main"><div class="t">Tasks &amp; notes</div><div class="s">Capture by voice, sort with ChatGPT</div></div><span class="chev">›</span></a>
+      <a class="item" href="#/roles"><div class="main"><div class="t">Who's who</div><div class="s">Default people for each role, for reminders</div></div><span class="chev">›</span></a></div>`);
+  const render = () => {
+    $$('#tab button', v).forEach((b) => b.classList.toggle('on', b.dataset.v === tab));
+    const open = db.requests.filter((r) => !r.closed);
+    let html = '';
+    if (tab === 'me') {
+      const mine = open.filter((r) => reqWho(r) === 'me');
+      const tasks = db.tasks.filter((t) => t.status !== 'done' && (t.urgent || (t.due && t.due <= addDays(today(), 3)))).slice(0, 12);
+      const newSubs = db.subs.filter((s) => s.status === 'new').length;
+      const newEng = db.engagements.filter((g) => g.status === 'new').length;
+      html = `${newSubs ? `<a class="verify" style="display:block;text-decoration:none" href="#/inbox"><div class="label">${newSubs} new stor${newSubs > 1 ? 'ies' : 'y'} to review</div></a>` : ''}
+        ${newEng ? `<a class="verify" style="display:block;text-decoration:none" href="#/engage"><div class="label">${newEng} opportunit${newEng > 1 ? 'ies' : 'y'} not routed yet</div></a>` : ''}
+        <h3>Requests at my step (${mine.length})</h3><div class="list">${mine.map(reqRow).join('') || '<div class="hint">Nothing waiting on you.</div>'}</div>
+        <h3>Tasks due soon (${tasks.length})</h3><div class="list">${tasks.map((t) => `<a class="item" href="#/task/${t.id}"><div class="main"><div class="t">${esc(t.title)}</div><div class="s">${esc([t.due, t.urgent && 'urgent'].filter(Boolean).join(' · '))}</div></div><span class="chev">›</span></a>`).join('') || '<div class="hint">None.</div>'}</div>`;
+    } else if (tab === 'them') {
+      const theirs = open.filter((r) => reqWho(r) !== 'me').sort((a, b) => (nextNudge(a)?.due || 0) - (nextNudge(b)?.due || 0));
+      const due = theirs.filter((r) => nextNudge(r)?.overdue).length;
+      const eng = db.engagements.filter((g) => ['routed', 'focal'].includes(g.status));
+      const byWho = {}; theirs.forEach((r) => { const k = reqPerson(r).name || roleName(reqWho(r)); byWho[k] = (byWho[k] || 0) + 1; });
+      html = `<div class="card"><div class="label">${theirs.length} waiting · ${due} nudge${due === 1 ? '' : 's'} due today</div>
+          <div class="hint" style="margin:4px 0 0">${Object.entries(byWho).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${esc(k)}: <b>${n}</b>`).join(' · ') || 'Nothing waiting.'}</div></div>
+        <div class="list">${theirs.map(reqRow).join('')}</div>
+        ${eng.length ? `<h3>Opportunities with leadership or a focal person</h3><div class="list">${eng.map((g) => `<a class="item" href="#/engage/${g.id}"><div class="main"><div class="t">${esc(g.title || 'Untitled')}</div><div class="s">${esc(statusName(g.status))}${g.org ? ' · ' + esc(g.org) : ''}</div></div><span class="chev">›</span></a>`).join('')}</div>` : ''}`;
+    } else {
+      const done = db.requests.filter((r) => r.closed).sort((a, b) => b.closed - a.closed).slice(0, 80);
+      html = `<div class="list">${done.map(reqRow).join('') || '<div class="hint">Nothing closed yet.</div>'}</div>`;
+    }
+    $('#body', v).innerHTML = html;
+  };
+  $$('#tab button', v).forEach((b) => (b.onclick = () => { tab = b.dataset.v; history.replaceState(null, '', '#/track?t=' + tab); render(); }));
+  render();
+}
+const addDays = (iso, n) => { const d = new Date(iso); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
+
+function newReqView() {
+  const qs = new URLSearchParams(location.hash.split('?')[1] || '');
+  const r = newRequest(REQ_TYPES[qs.get('type')] ? qs.get('type') : 'general', { eventId: qs.get('event') || '' });
+  reqLog(r, 'Started'); db.requests.push(r); save();
+  location.replace('#/req/' + r.id);
+}
+
+function reqView(id) {
+  const r = reqById(id); if (!r) return location.replace('#/track');
+  const T = reqType(r), who = reqWho(r), nn = nextNudge(r), p = reqPerson(r);
+  const evs = realEvents();
+  const isProc = r.type === 'procurement';
+  const lt = isProc ? leadTime(r) : null;
+  const v = show(T.label, '#/track', `
+    <div class="field"><div class="label">What is it?</div><input type="text" data-k="title" placeholder="e.g. National Day printables, Kafu stickers">
+      ${evs.length ? `<div class="label" style="margin-top:8px">For an event (optional)</div><select data-k="eventId"><option value="">Not for an event</option>${evs.map((e) => `<option value="${e.id}">${esc(e.titleEN || e.titleAR || 'Untitled')}${e.date ? ' · ' + esc(e.date) : ''}</option>`).join('')}</select>` : ''}
+      <div class="label" style="margin-top:8px">Needed by</div><input type="date" data-k="needBy">
+      <div class="label" style="margin-top:8px">Folder or file in Drive (link)</div><input type="url" data-k="folder" placeholder="https://drive.google.com/…">
+      ${r.folder ? `<a class="btn" style="margin-top:6px;display:block;text-align:center" href="${esc(r.folder)}" target="_blank">Open the folder</a>` : ''}</div>
+
+    <h3>Where it is</h3>
+    <div class="list" id="stages">${T.stages.map((s, i) => `<div class="item" style="${i === r.stage && !r.closed ? 'box-shadow:inset 3px 0 0 var(--tint)' : ''}"><span style="width:22px;text-align:center">${r.closed || i < r.stage ? '✓' : i === r.stage ? '●' : '○'}</span>
+      <div class="main"><div class="t" style="${i > r.stage && !r.closed ? 'color:var(--text2)' : ''}">${esc(s[1])}</div><div class="s">${s[2] === 'me' ? 'Me' : esc(reqPerson(r, s[2]).name || roleName(s[2]))}${i === r.stage && !r.closed && s[3] ? ' · ' + esc(s[3]) : ''}</div></div></div>`).join('')}</div>
+    <div class="row"><button class="btn" id="back">‹ Back a step</button><button class="btn primary" id="next">${r.closed ? 'Reopen' : r.stage >= T.stages.length - 1 ? 'Close it ✓' : 'Done: next step ›'}</button></div>
+
+    ${who !== 'me' && who !== 'done' ? `<div class="card" id="waitCard">
+      <div class="label">Waiting on ${esc(roleName(who))} since ${fmtDay(r.stageAt)} (${workdaysBetween(r.stageAt, Date.now())} working days)</div>
+      <div class="pair" style="margin-top:6px"><input type="text" id="pName" placeholder="Name" value="${esc(p.name || '')}"><input type="tel" id="pPhone" placeholder="Mobile" value="${esc(p.phone || '')}"><input type="email" id="pEmail" placeholder="Email" value="${esc(p.email || '')}"></div>
+      <div class="row" style="margin-top:6px"><button class="btn" id="pPick">Pick from staff</button><label class="check" style="margin:0"><input type="checkbox" id="pDefault"> Use for every ${esc(roleName(who))} step</label></div>
+      ${nn ? `<div class="hint" style="margin:10px 0 4px">${nn.done ? '<b style="color:var(--red)">All steps tried. Escalated.</b>' : `Next: <b>${LADDER[nn.step][1]}</b> ${nn.overdue ? '<b style="color:var(--red)">now</b>' : 'on ' + fmtDay(nn.due)}`}</div>
+      <button class="btn primary big" id="nudge" ${nn.done ? 'hidden' : ''}>${nn.done ? '' : LADDER[nn.step][2] + ' ' + LADDER[nn.step][1]}</button>` : ''}
+      <div class="chips" style="margin-top:8px">${LADDER.map(([k, n, ic]) => `<button data-n="${k}">${ic} ${n}</button>`).join('')}</div>
+      <div class="hint" style="margin:6px 0 0">Ladder: a step every ${db.prefs.nudgeGap} working days. Each one is logged.</div></div>` : ''}
+
+    ${isProc ? `<h3>Procurement</h3>
+      <div class="card">
+        <div class="seg" id="route"><button data-v="goods">Goods</button><button data-v="service">Service</button></div>
+        <div class="seg" id="tender" style="margin-top:8px"><button data-v="competitive">Competitive quotes</button><button data-v="single">Single source</button></div>
+        ${lt?.days ? `<div class="${lt.late ? 'verify offline' : 'verify'}" style="margin-top:10px"><div class="label">PUE lead time: ${lt.days} working days + ${lt.buffer} for delivery</div><div class="hint" style="margin:4px 0 0">${r.needBy ? `To have it by ${esc(r.needBy)}, the signed PRF should reach PUE Procurement by <b>${esc(lt.latest)}</b>.${lt.late ? ' That date has passed: talk to the coordinator before raising it.' : ''}` : 'Add the needed-by date to see the latest submission date.'}</div></div>` : ''}
+        <div class="pair" style="margin-top:8px"><input type="text" data-k="mr" placeholder="MR number"><input type="text" data-k="po" placeholder="PO number"></div>
+        <input type="text" data-k="vendor" placeholder="Supplier (if known)" style="margin-top:6px" list="suppliers"><datalist id="suppliers">${(db.entities?.rows || []).filter((e) => /supplier|vendor|print|service/i.test(e.category || '')).map((e) => `<option value="${esc(e.name)}">`).join('')}</datalist>
+        <div class="label" style="margin-top:10px">Items (as on the PRF)</div>
+        <div id="items"></div><button class="btn" id="addItem" style="width:100%">+ Item</button>
+        <div class="hint" id="total" style="margin:6px 0 0"></div>
+        <div class="row" style="margin-top:8px"><button class="btn" id="prfCopy">Copy PRF lines</button><button class="btn" id="sow">SOW with ChatGPT</button></div>
+      </div>` : ''}
+
+    ${T.docs.length ? `<h3>Documents</h3><div class="list" id="docs">${T.docs.map((d) => { const x = r.docs[d] || {}; return `<div class="item"><label class="check" style="margin:0;flex:1"><input type="checkbox" data-d="${esc(d)}" ${x.done ? 'checked' : ''}> ${esc(d)}</label>${x.url ? `<a href="${esc(x.url)}" target="_blank">Open</a>` : ''}<button class="btn" data-du="${esc(d)}" style="padding:4px 10px">Link</button></div>`; }).join('')}</div>` : ''}
+
+    <div class="field"><div class="label">Notes</div><textarea rows="3" data-k="notes" placeholder="Decisions, changes, phone calls…"></textarea></div>
+    <h3>Log</h3><div class="hint">${[...r.log].reverse().slice(0, 20).map((l) => `${fmtDay(l.at)} · ${esc(l.text)}`).join('<br>') || 'Nothing yet.'}</div>
+    <button class="btn danger" id="del" style="width:100%;margin-top:18px">Delete</button>`);
+  bind(v, r, (k) => { if (['needBy', 'eventId'].includes(k)) route(); });
+  $('#next', v).onclick = () => { if (r.closed) { r.closed = 0; reqLog(r, 'Reopened'); save(); } else { const wasStock = reqStage(r)[0] === 'stock'; moveStage(r, 1); if (wasStock && r.items.length && confirm('Add these items to Stock?')) addToStock(r); } route(); };
+  $('#back', v).onclick = () => { moveStage(r, -1); route(); };
+  if ($('#waitCard', v)) {
+    const saveP = () => { const o = { name: $('#pName', v).value.trim(), phone: $('#pPhone', v).value.trim(), email: $('#pEmail', v).value.trim() }; r.people[who] = o; if ($('#pDefault', v).checked) db.prefs.roles[who] = o; save(); };
+    ['#pName', '#pPhone', '#pEmail'].forEach((s) => ($(s, v).onchange = saveP)); $('#pDefault', v).onchange = saveP;
+    $('#pPick', v).onclick = (e) => { const box = document.createElement('div'); e.target.closest('.card').appendChild(box); personPicker(box, (x) => { $('#pName', v).value = x.nameEN || x.nameAR; $('#pPhone', v).value = x.phone || ''; $('#pEmail', v).value = x.email || ''; saveP(); box.remove(); }, { kind: 'staff' }); };
+    if ($('#nudge', v)) $('#nudge', v).onclick = () => { saveP(); doNudge(r, LADDER[nn.step][0]); setTimeout(route, 400); };
+    $$('[data-n]', v).forEach((b) => (b.onclick = () => { saveP(); doNudge(r, b.dataset.n); setTimeout(route, 400); }));
+  }
+  if (isProc) {
+    const seg = (sel, key) => $$(sel + ' button', v).forEach((b) => { b.classList.toggle('on', b.dataset.v === r[key]); b.onclick = () => { r[key] = b.dataset.v; save(); route(); }; });
+    seg('#route', 'route'); seg('#tender', 'tender');
+    const items = () => {
+      $('#items', v).innerHTML = r.items.map((x, i) => `<div class="pair" data-i="${i}" style="margin-bottom:6px"><input type="text" data-x="desc" placeholder="Description / specification" value="${esc(x.desc)}"><input type="number" data-x="qty" placeholder="Qty" value="${esc(x.qty)}"><input type="text" data-x="uom" placeholder="Unit (pcs, set…)" value="${esc(x.uom)}"><input type="number" data-x="price" placeholder="Unit price QAR" value="${esc(x.price)}"></div>`).join('');
+      $$('#items [data-x]', v).forEach((inp) => (inp.oninput = () => { r.items[+inp.closest('[data-i]').dataset.i][inp.dataset.x] = inp.value; save(); total(); }));
+      total();
+    };
+    const total = () => { const t = itemsTotal(r); $('#total', v).textContent = t ? `Estimated total: QAR ${t.toLocaleString()}` : ''; if (t) r.amount = String(t); };
+    $('#addItem', v).onclick = () => { r.items.push({ desc: '', qty: '', uom: '', price: '' }); save(); items(); };
+    $('#prfCopy', v).onclick = async () => {
+      const lines = r.items.map((x, i) => [i + 1, x.desc, x.qty, x.uom, 'QAR', x.price, (+x.qty || 0) * (+x.price || 0)].join('\t')).join('\n');
+      toast((await copyText(`Need by: ${r.needBy}\nTender method: ${r.tender === 'single' ? 'Single source' : 'Competitive'}\nType: ${r.route === 'goods' ? 'Goods' : 'Service'}\n\n${lines}\n\nEstimated total: ${itemsTotal(r)}`)) ? 'PRF lines copied: paste into the PRF sheet' : 'Could not copy');
+    };
+    $('#sow', v).onclick = () => openAI(`Write a short Scope of Work (SOW) for a Qatar Foundation Pre-University Education procurement request from Tariq Bin Ziad School. Use clear headings: Background, Objective, Scope and deliverables (numbered, measurable), Specifications, Quantities, Timeline and delivery (needed by ${r.needBy || 'TBC'}; delivery to the QF Warehouse if goods), Acceptance criteria (how the school confirms completion: ${r.route === 'service' ? 'Work Completion Certificate' : 'delivery note and inspection'}), Branding (school logo use must be approved by PR before production), and Contact (through PUE Procurement only). Keep it to one page, formal English.${r.tender === 'single' ? ' Also draft a 3-sentence single-source justification.' : ''}
+
+Request: ${r.title}
+Type: ${r.route}
+Items:
+${r.items.map((x) => `- ${x.desc} × ${x.qty} ${x.uom}`).join('\n') || '- (describe)'}
+Notes: ${r.notes || '-'}`, 'chatgpt');
+    items();
+  }
+  $$('[data-d]', v).forEach((c) => (c.onchange = () => { (r.docs[c.dataset.d] ||= {}).done = c.checked; if (c.checked) reqLog(r, c.dataset.d + ' ✓'); save(); }));
+  $$('[data-du]', v).forEach((b) => (b.onclick = () => { const d = b.dataset.du; const u = prompt('Link to ' + d + ' (Drive, DocuSign, email…)', r.docs[d]?.url || ''); if (u == null) return; (r.docs[d] ||= {}).url = u.trim(); save(); route(); }));
+  $('#del', v).onclick = () => { if (confirm('Delete this request?')) { db.requests = db.requests.filter((x) => x !== r); save(); go('#/track'); } };
+}
+
+function rolesView() {
+  const v = show("Who's who", '#/track', `
+    <div class="hint">Default person for each role, used in reminders and escalation. Kept on this phone only. A request can override it.</div>
+    <div class="field"><div class="label">My name (signs reminders)</div><input type="text" data-k="myName">
+      <div class="label" style="margin-top:8px">Nudge every … working days</div><input type="number" min="1" max="10" data-k="nudgeGap"></div>
+    <div id="rl"></div>`);
+  bind(v, db.prefs, (k) => { if (k === 'nudgeGap') db.prefs.nudgeGap = Math.max(1, +db.prefs.nudgeGap || 2); });
+  $('#rl', v).innerHTML = ROLES.filter(([k]) => k !== 'other').map(([k, n]) => { const p = db.prefs.roles[k] || {}; return `<div class="card" data-r="${k}"><div class="label">${esc(n)}</div>
+    <div class="pair"><input type="text" data-f="name" placeholder="Name" value="${esc(p.name || '')}"><input type="tel" data-f="phone" placeholder="Mobile" value="${esc(p.phone || '')}"><input type="email" data-f="email" placeholder="Email" value="${esc(p.email || '')}"></div></div>`; }).join('');
+  $$('#rl [data-f]', v).forEach((i) => (i.oninput = () => { const k = i.closest('[data-r]').dataset.r; (db.prefs.roles[k] ||= {})[i.dataset.f] = i.value.trim(); save(); }));
+}
+
+// ---------- stock (warehouse items received at school) ----------
+function addToStock(r) {
+  for (const x of r.items.filter((i) => i.desc)) db.stock.push({ id: uid('s'), name: x.desc, unit: x.uom || 'pcs', location: '', reqId: r.id, moves: [{ at: Date.now(), qty: +x.qty || 0, note: 'Received: ' + (r.title || 'procurement') }] });
+  save(); toast('Added to Stock');
+}
+const onHand = (s) => s.moves.reduce((n, m) => n + (+m.qty || 0), 0);
+function stockView() {
+  let q = '';
+  const v = show('Stock', '#/hub/procurement', `
+    <div class="hint">What the school holds: branded items, giveaways, stationery, certificates and trophies. Received items come from procurement requests; log what goes out.</div>
+    <input type="text" id="q" placeholder="Search items">
+    <div class="list" id="sl" style="margin-top:8px"></div>
+    <button class="btn" id="add" style="width:100%;margin-top:10px">+ Item</button>
+    <button class="btn" id="csv" style="width:100%">Save inventory checklist (CSV)</button>`);
+  const render = () => {
+    const s = q.toLowerCase();
+    $('#sl', v).innerHTML = db.stock.filter((x) => !s || (x.name + ' ' + x.location).toLowerCase().includes(s)).map((x) => `<div class="item" data-id="${x.id}"><div class="main"><div class="t">${esc(x.name)}</div><div class="s">${esc([x.location, x.moves.length + ' movements'].filter(Boolean).join(' · '))}</div></div>
+      <b style="min-width:54px;text-align:right">${onHand(x)} ${esc(x.unit)}</b><button class="btn" data-m="-1" style="padding:4px 10px">Out</button><button class="btn" data-m="1" style="padding:4px 10px">In</button></div>`).join('') || '<div class="hint">No items yet.</div>';
+    $$('#sl [data-m]', v).forEach((b) => (b.onclick = () => {
+      const x = db.stock.find((y) => y.id === b.closest('[data-id]').dataset.id);
+      const n = +prompt(`${+b.dataset.m > 0 ? 'How many came in' : 'How many went out'}? (${x.name})`, '1'); if (!n) return;
+      const note = prompt(+b.dataset.m > 0 ? 'From where?' : 'For what / to whom?', '') || '';
+      x.moves.push({ at: Date.now(), qty: n * +b.dataset.m, note }); save(); render();
+    }));
+  };
+  $('#q', v).oninput = (e) => { q = e.target.value; render(); };
+  $('#add', v).onclick = () => { const name = prompt('Item name'); if (!name) return; const qty = +prompt('How many now?', '0') || 0; db.stock.push({ id: uid('s'), name, unit: 'pcs', location: prompt('Where is it kept?', '') || '', reqId: '', moves: [{ at: Date.now(), qty, note: 'Opening count' }] }); save(); render(); };
+  $('#csv', v).onclick = () => {
+    const rows = [['Item', 'On hand', 'Unit', 'Location', 'Counted', 'Notes'], ...db.stock.map((x) => [x.name, onHand(x), x.unit, x.location, '', ''])];
+    shareFiles([new File(['﻿' + rows.map((r) => r.map((c) => (/[",\n]/.test(String(c)) ? `"${String(c).replace(/"/g, '""')}"` : c)).join(',')).join('\r\n')], `Inventory ${today()}.csv`, { type: 'text/csv' })]);
+  };
+  render();
+}
+
+// ---------- stories inbox: staff send news; I approve; it feeds Edunation, newsletter, social, yearbook ----------
+const OUTLETS = [['edunation', 'PUE Edunation'], ['newsletter', 'School newsletter'], ['social', 'Social media'], ['website', 'Website'], ['yearbook', 'Yearbook'], ['annual', 'Annual report']];
+const SUB_TYPES = ['Achievement', 'Event', 'Competition', 'Visit / guest', 'Initiative / project', 'Announcement'];
+const subById = (id) => db.subs.find((s) => s.id === id);
+const newSub = (o = {}) => ({ id: uid('u'), status: 'new', type: 'Event', school: '', date: today(), titleEN: '', titleAR: '', textEN: '', textAR: '', from: '', fromRole: '', media: '', mediaNote: '', outlets: { edunation: true }, sent: {}, raw: '', created: Date.now(), ...o });
+// Reads the message the staff page makes, or any forwarded WhatsApp text.
+function parseSubmission(text) {
+  let t = String(text || '').replace(/\r/g, '').trim(); if (!t) return null;
+  let from = '';
+  const wa = t.match(/^\[[^\]]+\]\s*([^:]{2,40}):\s*/); if (wa) { from = wa[1]; t = t.slice(wa[0].length); }
+  const L = { 'title (en)': 'titleEN', 'title': 'titleEN', 'العنوان': 'titleAR', 'title (ar)': 'titleAR', 'description (en)': 'textEN', 'description': 'textEN', 'details': 'textEN', 'الوصف': 'textAR', 'description (ar)': 'textAR',
+    'date': 'date', 'التاريخ': 'date', 'school': 'school', 'type': 'type', 'submitted by': 'from', 'from': 'from', 'role': 'fromRole', 'photos/videos': 'mediaNote', 'media': 'mediaNote', 'link': 'media' };
+  const o = {}; let key = null;
+  for (const line of t.split('\n')) {
+    const m = line.match(/^\s*\*?([^:*]{2,30})\*?\s*[:：]\s*(.*)$/);
+    const k = m && L[m[1].trim().toLowerCase().replace(/\s*\/\s*[؀-ۿ ]+$/, '').replace(/\s+/g, ' ')];
+    if (k) { key = k; o[k] = (m[2] || '').trim(); } else if (key && line.trim()) o[key] += '\n' + line.trim(); else if (!key && line.trim() && !/^#/.test(line.trim())) o._lead = (o._lead ? o._lead + '\n' : '') + line.trim();
+  }
+  if (!o.titleEN && !o.titleAR && !o.textEN && !o.textAR) {
+    const ar = /[؀-ۿ]/.test(o._lead || t);
+    const lines = (o._lead || t).split('\n'); const first = lines[0].slice(0, 90);
+    return newSub({ [ar ? 'titleAR' : 'titleEN']: first, [ar ? 'textAR' : 'textEN']: lines.slice(1).join('\n') || o._lead || t, from, raw: text });
+  }
+  if (o.from) { const [n, ...rest] = o.from.split(/,|-|–/); o.from = n.trim(); if (!o.fromRole && rest.length) o.fromRole = rest.join(',').trim(); }
+  if (o.date && !/^\d{4}-\d\d-\d\d$/.test(o.date)) { const d = o.date.match(/(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})/); o.date = d ? `${d[3].length === 2 ? '20' + d[3] : d[3]}-${d[2].padStart(2, '0')}-${d[1].padStart(2, '0')}` : today(); }
+  if (o.type) o.type = SUB_TYPES.find((x) => x.toLowerCase().startsWith(o.type.toLowerCase().slice(0, 5))) || o.type;
+  delete o._lead;
+  return newSub({ ...o, from: o.from || from, raw: text });
+}
+const submitLink = () => new URL(`submit.html${db.prefs.myWhatsApp ? '#to=' + digits(db.prefs.myWhatsApp) : ''}`, location.href).href;
+
+function inboxView() {
+  const qs = new URLSearchParams(location.hash.split('?')[1] || '');
+  let st = qs.get('s') || 'new';
+  const v = show('Stories inbox', '#/hub/content', `
+    <div class="card"><div class="label">Let staff send stories</div>
+      <div class="hint" style="margin:4px 0 8px">Teachers, assistants and helpers open the link, fill it in (English and/or Arabic), add photos, and it comes to your WhatsApp in a format the app reads.</div>
+      <input type="tel" data-k="myWhatsApp" placeholder="Your WhatsApp number, e.g. 974 5xxx xxxx">
+      <div class="row" style="margin-top:6px"><button class="btn" id="copyLink">Copy the staff link</button><button class="btn" id="shareLink">Share it</button></div></div>
+    <div class="field"><div class="label">Paste a WhatsApp message</div><textarea id="paste" rows="4" placeholder="Paste a story from WhatsApp (the staff form, or any message)"></textarea>
+      <button class="btn primary" id="addPaste" style="width:100%;margin-top:6px">Add to inbox</button></div>
+    <div class="seg" id="st"><button data-v="new">New</button><button data-v="approved">Approved</button><button data-v="used">Used</button><button data-v="rejected">Not used</button></div>
+    <div class="list" id="sl" style="margin-top:8px"></div>
+    <a class="btn" href="#/edunation" style="display:block;text-align:center;margin-top:10px">PUE Edunation batch ›</a>`);
+  bind(v, db.prefs);
+  const render = () => {
+    $$('#st button', v).forEach((b) => { b.classList.toggle('on', b.dataset.v === st); b.textContent = b.textContent.replace(/ \(\d+\)$/, '') + ` (${db.subs.filter((s) => s.status === b.dataset.v).length})`; });
+    $('#sl', v).innerHTML = db.subs.filter((s) => s.status === st).sort((a, b) => b.created - a.created).map((s) => `<a class="item" href="#/sub/${s.id}"><div class="main"><div class="t">${esc(s.titleEN || s.titleAR || 'Untitled')}</div>
+      <div class="s">${esc([s.type, s.school, s.date, s.from && 'from ' + s.from, OUTLETS.filter(([k]) => s.outlets[k]).map(([, n]) => n).join(', ')].filter(Boolean).join(' · '))}</div></div><span class="chev">›</span></a>`).join('') || '<div class="hint">Nothing here.</div>';
+  };
+  $$('#st button', v).forEach((b) => (b.onclick = () => { st = b.dataset.v; render(); }));
+  $('#copyLink', v).onclick = async () => toast((await copyText(submitLink())) ? 'Link copied' : 'Could not copy');
+  $('#shareLink', v).onclick = () => navigator.share ? navigator.share({ title: 'Send a TBZ story', text: 'Share school news, achievements and events with PR (English or Arabic, with photos):', url: submitLink() }).catch(() => {}) : copyText(submitLink());
+  $('#addPaste', v).onclick = () => { const s = parseSubmission($('#paste', v).value); if (!s) return toast('Paste a message first'); db.subs.push(s); save(); go('#/sub/' + s.id); };
+  render();
+}
+
+function subView(id) {
+  const s = subById(id); if (!s) return location.replace('#/inbox');
+  const v = show('Story', '#/inbox?s=' + s.status, `
+    <div class="seg" id="status"><button data-v="new">New</button><button data-v="approved">Approve</button><button data-v="rejected">Not used</button><button data-v="used">Used</button></div>
+    <div class="field"><div class="pair"><input type="text" data-k="titleEN" placeholder="Title (English)"><input type="text" dir="rtl" data-k="titleAR" placeholder="العنوان"></div>
+      <div class="pair" style="margin-top:6px"><textarea rows="6" data-k="textEN" placeholder="Description (English)"></textarea><textarea rows="6" dir="rtl" data-k="textAR" placeholder="الوصف"></textarea></div></div>
+    <div class="field"><div class="pair"><select data-k="type">${SUB_TYPES.map((t) => `<option>${t}</option>`).join('')}</select><input type="text" data-k="school" placeholder="School / section" list="schools"><datalist id="schools"><option value="Primary"><option value="Middle"><option value="Both"></datalist>
+      <input type="date" data-k="date"><input type="text" data-k="from" placeholder="Submitted by"></div>
+      <div class="label" style="margin-top:8px">Photos / video</div><input type="url" data-k="media" placeholder="Drive folder link where you saved them"><input type="text" data-k="mediaNote" placeholder="e.g. 6 photos in WhatsApp; consent checked" style="margin-top:6px">
+      <div class="hint" style="margin:6px 0 0">Check media consent for every child shown before it goes out (People → Media consent).</div></div>
+    <h3>Use it for</h3><div class="chips" id="out">${OUTLETS.map(([k, n]) => `<button data-o="${k}">${n}${s.sent[k] ? ' ✓' : ''}</button>`).join('')}</div>
+    <div class="row" style="margin-top:10px"><button class="btn" id="ai">Polish &amp; translate (ChatGPT)</button><button class="btn" id="copy">Copy text</button></div>
+    <textarea id="aiAns" rows="3" placeholder="Paste ChatGPT's answer here" style="margin-top:8px"></textarea><button class="btn" id="aiUse" style="width:100%;margin-top:6px">Use the answer</button>
+    ${s.raw ? `<details class="more"><summary>Original message</summary><div class="in"><pre class="mail">${esc(s.raw)}</pre></div></details>` : ''}
+    <button class="btn danger" id="del" style="width:100%;margin-top:18px">Delete</button>`);
+  bind(v, s);
+  const segs = () => {
+    $$('#status button', v).forEach((b) => { b.classList.toggle('on', b.dataset.v === s.status); b.onclick = () => { s.status = b.dataset.v; save(); segs(); }; });
+    $$('#out button', v).forEach((b) => { b.classList.toggle('on', !!s.outlets[b.dataset.o]); b.onclick = () => { s.outlets[b.dataset.o] = !s.outlets[b.dataset.o]; save(); segs(); }; });
+  };
+  segs();
+  $('#ai', v).onclick = () => openAI(`You edit school news for Tariq Bin Ziad School (Qatar Foundation). Rewrite this staff submission for the PUE Edunation newsletter: a clear headline (max 10 words) and a 60–100 word description in English, and a natural Modern Standard Arabic version (not a word-for-word translation). Keep facts exactly as given; do not invent names, numbers or quotes. Use student first names only if given. Answer only with JSON:
+{"titleEN":"","titleAR":"","textEN":"","textAR":""}
+
+Type: ${s.type}. School: ${s.school || '-'}. Date: ${s.date}.
+Title: ${s.titleEN || s.titleAR}
+Text: ${s.textEN}
+${s.textAR}`, 'chatgpt');
+  $('#aiUse', v).onclick = () => { try { const o = parseAnswer($('#aiAns', v).value); for (const k of ['titleEN', 'titleAR', 'textEN', 'textAR']) if (o[k]) s[k] = String(o[k]).trim(); save(); route(); toast('Updated'); } catch (e) { toast(e.message, 5000); } };
+  $('#copy', v).onclick = async () => toast((await copyText([s.titleEN, s.textEN, '', s.titleAR, s.textAR].filter((x) => x != null).join('\n').trim())) ? 'Copied' : 'Could not copy');
+  $('#del', v).onclick = () => { if (confirm('Delete this story?')) { db.subs = db.subs.filter((x) => x !== s); save(); go('#/inbox'); } };
+}
+
+function edunationView() {
+  const ready = () => db.subs.filter((s) => s.status === 'approved' && s.outlets.edunation && !s.sent.edunation);
+  const sent = db.subs.filter((s) => s.sent.edunation).sort((a, b) => b.sent.edunation - a.sent.edunation);
+  const v = show('PUE Edunation', '#/hub/content', `
+    <div class="hint">Approved stories ticked for Edunation, ready to send: title, description, Arabic and English, date, and where the photos are.</div>
+    <div class="list" id="rl"></div>
+    <div class="row" style="margin-top:10px"><button class="btn" id="csv">Save as CSV</button><button class="btn" id="mail">Email draft</button></div>
+    <button class="btn primary big" id="mark">Mark these as sent</button>
+    <h3>Sent (${sent.length})</h3><div class="hint">${sent.slice(0, 30).map((s) => `${fmtDay(s.sent.edunation)} · ${esc(s.titleEN || s.titleAR)}`).join('<br>') || 'Nothing yet.'}</div>`);
+  const xs = ready();
+  $('#rl', v).innerHTML = xs.map((s) => `<a class="item" href="#/sub/${s.id}"><div class="main"><div class="t">${esc(s.titleEN || s.titleAR)}</div><div class="s">${esc([s.date, s.school, s.type, s.titleAR && s.titleEN ? 'EN + AR' : 'one language only', s.media ? 'media linked' : 'no media link'].join(' · '))}</div></div><span class="chev">›</span></a>`).join('') || '<div class="hint">Nothing approved for Edunation yet. Approve stories in the inbox.</div>';
+  const H = ['Date', 'School', 'Type', 'Title (English)', 'Title (Arabic)', 'Description (English)', 'Description (Arabic)', 'Photos / video'];
+  const rows = () => xs.map((s) => [s.date, s.school, s.type, s.titleEN, s.titleAR, s.textEN, s.textAR, s.media || s.mediaNote]);
+  $('#csv', v).onclick = () => { if (!xs.length) return toast('Nothing to export'); const qq = (c) => (/[",\n]/.test(String(c ?? '')) ? `"${String(c).replace(/"/g, '""')}"` : String(c ?? '')); shareFiles([new File(['﻿' + [H, ...rows()].map((r) => r.map(qq).join(',')).join('\r\n')], `Edunation TBZ ${today()}.csv`, { type: 'text/csv' })]); };
+  $('#mail', v).onclick = () => { if (!xs.length) return toast('Nothing to send'); const to = reqPerson({ people: {} }, 'edunation').email || ''; const body = `Dear Edunation team,\n\nPlease find Tariq Bin Ziad School's entries below.\n\n${xs.map((s, i) => `${i + 1}. ${s.titleEN}\n${s.titleAR}\nDate: ${s.date} · ${s.school} · ${s.type}\n\n${s.textEN}\n\n${s.textAR}\n\nPhotos/video: ${s.media || s.mediaNote || 'attached'}`).join('\n\n———\n\n')}\n\nKind regards,\n${db.prefs.myName || ''}`; location.href = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent('TBZ entries for Edunation')}&body=${encodeURIComponent(body)}`; };
+  $('#mark', v).onclick = () => { if (!xs.length) return; xs.forEach((s) => { s.sent.edunation = Date.now(); if (OUTLETS.every(([k]) => !s.outlets[k] || s.sent[k])) s.status = 'used'; }); save(); toast(`${xs.length} marked as sent`); route(); };
+}
+
+// ---------- hubs: big sections on the home page ----------
+const HUBS = {
+  events: { title: 'Events', parent: '#/', tiles: () => [
+    ['#/events', '📅', 'Events', `${realEvents().length} events · stories, speakers`],
+    ['#/newreq?type=approval', '✅', 'Event approval', 'PUE / NCC'],
+    ['#/newreq?type=procurement', '🛒', 'Buy for an event', 'Printables, activations, media'],
+    ['#/newreq?type=food', '🍽', 'Food & hospitality', 'Request form, caterer'],
+    ['#/newreq?type=imprest', '💵', 'Cash imprest', 'Petty cash for the day'],
+    ['#/certs', '🎖', 'Certificates', 'For winners and participants'],
+  ], links: ['Events calendar', 'Events folder (this year)', 'PUE events & NCC approval', 'Food services price lists'] },
+  content: { title: 'Content & publications', parent: '#/', tiles: () => [
+    ['#/social', '📱', 'Social posts', 'Stories, reels, posts, carousels'],
+    ['#/inbox', '📥', 'Stories inbox', `${db.subs.filter((s) => s.status === 'new').length} new from staff`],
+    ['#/edunation', '📰', 'PUE Edunation', `${db.subs.filter((s) => s.status === 'approved' && s.outlets.edunation && !s.sent.edunation).length} ready to send`],
+    ['#/newreq?type=design', '🎨', 'Design or branding review', 'Brief → draft → approval'],
+    ['#/consent', '📷', 'Media consent', 'Before anything goes out'],
+  ], links: ['Social media plan', 'School newsletter', 'Yearbook project', 'Annual report', 'Website', 'Brand guidelines'] },
+  procurement: { title: 'Procurement & stock', parent: '#/', tiles: () => [
+    ['#/newreq?type=procurement', '🛒', 'New purchase request', 'PRF, SOW, PUE process'],
+    ['#/hub/procurement/open', '⏳', 'Open requests', `${db.requests.filter((r) => !r.closed && ['procurement', 'imprest'].includes(r.type)).length} open`],
+    ['#/stock', '📦', 'Stock', `${db.stock.length} items`],
+    ['#/entities?c=Supplier', '🏭', 'Suppliers', 'In the entities register'],
+  ], links: ['Procurement folder', 'Procurement requests (this year)', 'PRF template', 'PUE procurement procedure'] },
+};
+function hubView(key, sub) {
+  const H = HUBS[key]; if (!H) return location.replace('#/');
+  const links = db.prefs.links[key] ||= [];
+  if (key === 'procurement' && sub === 'open') {
+    const xs = db.requests.filter((r) => !r.closed && ['procurement', 'imprest', 'food'].includes(r.type));
+    show('Open purchases', '#/hub/procurement', `<div class="list">${xs.map(reqRow).join('') || '<div class="hint">None open.</div>'}</div>`);
+    return;
+  }
+  const v = show(H.title, H.parent, `
+    <div class="tiles">${H.tiles().map(([h, ic, t, s]) => `<a class="tile" href="${h}"><span class="ic">${ic}</span><b>${esc(t)}</b><span>${s}</span></a>`).join('')}</div>
+    ${key === 'events' ? `<h3>Open requests for events</h3><div class="list">${db.requests.filter((r) => !r.closed && r.eventId).map(reqRow).join('') || '<div class="hint">None.</div>'}</div>` : ''}
+    <h3>Linked folders &amp; sheets</h3>
+    <div class="list" id="lk"></div>
+    <button class="btn" id="addLink" style="width:100%;margin-top:8px">+ Link a folder or sheet</button>
+    <div class="hint">Suggested: ${H.links.map(esc).join(', ')}. Links stay on this phone.</div>`);
+  const render = () => {
+    $('#lk', v).innerHTML = links.map((l, i) => `<div class="item"><a class="main" href="${esc(l.url)}" target="_blank" style="text-decoration:none;color:inherit"><div class="t">${esc(l.name)}</div><div class="s">${esc(l.url.replace(/^https?:\/\//, '').slice(0, 48))}…</div></a><button class="btn" data-x="${i}" style="padding:4px 10px">✕</button></div>`).join('') || '<div class="hint">No links yet.</div>';
+    $$('[data-x]', v).forEach((b) => (b.onclick = () => { if (confirm('Remove this link?')) { links.splice(+b.dataset.x, 1); save(); render(); } }));
+  };
+  $('#addLink', v).onclick = () => { const name = prompt('Name', H.links.find((n) => !links.some((l) => l.name === n)) || ''); if (!name) return; const url = prompt('Paste the link'); if (!url) return; links.push({ name: name.trim(), url: url.trim() }); save(); render(); };
+  render();
+}
+// Paste a JSON of links (from the Drive file "TBZ PR portal links") into Settings.
+function importLinks(text) {
+  const o = parseAnswer(text); let n = 0;
+  for (const [k, arr] of Object.entries(o)) if (Array.isArray(arr)) { const L = (db.prefs.links[k] ||= []); for (const l of arr) if (l.url && !L.some((x) => x.url === l.url)) { L.push({ name: l.name || 'Link', url: l.url }); n++; } }
+  save(); return n;
+}
+
+// ---------- original certificate designs (kept as they are, alongside the standard design) ----------
+// The artwork is an image exported from the original file (PSD/AI/PDF → PNG or JPG), kept on this phone only.
+// The app writes the name, class, reason and date in the places set here.
+db.prefs.certTemplates ||= [
+  { id: 'kafu26', name: 'Kafu 2026 (original)', lang: 'both' },
+  { id: 'quran26', name: 'Quran Competition (original)', lang: 'ar' },
+  { id: 'math26', name: 'Math Day Competition (original)', lang: 'both' },
+  { id: 'appr2627', name: 'Appreciation 2026–27 (original)', lang: 'both' },
+  { id: 'qfgeneric', name: 'QF Certificate of Appreciation (original)', lang: 'en' },
+].map((t) => ({ color: '#002554', accent: '#BD9A5F', nameY: 0.47, nameSize: 9, lineY: 0.55, reasonY: 0.63, reasonSize: 4.4, dateX: 0.18, dateY: 0.86, dateSize: 4, signY: 0.86, ...t }));
+const tplById = (id) => db.prefs.certTemplates.find((t) => t.id === id);
+async function tplImage(id) {
+  CERT_ASSETS.tpls ||= new Map();
+  if (!CERT_ASSETS.tpls.has(id)) { const b = await sigGet('tpl:' + id); CERT_ASSETS.tpls.set(id, b ? await loadImg(URL.createObjectURL(b)) : null); }
+  return CERT_ASSETS.tpls.get(id);
+}
+// Draw on an original design. Page follows the artwork's orientation (A4).
+function drawOriginal(canvas, c, tpl, img, { mode = 'school', pxPerMm = 7.874 } = {}) {
+  const portrait = img && img.height > img.width;
+  const W = portrait ? 210 : 297, Hh = portrait ? 297 : 210, off = mode === 'shop' ? 3 : 0;
+  const w = W + off * 2, h = Hh + off * 2;
+  canvas.width = Math.round(w * pxPerMm); canvas.height = Math.round(h * pxPerMm);
+  const x = canvas.getContext('2d'), s = pxPerMm;
+  x.fillStyle = '#fff'; x.fillRect(0, 0, canvas.width, canvas.height);
+  if (img) { const k = Math.max(canvas.width / img.width, canvas.height / img.height); x.drawImage(img, (canvas.width - img.width * k) / 2, (canvas.height - img.height * k) / 2, img.width * k, img.height * k); }
+  else { x.fillStyle = '#f2f2f4'; x.fillRect(0, 0, canvas.width, canvas.height); x.fillStyle = '#888'; x.textAlign = 'center'; x.font = `500 ${6 * s}px ${FONT}`; x.fillText('Add the original artwork (Certificates → Original designs)', canvas.width / 2, canvas.height / 2); }
+  const cx = canvas.width / 2, Y = (f) => (off + f * Hh) * s;
+  const lang = tpl.lang || c.lang || 'both';
+  const put = (text, y, mm, weight, color, rtl = false, maxMm = W - 40) => {
+    if (!text) return; x.direction = rtl ? 'rtl' : 'ltr'; x.textAlign = 'center'; x.fillStyle = color;
+    let size = mm; x.font = `${weight} ${size * s}px ${FONT}`;
+    while (size > 2.5 && x.measureText(text).width > maxMm * s) { size -= 0.25; x.font = `${weight} ${size * s}px ${FONT}`; }
+    x.fillText(text, cx, y);
+  };
+  const two = lang === 'both';
+  if (lang !== 'en') put(c.nameAR, Y(tpl.nameY) - (two ? tpl.nameSize * 0.75 * s : 0), tpl.nameSize, 700, tpl.accent, true);
+  if (lang !== 'ar') put(c.nameEN, Y(tpl.nameY) + (two ? tpl.nameSize * 0.55 * s : 0), two ? tpl.nameSize * 0.8 : tpl.nameSize, 700, tpl.color);
+  const line = lang === 'ar' ? c.lineAR : lang === 'en' ? c.lineEN : [c.lineEN, c.lineAR].filter(Boolean).join('  ·  ');
+  put(line, Y(tpl.lineY) + (two ? tpl.nameSize * 0.4 * s : 0), tpl.reasonSize * 0.9, 500, tpl.color, lang === 'ar');
+  const pos = lang === 'ar' ? c.positionAR : c.positionEN || c.positionAR;
+  const reasonEN = [c.reasonLeadEN, c.reasonEN].filter(Boolean).join(' '), reasonAR = [c.reasonLeadAR, c.reasonAR].filter(Boolean).join(' ');
+  let ry = Y(tpl.reasonY) + (two ? tpl.nameSize * 0.4 * s : 0);
+  if (pos) { put(pos, ry, tpl.reasonSize * 1.1, 700, tpl.accent, lang === 'ar'); ry += tpl.reasonSize * 1.6 * s; }
+  if (lang !== 'en' && reasonAR) { put(reasonAR, ry, tpl.reasonSize, 500, tpl.color, true); ry += tpl.reasonSize * 1.5 * s; }
+  if (lang !== 'ar' && reasonEN) put(reasonEN, ry, tpl.reasonSize, 500, tpl.color);
+  if (c.date) { x.direction = 'ltr'; x.textAlign = 'center'; x.fillStyle = tpl.color; x.font = `500 ${tpl.dateSize * s}px ${FONT}`; x.fillText(c.date, (off + tpl.dateX * W) * s, Y(tpl.dateY)); }
+  if (c.serial) { x.textAlign = 'left'; x.fillStyle = 'rgba(0,0,0,.45)'; x.font = `400 ${2.2 * s}px ${FONT}`; x.fillText('No. ' + c.serial, (off + 8) * s, (off + Hh - 5) * s); }
+  // Signature pictures (names and titles are usually printed on the artwork already).
+  const sg = (c.signers || []).filter((g) => g.img);
+  sg.forEach((g, i) => { const hMm = 14, wMm = hMm * g.img.width / g.img.height; const sx = (off + W * (sg.length === 1 ? 0.8 : 0.62 + i * 0.2)) * s - wMm * s / 2; x.drawImage(g.img, sx, Y(tpl.signY) - hMm * s, wMm * s, hMm * s); });
+  if (mode === 'shop') { x.strokeStyle = '#000'; x.lineWidth = 0.25 * s; const m = off * s, L = 5 * s; for (const [px, py] of [[m, m], [canvas.width - m, m], [m, canvas.height - m], [canvas.width - m, canvas.height - m]]) { x.beginPath(); x.moveTo(px, py < canvas.height / 2 ? 0 : canvas.height); x.lineTo(px, py < canvas.height / 2 ? py - 1 : py + 1); x.moveTo(px < canvas.width / 2 ? 0 : canvas.width, py); x.lineTo(px < canvas.width / 2 ? px - 1 : px + 1, py); x.stroke(); } }
+  return { w, h };
+}
+// One entry point for both kinds of design.
+async function drawAny(canvas, c, camp, opts) {
+  if (camp.tplId && tplById(camp.tplId)) { const t = tplById(camp.tplId); return drawOriginal(canvas, c, t, await tplImage(t.id), opts); }
+  drawCertificate(canvas, c, CERT_ASSETS, opts); const P = pageSize(opts.mode); return { w: P.w, h: P.h };
+}
+
+function tplListHtml() {
+  return `<h3>Original designs</h3><div class="hint">Kept as they are, to choose from until we merge them into the standard design.</div>
+    <div class="list">${db.prefs.certTemplates.map((t) => `<a class="item" href="#/certs/tpl/${t.id}"><div class="main"><div class="t">${esc(t.name)}</div><div class="s">${t.hasImg ? 'Artwork added' : '<span style="color:var(--orange)">Add the artwork</span>'} · ${t.lang === 'ar' ? 'Arabic' : t.lang === 'en' ? 'English' : 'Arabic + English'}</div></div><span class="chev">›</span></a>`).join('')}
+    <button class="item" id="tplAdd" style="width:100%;border:0;font:inherit;color:var(--tint)">+ Another original design</button></div>`;
+}
+function tplView(id) {
+  const t = tplById(id); if (!t) return location.replace('#/certs');
+  const v = show(t.name, '#/certs', `
+    <div class="field"><div class="label">Name</div><input type="text" data-k="name">
+      <div class="label" style="margin-top:8px">Artwork (blank, exported as PNG or JPG)</div>
+      <label class="btn" style="display:block;text-align:center">${t.hasImg ? 'Replace the artwork' : 'Choose the artwork'}<input type="file" accept="image/*" id="img" hidden></label>
+      <div class="hint" style="margin:6px 0 0">Export it from Photoshop/Illustrator without the sample name. Kept on this phone only.</div></div>
+    <div class="seg" id="lang"><button data-v="both">Both</button><button data-v="ar">Arabic</button><button data-v="en">English</button></div>
+    <div class="card" style="padding:8px;margin-top:10px"><canvas id="prev" style="width:100%;display:block;border-radius:6px;box-shadow:0 0 0 1px var(--sep)"></canvas></div>
+    <div class="field">${[['nameY', 'Name: up / down', 0.15, 0.85, 0.005], ['nameSize', 'Name: size', 5, 16, 0.25], ['lineY', 'Class line: up / down', 0.2, 0.9, 0.005], ['reasonY', 'Reason: up / down', 0.3, 0.92, 0.005], ['reasonSize', 'Reason: size', 3, 7, 0.1], ['dateX', 'Date: left / right', 0.05, 0.95, 0.005], ['dateY', 'Date: up / down', 0.5, 0.97, 0.005], ['signY', 'Signature: up / down', 0.6, 0.97, 0.005]]
+      .map(([k, n, a, b, st]) => `<div class="label">${n}</div><input type="range" data-r="${k}" min="${a}" max="${b}" step="${st}" value="${t[k]}" style="width:100%">`).join('')}
+      <div class="pair" style="margin-top:8px"><label>Text colour <input type="color" data-c="color" value="${t.color}"></label><label>Name colour <input type="color" data-c="accent" value="${t.accent}"></label></div></div>
+    <button class="btn danger" id="del" style="width:100%;margin-top:18px">Remove this design</button>`);
+  bind(v, t);
+  const sample = { nameEN: 'Student Name', nameAR: 'اسم الطالب', lineEN: 'Grade 5A', lineAR: 'الصف 5 - أ', reasonLeadEN: 'for', reasonEN: 'outstanding effort in the competition', reasonLeadAR: 'وذلك', reasonAR: 'لتميزه في المسابقة', date: fmtCertDate(today()), serial: '', signers: [] };
+  const draw = async () => drawOriginal($('#prev', v), sample, t, await tplImage(t.id), { pxPerMm: 2.6 });
+  $$('#lang button', v).forEach((b) => { b.classList.toggle('on', b.dataset.v === t.lang); b.onclick = () => { t.lang = b.dataset.v; save(); $$('#lang button', v).forEach((x) => x.classList.toggle('on', x === b)); draw(); }; });
+  $$('[data-r]', v).forEach((r) => (r.oninput = () => { t[r.dataset.r] = +r.value; save(); draw(); }));
+  $$('[data-c]', v).forEach((r) => (r.oninput = () => { t[r.dataset.c] = r.value; save(); draw(); }));
+  $('#img', v).onchange = async (e) => { const f = e.target.files[0]; if (!f) return; await sigPut('tpl:' + t.id, f); CERT_ASSETS.tpls?.delete(t.id); t.hasImg = true; save(); route(); };
+  $('#del', v).onclick = async () => { if (!confirm('Remove this design from the app?')) return; await sigPut('tpl:' + t.id, null); db.prefs.certTemplates = db.prefs.certTemplates.filter((x) => x !== t); save(); go('#/certs'); };
+  draw();
 }
 
 // ================= boot =================

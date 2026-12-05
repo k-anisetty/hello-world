@@ -173,3 +173,22 @@ are still saved.
 - Home → External relations → Entities register (the Drive Sheet "TBZ PR – External Entities Register") and Opportunities (engagements).
 - Status: Not contacted → Contacted → In conversation → Relationship established → Active partner (or Paused). Activities are counted from the engagements logged against the entity.
 - Edits go back to the Sheet through the feed (`doPost` action `entity`). A copy is kept on the phone, and edits made offline are queued.
+
+## Work: requests, follow-ups and hubs
+
+- **Home** is grouped into hubs: My work, Events, Content & publications, Procurement & stock, Partnerships & media, Certificates, People & consent, Settings. Tasks, Social and Media consent are reached from inside the hubs.
+- **One request register** (`db.requests`) for everything that moves through other people. Each type has its own stages and a documents checklist: procurement (need → SLT → PRF → Director/DocuSign → PUE → quotes/evaluation → PO → delivery → WCC/delivery note → stock), cash imprest, food & hospitality, event approval (PUE/NCC), design or branding review, and general follow-up.
+- Each stage is "with me" or with a role. **My work** has three tabs: With me, Waiting on others (grouped by person, with nudges due) and Closed.
+- **Nudge ladder** for a stage that sits with someone else: email → second email → WhatsApp → call → meet → escalate to leadership. One step every N working days (Fri/Sat off, set in Settings). Each step is logged. People per role are kept on the phone (Who's who) and never in the repo.
+- **Procurement** works out the PUE lead time from the estimated value (≤50k: 25 working days, ≤100k: 40, ≤250k: 50, ≤500k: 75, plus delivery) and shows the latest date to submit. It also has PRF item lines to copy, a Scope of Work drafted with ChatGPT, MR and PO numbers, and suppliers taken from the entities register. Closing a request can add its items to **Stock**, which has in/out movements and an inventory CSV.
+- **Stories inbox**: staff use `submit.html`, a bilingual form with photos that sends to the PR WhatsApp, tagged `#PUE Edunation`. I paste the message into the inbox, approve it, polish or translate it with ChatGPT, and tick outlets (Edunation, newsletter, social, website, yearbook, annual report). **Edunation** batches the approved stories as CSV or an email draft and marks them as sent.
+- **Linked folders & sheets** for each hub are kept on the phone. They can be imported in Settings from the Drive file "TBZ PR portal links" (JSON).
+
+## Original certificate designs
+
+The existing designs (Kafu, Quran, Math Day, Appreciation, QF generic) are kept as separate templates next to the locked standard design.
+
+- The artwork is a blank PNG or JPG exported from the original file. It is stored in IndexedDB on the phone, never in the repo.
+- Sliders place the name, class line, reason, date and signature.
+- A campaign picks either the standard design or one of these originals.
+- The page is A4 and follows the artwork's orientation. Print-shop mode adds bleed and crop marks.

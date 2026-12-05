@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Share a school story · مشاركة خبر</title>
+  <meta name="theme-color" content="#002554">
+  <meta name="robots" content="noindex">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <style>
+    :root { --navy: #002554; --gold: #BD9A5F; --bg: #f2f2f7; --card: #fff; --sep: #d8d8de; --hint: #6b6b70; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 17px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; background: var(--bg); color: #111; }
+    header { background: var(--navy); color: #fff; padding: calc(env(safe-area-inset-top) + 18px) 18px 18px; }
+    header h1 { margin: 0; font-size: 22px; } header p { margin: 4px 0 0; opacity: .85; font-size: 15px; }
+    main { padding: 14px 14px calc(env(safe-area-inset-bottom) + 40px); max-width: 640px; margin: 0 auto; }
+    .card { background: var(--card); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+    label { display: block; font-size: 14px; color: var(--hint); margin: 10px 0 4px; } label:first-child { margin-top: 0; }
+    input, textarea, select { width: 100%; font: inherit; padding: 10px 12px; border: 1px solid var(--sep); border-radius: 10px; background: #fff; }
+    textarea { min-height: 90px; resize: vertical; }
+    [dir=rtl] { text-align: right; }
+    .two { display: grid; gap: 8px; } @media (min-width: 560px) { .two { grid-template-columns: 1fr 1fr; } }
+    .note { font-size: 14px; color: var(--hint); margin: 8px 0 0; }
+    .warn { background: #fff7e6; border: 1px solid #f0d9a6; border-radius: 10px; padding: 10px 12px; font-size: 14px; }
+    button { width: 100%; font: inherit; font-weight: 600; padding: 14px; border-radius: 12px; border: 0; margin-top: 10px; }
+    .primary { background: #25D366; color: #fff; } .secondary { background: #fff; color: var(--navy); border: 1px solid var(--sep); }
+    #files { font-size: 14px; color: var(--hint); margin-top: 6px; }
+    #toast { position: fixed; left: 50%; bottom: 30px; transform: translateX(-50%); background: rgba(0,0,0,.82); color: #fff; padding: 10px 16px; border-radius: 10px; font-size: 15px; display: none; max-width: 90%; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Share a school story · شارك خبرًا</h1>
+    <p>For PUE Edunation, the newsletter and social media. The PR team reviews every entry before it goes anywhere.</p>
+  </header>
+  <main>
+    <div class="card">
+      <label for="type">What is it? · نوع الخبر</label>
+      <select id="type"><option>Achievement</option><option>Event</option><option>Competition</option><option>Visit / guest</option><option>Initiative / project</option><option>Announcement</option></select>
+      <div class="two">
+        <div><label for="date">Date · التاريخ</label><input type="date" id="date"></div>
+        <div><label for="school">School / section · المدرسة</label><input type="text" id="school" placeholder="e.g. Boys' primary"></div>
+      </div>
+    </div>
+    <div class="card">
+      <label for="titleEN">Title (English)</label><input type="text" id="titleEN" placeholder="e.g. Grade 5 wins the science fair">
+      <label for="titleAR">العنوان (عربي)</label><input type="text" id="titleAR" dir="rtl">
+      <label for="textEN">Description (English): what happened, who, why it matters</label><textarea id="textEN"></textarea>
+      <label for="textAR">الوصف (عربي)</label><textarea id="textAR" dir="rtl"></textarea>
+      <p class="note">One language is fine. The PR team can translate.</p>
+    </div>
+    <div class="card">
+      <label for="from">Your name and role · الاسم والوظيفة</label><input type="text" id="from" placeholder="e.g. Ms … , Grade 5 science teacher" autocomplete="name">
+      <label for="media">Photos or videos · صور أو فيديو</label><input type="file" id="media" accept="image/*,video/*" multiple>
+      <div id="files"></div>
+      <div class="warn" style="margin-top:10px">Only send photos of students whose parents have agreed to media use. If you are not sure, tell us in the description and we will check before anything is published.</div>
+    </div>
+    <button class="primary" id="send">Send to PR on WhatsApp · أرسل عبر واتساب</button>
+    <button class="secondary" id="copy">Copy the text · نسخ النص</button>
+    <p class="note" id="how">If the photos arrive without the text, paste the copied text as a message after them.</p>
+  </main>
+  <div id="toast"></div>
+  <script>
+    const $ = (s) => document.querySelector(s);
+    const to = (new URLSearchParams(location.hash.slice(1)).get('to') || '').replace(/\D/g, '');
+    $('#date').value = new Date().toISOString().slice(0, 10);
+    const saved = localStorage.getItem('tbzSubmitFrom'); if (saved) $('#from').value = saved;
+    const toast = (t) => { const e = $('#toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(e._t); e._t = setTimeout(() => (e.style.display = 'none'), 3500); };
+    $('#media').onchange = () => { const f = [...$('#media').files]; $('#files').textContent = f.length ? `${f.length} file${f.length > 1 ? 's' : ''} chosen` : ''; };
+    function message() {
+      const v = (id) => $(id).value.trim();
+      const f = $('#media').files.length;
+      const lines = ['#PUE Edunation',
+        v('#titleEN') && 'Title (EN): ' + v('#titleEN'),
+        v('#titleAR') && 'Title (AR): ' + v('#titleAR'),
+        'Date: ' + v('#date'),
+        v('#school') && 'School: ' + v('#school'),
+        'Type: ' + v('#type'),
+        v('#textEN') && 'Description (EN): ' + v('#textEN'),
+        v('#textAR') && 'Description (AR): ' + v('#textAR'),
+        v('#from') && 'Submitted by: ' + v('#from'),
+        'Photos/videos: ' + (f ? `${f} attached` : 'none')];
+      return lines.filter(Boolean).join('\n');
+    }
+    function ok() {
+      if (!$('#titleEN').value.trim() && !$('#titleAR').value.trim()) { toast('Add a title · أضف عنوانًا'); return false; }
+      localStorage.setItem('tbzSubmitFrom', $('#from').value.trim());
+      return true;
+    }
+    async function copy() { try { await navigator.clipboard.writeText(message()); return true; } catch { return false; } }
+    $('#copy').onclick = async () => { if (!ok()) return; toast((await copy()) ? 'Copied · تم النسخ' : 'Could not copy'); };
+    $('#send').onclick = async () => {
+      if (!ok()) return;
+      const text = message(), files = [...$('#media').files];
+      await copy();
+      if (files.length && navigator.canShare && navigator.canShare({ files })) {
+        try { await navigator.share({ files, text }); return; } catch (e) { if (e.name === 'AbortError') return; }
+      }
+      location.href = `https://wa.me/${to}?text=${encodeURIComponent(text)}`;
+      if (files.length) toast('Attach the photos in WhatsApp after the text');
+    };
+  </script>
+</body>
+</html>
