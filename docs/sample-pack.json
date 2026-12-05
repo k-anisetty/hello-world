@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "event": {
+    "titleEN": "Qatar National Day Celebration",
+    "titleAR": "احتفال اليوم الوطني لدولة قطر",
+    "kickerEN": "Live from TBZ",
+    "kickerAR": "مباشر من مدرسة طارق بن زياد",
+    "subEN": "18 December 2026 · Primary Campus",
+    "subAR": "١٨ ديسمبر ٢٠٢٦ · المبنى الابتدائي"
+  },
+  "speakers": [
+    { "id": "s1", "nameEN": "Speaker Name", "nameAR": "اسم المتحدث", "roleEN": "Principal, Primary School", "roleAR": "مدير المدرسة الابتدائية" },
+    { "id": "s2", "nameEN": "Guest Name", "nameAR": "اسم الضيف", "roleEN": "Guest of Honour", "roleAR": "ضيف الشرف" }
+  ],
+  "moments": [
+    { "id": "m1", "label": "Opening cover", "template": "cover" },
+    { "id": "m2", "label": "Principal's welcome", "template": "speaker", "speaker": "s1" },
+    { "id": "m3", "label": "Ardha performance", "template": "caption",
+      "textEN": "Our students open the celebration with the traditional Ardha.",
+      "textAR": "طلابنا يفتتحون الاحتفال بأداء العرضة التقليدية." },
+    { "id": "m4", "label": "Key message", "template": "quote", "speaker": "s1",
+      "textEN": "Our heritage guides us, and knowledge lifts us higher.",
+      "textAR": "بأصالة تراثنا نهتدي، وبالعلم نرتقي." },
+    { "id": "m5", "label": "Coming up next", "template": "card",
+      "titleEN": "Coming up next", "titleAR": "الفقرة التالية",
+      "textEN": "Student exhibition: Qatar through the years", "textAR": "معرض الطلاب: قطر عبر السنين" }
+  ],
+  "caption": {
+    "en": "Celebrating Qatar National Day at Tariq Bin Ziad School. 🇶🇦",
+    "ar": "نحتفل باليوم الوطني لدولة قطر في مدرسة طارق بن زياد. 🇶🇦",
+    "hashtags": ["#QNDay", "#TBZ", "#QatarFoundation"]
+  }
+}

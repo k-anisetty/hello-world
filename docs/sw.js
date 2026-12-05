@@ -1,0 +1,26 @@
+// Offline support: event venues often have poor signal.
+const CACHE = 'tbz-story-v1';
+const SHELL = [
+  './', 'index.html', 'styles.css', 'app.js', 'render.js', 'sample-pack.json', 'manifest.webmanifest',
+  'assets/logo-disc.png', 'assets/logo-disc-whitetext.png', 'assets/logo-white.png', 'assets/logo-color.png',
+  'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png',
+];
+const FONTS = ['fonts/QF-Regular.woff2', 'fonts/QF-Medium.woff2', 'fonts/QF-Bold.woff2'];
+
+self.addEventListener('install', (e) => {
+  e.waitUntil(caches.open(CACHE).then(async (c) => {
+    await c.addAll(SHELL);
+    await Promise.all(FONTS.map((f) => c.add(f).catch(() => {}))); // fonts are optional
+  }).then(() => self.skipWaiting()));
+});
+self.addEventListener('activate', (e) => {
+  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+});
+// Network first (so updates arrive), cache as fallback.
+self.addEventListener('fetch', (e) => {
+  if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
+  e.respondWith(fetch(e.request).then((r) => {
+    if (r.ok) { const copy = r.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy)); }
+    return r;
+  }).catch(() => caches.match(e.request, { ignoreSearch: true })));
+});

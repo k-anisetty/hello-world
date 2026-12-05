@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>TBZ Story Studio</title>
+  <meta name="theme-color" content="#002554">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="TBZ Stories">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top">
+    <img src="assets/logo-disc.png" alt="" class="top-logo">
+    <div>
+      <div class="top-title">Story Studio</div>
+      <div class="top-sub" id="eventName">No event loaded</div>
+    </div>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="create">Create</button>
+    <button class="tab" data-tab="event">Event</button>
+    <button class="tab" data-tab="claude">Claude</button>
+    <button class="tab" data-tab="settings">Settings</button>
+  </nav>
+
+  <!-- CREATE -->
+  <section class="panel active" id="tab-create">
+    <div class="row">
+      <label class="btn primary file">
+        Photo / video
+        <input type="file" id="mediaInput" accept="image/*,video/*" hidden>
+      </label>
+      <button class="btn" id="clearMedia">No media</button>
+    </div>
+
+    <div class="field" id="momentsWrap">
+      <div class="label">Moments from your event pack</div>
+      <div class="chips" id="moments"></div>
+    </div>
+
+    <div class="stage-wrap">
+      <canvas id="stage" width="1080" height="1920"></canvas>
+      <div class="stage-tools">
+        <button class="mini" id="playBtn" hidden>▶︎ Play</button>
+        <label class="mini"><input type="checkbox" id="guides"> Safe zones</label>
+        <button class="mini" id="resetView">Reset framing</button>
+      </div>
+      <div class="hint center">Drag the preview to reposition the photo or video. Use the slider to zoom.</div>
+      <input type="range" id="zoom" min="1" max="2.5" step="0.01" value="1">
+    </div>
+
+    <div class="field">
+      <div class="label">Template</div>
+      <div class="seg" id="templates"></div>
+      <div class="hint" id="templateHint"></div>
+    </div>
+
+    <div class="field">
+      <div class="label">Language</div>
+      <div class="seg" id="langs">
+        <button data-lang="both" class="on">Both</button>
+        <button data-lang="en">English</button>
+        <button data-lang="ar">العربية</button>
+      </div>
+    </div>
+
+    <div id="trimWrap" class="field" hidden>
+      <div class="label">Trim video <span id="trimInfo"></span></div>
+      <div class="trim">
+        <label>Start <input type="range" id="trimStart" min="0" max="1" step="0.1" value="0"></label>
+        <label>End <input type="range" id="trimEnd" min="0" max="1" step="0.1" value="1"></label>
+      </div>
+      <div class="hint">Instagram plays up to 60 s per story. Export takes as long as the clip plays.</div>
+    </div>
+
+    <details class="field" open>
+      <summary class="label">Text on this story</summary>
+      <div id="textFields"></div>
+    </details>
+
+    <div class="row sticky-actions">
+      <button class="btn primary big" id="exportBtn">Prepare story</button>
+    </div>
+  </section>
+
+  <!-- EVENT -->
+  <section class="panel" id="tab-event">
+    <p class="hint">This is what Claude writes with you. You can edit any field here directly too.</p>
+    <div id="eventForm"></div>
+    <h3>Speakers</h3>
+    <div id="speakers"></div>
+    <button class="btn" id="addSpeaker">+ Add speaker</button>
+    <h3>Moments</h3>
+    <p class="hint">Prepared narration lines. Tap one in Create to apply it to a photo or video.</p>
+    <div id="momentList"></div>
+    <button class="btn" id="addMoment">+ Add moment</button>
+    <h3>Post caption</h3>
+    <div id="captionForm"></div>
+  </section>
+
+  <!-- CLAUDE -->
+  <section class="panel" id="tab-claude">
+    <h3>Co-create with Claude</h3>
+    <ol class="steps">
+      <li>Tell Claude about the event in chat: what is happening, speakers' names and roles, the tone you want.</li>
+      <li>Claude replies with an <b>event pack</b> (a block of text in curly brackets). Copy it.</li>
+      <li>Tap <b>Paste from clipboard</b>, then <b>Apply</b>.</li>
+      <li>To fix something, tap <b>Copy current pack</b>, send it to Claude with what to change, and paste the reply back here.</li>
+    </ol>
+    <div class="row">
+      <button class="btn" id="pasteBtn">Paste from clipboard</button>
+      <button class="btn" id="copyPackBtn">Copy current pack</button>
+    </div>
+    <textarea id="packText" rows="12" spellcheck="false" placeholder='{ "event": { ... }, "speakers": [ ... ], "moments": [ ... ] }'></textarea>
+    <div class="row">
+      <button class="btn primary" id="applyPack">Apply</button>
+      <button class="btn" id="loadSample">Load sample event</button>
+    </div>
+    <div class="hint" id="packMsg"></div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section class="panel" id="tab-settings">
+    <h3>Brand font (QF)</h3>
+    <p class="hint" id="fontStatus">Checking…</p>
+    <label class="btn file">
+      Load QF font files
+      <input type="file" id="fontInput" accept=".woff2,.woff,.ttf,.otf" multiple hidden>
+    </label>
+    <p class="hint">Only needed if the font isn't bundled with the app. Pick QF-Regular, QF-Medium and QF-Bold from Files. They're saved on this phone only.</p>
+    <h3>Instagram handle</h3>
+    <input type="text" id="handle" placeholder="@tariqbinziad_qf">
+    <label class="check"><input type="checkbox" id="showHandle"> Show handle on stories</label>
+    <h3>Reset</h3>
+    <button class="btn danger" id="resetAll">Clear event and settings</button>
+    <p class="hint">TBZ Story Studio · colours and type from the TBZ Brand Guidelines (QF font edition).</p>
+  </section>
+
+  <!-- RESULT SHEET -->
+  <div class="sheet" id="sheet" hidden>
+    <div class="sheet-card">
+      <div id="progress" class="progress">
+        <div class="label" id="progressLabel">Preparing…</div>
+        <div class="bar"><div id="progressBar"></div></div>
+      </div>
+      <div id="result" hidden>
+        <div class="result-media" id="resultMedia"></div>
+        <button class="btn primary big" id="shareBtn">Share… (Instagram, WhatsApp…)</button>
+        <div class="row">
+          <a class="btn" id="saveBtn" download>Save file</a>
+          <button class="btn" id="copyCaption">Copy caption</button>
+        </div>
+        <div class="hint">In the share sheet pick <b>Instagram</b> then <b>Story</b>. Instagram opens with it ready. You check it and post.</div>
+      </div>
+      <button class="btn ghost" id="closeSheet">Close</button>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
