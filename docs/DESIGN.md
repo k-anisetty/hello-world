@@ -236,3 +236,14 @@ The existing designs (Kafu, Quran, Math Day, Appreciation, QF generic) are kept 
   - Projects with a `feed` count stories-inbox entries tagged for that outlet, by month and school.
 - **Stock categories.** `gift`, `store` (price, sales), `giveaway` and `other`, with a minimum level for reorder.
 - **PRF.** The Director stage accepts an approval email or DocuSign.
+
+## v1.13: Community (talents and occasions)
+
+- **Talents register.** `db.talents`, kept on the phone only. Covers students, staff, parents and alumni with a talent or a success beyond school.
+  - Fields: area, level (School → Olympic / world) and permission (`public`, `internal` or `private`).
+  - Achievements (`wins`): `upcoming` gets a good-luck message; `result` gets a congratulation. A public post or newsletter entry is offered only when permission is public and, for students, media consent allows it.
+  - Posts go to the stories inbox, tagged for social, newsletter, yearbook and annual report.
+- **Occasions.** `db.occasions`: wedding, new baby, family graduation, achievement, new role, Hajj/Umrah, welcome, farewell, get well and condolence.
+  - Each has a bilingual message template and gestures: message, card, flowers, gift (taken from corporate gifts stock), visit, and a public post.
+  - Get well and condolence are private: no post option.
+- **Communicate.** Lists occasions within 7 days ahead or 21 days past that are not done, good-luck messages due within 7 days, and results not yet congratulated.

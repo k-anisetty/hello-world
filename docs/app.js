@@ -383,6 +383,9 @@ const ROUTES = [
   [/^#\/shoot\/(\w+)\/c\/([^/]+)$/, shootClassView],
   [/^#\/shoot\/(\w+)\/desk$/, deskView],
   [/^#\/comms$/, commsView],
+  [/^#\/community(?:\/(\w+))?(?:\?.*)?$/, communityView],
+  [/^#\/talent\/(\w+)$/, talentView],
+  [/^#\/occasion\/(\w+)$/, occasionView],
   [/^#\/projects$/, projectsView],
   [/^#\/project\/(\w+)(?:\?all)?$/, projectView],
 ];
@@ -412,6 +415,7 @@ function homeView() {
       <a class="tile" href="#/people"><span class="ic">👥</span><b>People &amp; consent</b><span>${consentLists().length ? (() => { const s = consentStats(consentStudents()); return `${s.public} of ${s.total} cleared · ${s.pending} no reply`; })() : db.lists.length ? db.lists.reduce((n, l) => n + l.people.length, 0) + ' people · ' + listsAge() : 'Staff and students'}</span></a>
       <a class="tile" href="#/photos"><span class="ic">📷</span><b>Official school photography</b><span>${(() => { const sh = (db.shoots || [])[db.shoots.length - 1]; if (!sh) return 'Photo days, absentees, parent notices'; const g = shootGroups(); let d = 0, t = 0, a = 0; for (const k of Object.keys(sh.classes)) { const c = classCount(sh, k, g); d += c.done; t += c.total; a += c.absent + c.retake; } return `${esc(sh.name || 'Photo day')}: ${d}/${t}${a ? ' · ' + a + ' to make up' : ''}`; })()}</span></a>
       <a class="tile" href="#/projects"><span class="ic">🗂</span><b>Projects</b><span>${db.projects.length ? (() => { const l = db.projects.reduce((n, p) => n + msLate(p), 0); return `${db.projects.length} projects${l ? ' · ' + l + ' milestones late' : ''}`; })() : 'Yearbook, annual report, newsletters…'}</span></a>
+      <a class="tile" href="#/community"><span class="ic">🌟</span><b>Community</b><span>${db.talents.length || db.occasions.length ? `${db.talents.length} talents · ${db.occasions.filter((o) => o.status !== 'done').length} occasions open` : 'Talents to cheer, occasions to mark'}</span></a>
       <a class="tile" href="#/comms"><span class="ic">📣</span><b>Communicate</b><span>${commsItems().length} pending</span></a>
       <a class="tile" href="#/settings"><span class="ic">⚙︎</span><b>Settings</b><span>Font, handle, data</span></a>
     </div>`);
@@ -3601,6 +3605,7 @@ function importRequests(o) {
 
 // ---------- version history: one line per update, newest first. Add an entry with every release. ----------
 const VERSIONS = [
+  { v: '1.13', date: '2026-12-06', notes: ['Community: a register of students, staff, parents and alumni with talents and successes beyond school (athletes, artists, competitors, public figures), with permission to celebrate publicly', 'Achievements and competitions: good-luck messages before, congratulations after, a post or newsletter entry (only with permission and media consent) and a certificate', 'Occasions: weddings, new babies, family graduations, Hajj, new joiners, farewells, get-well and condolences, with a bilingual message and gestures (card, flowers, gift from stock, visit)', 'Communicate lists the messages to send'] },
   { v: '1.12', date: '2026-12-06', notes: ['Communicate on the home page: focal persons to ask for, focals to brief, points to clarify, photos to collect and entries to ask for, each with the people and a drafted email', 'Year events from the calendars: owner (Primary or Middle leadership), focal person, and a prep pack per event (PRF & SOW, approval, food, media coverage, social posts); a task when an event in the next 60 days has no focal', 'Official school photography: import the company roster (student ID, sitting ID, parent email, status), photos-ready and collect-at-reception notices, reminders for packs not collected, a reception desk with signature, and a collection log', 'Projects: Annual Report 2026–27, Yearbook 2026–27, Primary monthly letter, Middle newsletter, photography and video, social media, alumni and legacy, partnerships, corporate gifts, PR store, with requirements, milestones and entry counts', 'Stock by category: corporate gifts (who received what) and PR store (prices and sales)', 'PRF: the Director’s approval can be an email (or DocuSign)'] },
   { v: '1.11', date: '2026-12-06', notes: ['Version history: the version on the home page, and what changed in each update', 'School photos: photo days by class, parent notices in English and Arabic (uniform, time, make-up day), tick who was photographed, absentees and retakes, notes for parents of absent students, photos-sent tracking', 'Imports can now also add tasks to Tasks & notes'] },
   { v: '1.10', date: '2026-12-05', notes: ['To clarify: open points on each request (section or item, and who must answer)', 'Reminder emails list the open points; one email per person across requests', 'Import prepared requests from a file (Settings)'] },
@@ -3837,6 +3842,7 @@ function commsItems() {
   for (const p of db.projects || []) for (const m of p.ms.filter((x) => x.ask && !x.done && x.due && daysTo(x.due) <= 7)) {
     out.push({ id: 'ms_' + m.id, icon: '🗂', title: m.text, sub: `${p.name} · ${daysTo(m.due) < 0 ? `<span style="color:var(--red)">${-daysTo(m.due)} days late</span>` : 'due ' + fmtDay(new Date(m.due + 'T12:00').getTime())}`, people: [{ role: p.owner || 'Leadership', email: leadEmails(projOwner(p)) }], mail: () => msMail(p, m), sent: () => { m.askedAt = Date.now(); }, href: '#/project/' + p.id });
   }
+  out.push(...communityItems());
   return out.filter((x) => !snoozed(x.id) && !x.sn);
 }
 const projOwner = (p) => (p.owner === 'Middle leadership' ? 'middle' : p.owner === 'Primary leadership' ? 'primary' : 'both');
@@ -4100,6 +4106,152 @@ function projectView(id) {
   $('#addRq', v).onclick = () => { const text = prompt('Requirement'); if (!text) return; p.reqs.push({ id: uid('r'), text, done: false }); save(); route(); };
   if ($('#addEntry', v)) $('#addEntry', v).onclick = () => { const s = newSub({ status: 'approved', outlets: { [p.feed]: true, ...(p.feed === 'newsletter' ? { yearbook: true, annual: true } : {}) } }); db.subs.push(s); save(); go('#/sub/' + s.id); };
   $('#del', v).onclick = () => { if (confirm('Delete this project and its milestones?')) { db.projects = db.projects.filter((x) => x !== p); save(); go('#/projects'); } };
+}
+
+// ================= community: talents register, achievements to cheer, personal occasions to mark =================
+// Students, staff, parents and alumni with talents and achievements beyond school (athletes, artists, public figures…),
+// and personal occasions (weddings, births, graduations, illness, loss) so the school can send a message or a gesture.
+// Everything stays on this phone. Public celebration only with permission (and media consent for students).
+db.talents ||= []; db.occasions ||= [];
+const TAL_AREAS = ['Sport', 'Arts & design', 'Music & performance', 'Quran & Arabic', 'Science & technology', 'Writing & media', 'Leadership & debate', 'Volunteering & community', 'Public figure', 'Other'];
+const TAL_LEVELS = ['School', 'Local club', 'National', 'Regional (GCC / Arab)', 'International', 'Olympic / world'];
+const SHARE = { public: ['Can be celebrated publicly', 'ok'], internal: ['School community only', 'warn'], private: ['Private: message only', 'bad'] };
+const WHO = { student: 'Student', staff: 'Staff', parent: 'Parent', alumni: 'Alumni', other: 'Other' };
+const OCC = {
+  wedding: ['💍', 'Wedding', 'celebrate', (n) => `Dear ${n},\n\nOn behalf of Tariq Bin Ziad School, warmest congratulations on your wedding. We wish you a lifetime of happiness together.`, (n) => `${n}،\n\nبالنيابة عن أسرة مدرسة طارق بن زياد، نتقدم بأحر التهاني بمناسبة زواجكم، بارك الله لكما وبارك عليكما وجمع بينكما في خير.`],
+  newborn: ['👶', 'New baby', 'celebrate', (n) => `Dear ${n},\n\nCongratulations from all of us at Tariq Bin Ziad School on the arrival of your new baby. May the little one be blessed with health and happiness.`, (n) => `${n}،\n\nتهانينا القلبية من أسرة مدرسة طارق بن زياد بمناسبة قدوم المولود الجديد، جعله الله من مواليد السعادة وقرة عين لكم.`],
+  graduation: ['🎓', 'Family graduation', 'celebrate', (n) => `Dear ${n},\n\nCongratulations from Tariq Bin Ziad School on your family’s graduation. A proud moment for the whole family. We wish them every success.`, (n) => `${n}،\n\nتهانينا من أسرة مدرسة طارق بن زياد بمناسبة التخرج، لحظة فخر للعائلة كلها، مع تمنياتنا بدوام التوفيق والنجاح.`],
+  achievement: ['🏆', 'Personal achievement', 'celebrate', (n) => `Dear ${n},\n\nCongratulations on this achievement. The Tariq Bin Ziad School community is proud of you.`, (n) => `${n}،\n\nألف مبروك هذا الإنجاز، أسرة مدرسة طارق بن زياد فخورة بكم.`],
+  promotion: ['⭐', 'New role / promotion', 'celebrate', (n) => `Dear ${n},\n\nCongratulations on your new role. We wish you every success.`, (n) => `${n}،\n\nمبارك المنصب الجديد، مع تمنياتنا لكم بدوام التوفيق والنجاح.`],
+  hajj: ['🕋', 'Hajj / Umrah', 'celebrate', (n) => `Dear ${n},\n\nHajj Mabrour. May Allah accept it from you. Welcome back from all of us at Tariq Bin Ziad School.`, (n) => `${n}،\n\nحج مبرور وسعي مشكور وذنب مغفور، وحمدًا لله على سلامتكم.`],
+  welcome: ['👋', 'Welcome (new joiner)', 'celebrate', (n) => `Dear ${n},\n\nA warm welcome to Tariq Bin Ziad School. We are glad to have you with us.`, (n) => `${n}،\n\nأهلًا وسهلًا بكم في أسرة مدرسة طارق بن زياد، سعداء بانضمامكم إلينا.`],
+  farewell: ['🌅', 'Farewell / retirement', 'celebrate', (n) => `Dear ${n},\n\nThank you for everything you have given to Tariq Bin Ziad School. We wish you all the best in the next chapter.`, (n) => `${n}،\n\nشكرًا لكم على كل ما قدمتموه لمدرسة طارق بن زياد، مع أطيب التمنيات في المرحلة القادمة.`],
+  getwell: ['💐', 'Get well', 'support', (n) => `Dear ${n},\n\nWe are thinking of you and wish you a speedy recovery. Everyone at Tariq Bin Ziad School sends their best wishes.`, (n) => `${n}،\n\nنتمنى لكم الشفاء العاجل، لا بأس طهور إن شاء الله. مع خالص الدعاء من أسرة مدرسة طارق بن زياد.`],
+  condolence: ['🤲', 'Condolence', 'support', (n) => `Dear ${n},\n\nOn behalf of Tariq Bin Ziad School, please accept our sincere condolences. Our thoughts and prayers are with you and your family.`, (n) => `${n}،\n\nإنا لله وإنا إليه راجعون. تتقدم أسرة مدرسة طارق بن زياد بخالص العزاء والمواساة، أحسن الله عزاءكم وغفر لفقيدكم.`],
+  other: ['✉️', 'Other', 'celebrate', (n) => `Dear ${n},\n\n`, (n) => `${n}،\n\n`],
+};
+const GESTURES = [['message', 'Message'], ['card', 'Card'], ['flowers', 'Flowers'], ['gift', 'Gift'], ['visit', 'Visit'], ['post', 'Public post']];
+const newTalent = (o = {}) => ({ id: uid('tl'), name: '', nameAR: '', who: 'student', cls: '', personId: '', area: 'Sport', detail: '', level: 'School', share: 'internal', contact: '', email: '', links: '', notes: '', wins: [], created: Date.now(), ...o });
+const newOcc = (o = {}) => ({ id: uid('oc'), name: '', who: 'staff', type: 'wedding', date: today(), contact: '', email: '', gestures: { message: true }, done: {}, status: 'todo', notes: '', created: Date.now(), ...o });
+const talById = (id) => db.talents.find((t) => t.id === id);
+const occById = (id) => db.occasions.find((o) => o.id === id);
+const occText = (o) => { const t = OCC[o.type] || OCC.other; return `${t[3](o.name || '')}\n\n${t[4](o.nameAR || o.name || '')}\n\nTariq Bin Ziad School · مدرسة طارق بن زياد`; };
+function cheerText(t, w, kind) {
+  const n = t.who === 'student' ? `Dear Parents of ${t.name}` : `Dear ${t.name}`, nA = t.who === 'student' ? `أولياء أمر ${t.nameAR || t.name} الكرام` : t.nameAR || t.name;
+  return kind === 'luck'
+    ? `${n},\n\nThe whole Tariq Bin Ziad School community is cheering for ${t.who === 'student' ? t.name : 'you'} at ${w.title}${w.date ? ' on ' + dayText(w.date) : ''}. Good luck. We are proud of you!\n\n${nA}،\n\nأسرة مدرسة طارق بن زياد تتمنى ${t.who === 'student' ? 'لابنكم' : 'لكم'} التوفيق في ${w.title}. كلنا فخر بكم!\n\nTariq Bin Ziad School · مدرسة طارق بن زياد`
+    : `${n},\n\nCongratulations on ${w.result ? w.result + ' at ' : ''}${w.title}! The Tariq Bin Ziad School community is very proud${t.who === 'student' ? ' of ' + t.name : ' of you'}.\n\n${nA}،\n\nألف مبروك ${w.result ? w.result + ' في ' : ''}${w.title}! أسرة مدرسة طارق بن زياد فخورة ${t.who === 'student' ? 'بابنكم' : 'بكم'}.\n\nTariq Bin Ziad School · مدرسة طارق بن زياد`;
+}
+async function sendTo(c, text, subject) {
+  if (c.phone || /^\+?\d[\d\s-]{6,}$/.test(c.contact || '')) { window.open(waHref(c.phone || c.contact, text), '_blank'); return 'WhatsApp'; }
+  if (c.email) { location.href = mailHref(c.email, subject, text); return 'email'; }
+  await shareText(text, 'Message'); return 'shared';
+}
+function talCanPost(t) {
+  if (t.share !== 'public') return false;
+  if (t.who === 'student') { const p = t.personId && db.lists.flatMap((l) => l.people).find((x) => x.id === t.personId); const c = p ? consentOf({ student: true, listId: p.id, consent: p.consent }) : ''; return /public/.test(c || ''); }
+  return true;
+}
+function communityItems() {
+  const out = [];
+  for (const o of db.occasions.filter((x) => x.status !== 'done')) {
+    const d = daysTo(o.date); if (d > 7 || d < -21) continue;
+    const t = OCC[o.type] || OCC.other;
+    out.push({ id: 'oc_' + o.id, icon: t[0], title: `${t[1]}: ${o.name}`, sub: `${WHO[o.who] || ''}${o.date ? ' · ' + fmtDay(new Date(o.date + 'T12:00').getTime()) : ''} · ${GESTURES.filter(([k]) => o.gestures[k] && !o.done[k]).map(([, n]) => n).join(', ') || 'mark done'}`, people: [{ role: WHO[o.who] || 'Contact', name: o.name, email: o.email, phone: o.contact }], mail: () => ({ to: o.email || '', subject: `${t[1]} · Tariq Bin Ziad School`, body: occText(o) }), sent: () => { o.done.message = Date.now(); }, href: '#/occasion/' + o.id });
+  }
+  for (const t of db.talents) for (const w of t.wins) {
+    const d = daysTo(w.date);
+    if (w.status === 'upcoming' && d >= 0 && d <= 7 && !w.luckAt) out.push({ id: 'wl_' + w.id, icon: '📣', title: `Wish ${t.name} good luck`, sub: `${esc(w.title)} · in ${d} days`, people: [{ role: t.who === 'student' ? 'Parent' : WHO[t.who], email: t.email, phone: t.contact }], mail: () => ({ to: t.email || '', subject: `Good luck from Tariq Bin Ziad School`, body: cheerText(t, w, 'luck') }), sent: () => { w.luckAt = Date.now(); }, href: '#/talent/' + t.id });
+    if (w.status === 'result' && !w.cheerAt && d >= -30) out.push({ id: 'wc_' + w.id, icon: '🏆', title: `Celebrate ${t.name}`, sub: `${esc([w.result, w.title].filter(Boolean).join(' · '))}${talCanPost(t) ? ' · can be posted' : ''}`, people: [{ role: t.who === 'student' ? 'Parent' : WHO[t.who], email: t.email, phone: t.contact }], mail: () => ({ to: t.email || '', subject: `Congratulations from Tariq Bin Ziad School`, body: cheerText(t, w, 'congrats') }), sent: () => { w.cheerAt = Date.now(); }, href: '#/talent/' + t.id });
+  }
+  return out;
+}
+function communityView(tab = 'talents') {
+  if (!['talents', 'occasions'].includes(tab)) tab = 'talents';
+  const q = new URLSearchParams(location.hash.split('?')[1] || ''), area = q.get('a') || '';
+  const pend = communityItems().length;
+  const tals = db.talents.filter((t) => !area || t.area === area).sort((a, b) => TAL_LEVELS.indexOf(b.level) - TAL_LEVELS.indexOf(a.level) || a.name.localeCompare(b.name));
+  const occ = db.occasions.slice().sort((a, b) => (a.status === 'done') - (b.status === 'done') || (b.date || '').localeCompare(a.date || ''));
+  const v = show('Community', '#/', `
+    <div class="hint">Talents and achievements to cheer, and personal occasions to mark with a message or a gesture. Kept on this phone only. ${pend ? `<a href="#/comms">${pend} to send in Communicate ›</a>` : ''}</div>
+    <div class="seg"><a href="#/community/talents" class="${tab === 'talents' ? 'on' : ''}">Talents (${db.talents.length})</a><a href="#/community/occasions" class="${tab === 'occasions' ? 'on' : ''}">Occasions (${db.occasions.filter((o) => o.status !== 'done').length})</a></div>
+    ${tab === 'talents' ? `
+      <select id="area" style="margin:8px 0"><option value="">All areas</option>${TAL_AREAS.map((a) => `<option ${a === area ? "selected" : ""}>${a}</option>`).join("")}</select>
+      <div class="list">${tals.map((t) => { const up = t.wins.filter((w) => w.status === 'upcoming').length; return `<a class="item" href="#/talent/${t.id}"><div class="main"><div class="t">${esc(t.name || 'Unnamed')}${t.cls ? ' · ' + esc(t.cls) : ''}</div><div class="s">${esc([WHO[t.who], t.area, t.detail, t.level].filter(Boolean).join(' · '))}${t.wins.length ? ` · ${t.wins.length} achievement${t.wins.length > 1 ? 's' : ''}` : ''}${up ? ` · <b>${up} coming up</b>` : ''} · <span class="cons ${SHARE[t.share][1]}">${SHARE[t.share][0]}</span></div></div><span class="chev">›</span></a>`; }).join('') || '<div class="hint">No one yet. Add students, staff, parents or alumni with a talent or a success outside school: athletes, artists, competitors, public figures.</div>'}</div>
+      <div class="row" style="margin-top:10px"><button class="btn primary" id="addTal">+ Person</button><button class="btn" id="fromList">+ From the lists</button></div><div id="picker"></div>
+      <button class="btn" id="csv" style="width:100%">Save the register (CSV)</button>` : `
+      <div class="list">${occ.map((o) => { const t = OCC[o.type] || OCC.other; return `<a class="item ${o.status === 'done' ? 'done' : ''}" href="#/occasion/${o.id}"><span style="font-size:22px">${t[0]}</span><div class="main"><div class="t">${esc(t[1])}: ${esc(o.name || 'Unnamed')}</div><div class="s">${esc([WHO[o.who], o.date].filter(Boolean).join(' · '))} · ${o.status === 'done' ? 'done' : GESTURES.filter(([k]) => o.gestures[k]).map(([k, n]) => (o.done[k] ? '✓ ' : '') + n).join(', ')}</div></div><span class="chev">›</span></a>`; }).join('') || '<div class="hint">No occasions yet. Log a wedding, a new baby, a family graduation, an illness or a loss, and the school sends a message or a gesture.</div>'}</div>
+      <div class="row" style="margin-top:10px;flex-wrap:wrap">${['wedding', 'newborn', 'graduation', 'getwell', 'condolence'].map((k) => [k, OCC[k]]).map(([k, t]) => `<button class="btn" data-occ="${k}" style="padding:6px 8px;font-size:14px">${t[0]} ${t[1]}</button>`).join('')}</div>
+      <button class="btn primary" data-occ="other" style="width:100%;margin-top:6px">+ Occasion</button>`}`);
+  if (tab === 'talents') {
+    $('#area', v).onchange = (e) => go('#/community/talents' + (e.target.value ? '?a=' + encodeURIComponent(e.target.value) : ''));
+    $('#addTal', v).onclick = () => { const t = newTalent(); db.talents.push(t); save(); go('#/talent/' + t.id); };
+    $('#fromList', v).onclick = () => personPicker($('#picker', v), (p, list) => { const st = listKind(list) === 'students'; const t = newTalent({ name: p.nameEN || p.nameAR, nameAR: p.nameAR || '', who: st ? 'student' : 'staff', cls: st ? phClass(p) : p.roleEN || '', personId: p.id, email: st ? '' : p.email || '', contact: st ? '' : p.phone || '' }); db.talents.push(t); save(); go('#/talent/' + t.id); });
+    $('#csv', v).onclick = () => { const qq = (x) => `"${String(x ?? '').replace(/"/g, '""')}"`; const lines = [['Name', 'Who', 'Class / role', 'Area', 'Talent', 'Level', 'Permission', 'Achievements'].map(qq).join(',')].concat(db.talents.map((t) => [t.name, WHO[t.who], t.cls, t.area, t.detail, t.level, SHARE[t.share][0], t.wins.map((w) => [w.date, w.title, w.result].filter(Boolean).join(' ')).join('; ')].map(qq).join(',')));
+      shareFiles([new File(['﻿' + lines.join('\r\n')], `Talents register ${today()}.csv`, { type: 'text/csv' })]); };
+  } else $$('[data-occ]', v).forEach((b) => (b.onclick = () => { const o = newOcc({ type: b.dataset.occ, gestures: OCC[b.dataset.occ][2] === 'support' ? { message: true, flowers: b.dataset.occ === 'getwell', visit: b.dataset.occ === 'condolence' } : { message: true, card: true } }); db.occasions.push(o); save(); go('#/occasion/' + o.id); }));
+}
+function talentView(id) {
+  const t = talById(id); if (!t) return location.replace('#/community/talents');
+  const canPost = talCanPost(t);
+  const v = show(t.name || 'Talent', '#/community/talents', `
+    <div class="field"><div class="label">Name</div><input type="text" data-k="name"><input type="text" data-k="nameAR" dir="rtl" placeholder="الاسم" style="margin-top:6px">
+      <div class="pair" style="margin-top:8px"><select data-k="who">${Object.entries(WHO).map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select><input type="text" data-k="cls" placeholder="Class or role"></div>
+      <div class="pair" style="margin-top:8px"><select data-k="area">${TAL_AREAS.map((a) => `<option>${a}</option>`).join('')}</select><select data-k="level">${TAL_LEVELS.map((a) => `<option>${a}</option>`).join('')}</select></div>
+      <div class="label" style="margin-top:8px">Talent or what they do</div><input type="text" data-k="detail" placeholder="e.g. swimmer, Qatar national team">
+      <div class="label" style="margin-top:8px">Permission</div><select data-k="share">${Object.entries(SHARE).map(([k, n]) => `<option value="${k}">${n[0]}</option>`).join('')}</select>
+      ${t.who === 'student' ? `<div class="hint">${canPost ? 'Media consent allows public posts.' : t.share === 'public' ? '<span style="color:var(--red)">Media consent not confirmed for public posts: link to the student list or check consent.</span>' : ''}</div>` : ''}
+      <div class="label" style="margin-top:8px">${t.who === 'student' ? 'Parent' : 'Contact'} WhatsApp / phone</div><input type="tel" data-k="contact">
+      <div class="label" style="margin-top:8px">${t.who === 'student' ? 'Parent' : ''} email</div><input type="email" data-k="email">
+      <div class="label" style="margin-top:8px">Links (profile, news)</div><input type="url" data-k="links">
+      <div class="label" style="margin-top:8px">Notes (how the school can involve them: speaker, judge, mentor…)</div><textarea rows="2" data-k="notes"></textarea></div>
+    <h3>Achievements &amp; competitions</h3>
+    <div class="list">${t.wins.slice().sort((a, b) => (b.date || '').localeCompare(a.date || '')).map((w) => `<div class="item" style="flex-wrap:wrap"><div class="main"><div class="t">${esc(w.title)}</div><div class="s">${esc([w.date, w.level, w.status === 'upcoming' ? 'coming up' : w.result].filter(Boolean).join(' · '))}${w.luckAt ? ' · good luck sent' : ''}${w.cheerAt ? ' · congratulated' : ''}${w.postId ? ' · in stories inbox' : ''}</div></div>
+      <div class="row" style="flex-basis:100%">${w.status === 'upcoming' ? `<button class="btn" data-luck="${w.id}">Good luck message</button><button class="btn" data-res="${w.id}">Add the result</button>` : `<button class="btn" data-cheer="${w.id}">Congratulate</button>${canPost ? `<button class="btn" data-post="${w.id}">Post / newsletter</button>` : ''}<a class="btn" href="#/certs">Certificate</a>`}<button class="btn" data-wdel="${w.id}" style="flex:none;width:auto">✕</button></div></div>`).join('') || '<div class="hint">None yet.</div>'}</div>
+    <div class="row" style="margin-top:8px"><button class="btn" id="addUp">+ Coming up (competition, trip)</button><button class="btn" id="addWin">+ Achievement</button></div>
+    <button class="btn danger" id="del" style="width:100%;margin-top:14px">Remove from the register</button>`);
+  bind(v, t, (k) => { if (['who', 'share'].includes(k)) route(); });
+  const addW = (status) => { const title = prompt(status === 'upcoming' ? 'Competition or event (e.g. Asian Youth Games, Doha)' : 'Achievement (e.g. Gold medal, Qatar Swimming Championship)'); if (!title) return; const date = prompt('Date (YYYY-MM-DD)', today()) || ''; const result = status === 'result' ? prompt('Result (e.g. 1st place, gold, finalist)', '') || '' : '';
+    t.wins.push({ id: uid('w'), title, date: /^\d{4}-\d\d-\d\d$/.test(date) ? date : '', level: t.level, status, result }); save(); route(); };
+  $('#addUp', v).onclick = () => addW('upcoming'); $('#addWin', v).onclick = () => addW('result');
+  const W = (id2) => t.wins.find((w) => w.id === id2);
+  $$('[data-luck]', v).forEach((b) => (b.onclick = async () => { const w = W(b.dataset.luck); await sendTo({ email: t.email, contact: t.contact }, cheerText(t, w, 'luck'), 'Good luck from Tariq Bin Ziad School'); w.luckAt = Date.now(); save(); setTimeout(route, 300); }));
+  $$('[data-res]', v).forEach((b) => (b.onclick = () => { const w = W(b.dataset.res); const r = prompt('Result (e.g. 2nd place, silver, took part)', ''); if (r == null) return; w.result = r; w.status = 'result'; save(); route(); }));
+  $$('[data-cheer]', v).forEach((b) => (b.onclick = async () => { const w = W(b.dataset.cheer); await sendTo({ email: t.email, contact: t.contact }, cheerText(t, w, 'congrats'), 'Congratulations from Tariq Bin Ziad School'); w.cheerAt = Date.now(); save(); setTimeout(route, 300); }));
+  $$('[data-post]', v).forEach((b) => (b.onclick = () => { const w = W(b.dataset.post); const s = newSub({ status: 'approved', type: 'Achievement', date: w.date || today(), school: t.who === 'student' ? t.cls : '', titleEN: `${t.name}: ${[w.result, w.title].filter(Boolean).join(', ')}`, textEN: `${t.name}${t.cls ? ' (' + t.cls + ')' : ''} ${w.result ? 'achieved ' + w.result + ' at' : 'took part in'} ${w.title}.`, outlets: { social: true, newsletter: true, yearbook: true, annual: true }, from: 'Community register' }); db.subs.push(s); w.postId = s.id; save(); go('#/sub/' + s.id); }));
+  $$('[data-wdel]', v).forEach((b) => (b.onclick = () => { if (confirm('Remove this entry?')) { t.wins = t.wins.filter((w) => w.id !== b.dataset.wdel); save(); route(); } }));
+  $('#del', v).onclick = () => { if (confirm('Remove this person from the register?')) { db.talents = db.talents.filter((x) => x !== t); save(); go('#/community/talents'); } };
+}
+function occasionView(id) {
+  const o = occById(id); if (!o) return location.replace('#/community/occasions');
+  const t = OCC[o.type] || OCC.other, support = t[2] === 'support';
+  const gifts = db.stock.filter((x) => x.cat === 'gift' && onHand(x) > 0);
+  const v = show(t[1], '#/community/occasions', `
+    <div class="field"><div class="label">Occasion</div><select data-k="type">${Object.entries(OCC).map(([k, x]) => `<option value="${k}">${x[0]} ${x[1]}</option>`).join('')}</select>
+      <div class="label" style="margin-top:8px">For (name)</div><input type="text" data-k="name"><input type="text" data-k="nameAR" dir="rtl" placeholder="الاسم" style="margin-top:6px">
+      <div class="pair" style="margin-top:8px"><select data-k="who">${Object.entries(WHO).map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select><input type="date" data-k="date"></div>
+      <div class="pair" style="margin-top:8px"><input type="tel" data-k="contact" placeholder="WhatsApp / phone"><input type="email" data-k="email" placeholder="Email"></div>
+      <div class="label" style="margin-top:8px">Notes (who told us; keep it short and respectful)</div><textarea rows="2" data-k="notes"></textarea></div>
+    ${support ? '<div class="hint">A private, personal message is usually best. Nothing is posted publicly.</div>' : ''}
+    <h3>Message</h3>
+    <div class="card"><textarea id="msg" rows="9" style="width:100%">${esc(o.msg || occText(o))}</textarea>
+      <div class="row"><button class="btn primary" id="send">Send</button><button class="btn" id="reset">Reset text</button></div></div>
+    <h3>Gestures</h3>
+    <div class="list">${GESTURES.filter(([k]) => !(support && k === 'post')).map(([k, n]) => `<div class="item"><label class="check" style="flex:1;margin:0"><input type="checkbox" data-g="${k}" ${o.gestures[k] ? 'checked' : ''}> ${n}</label>${o.gestures[k] ? (o.done[k] ? `<span class="cons ok">Done ${fmtDay(o.done[k])}</span>` : `<button class="btn" data-gd="${k}" style="flex:none;width:auto;padding:4px 10px;font-size:15px">Mark done</button>`) : ''}</div>`).join('')}</div>
+    ${o.gestures.gift ? `<div class="field"><div class="label">Gift from stock</div><select id="gift"><option value="">Choose a corporate gift…</option>${gifts.map((g) => `<option value="${g.id}">${esc(g.name)} (${onHand(g)} left)</option>`).join('')}</select>${gifts.length ? '' : '<div class="hint">No corporate gifts in Stock yet.</div>'}</div>` : ''}
+    ${o.gestures.post && !support ? '<button class="btn" id="post" style="width:100%">Add to stories inbox (post / newsletter)</button>' : ''}
+    <label class="check" style="margin-top:10px"><input type="checkbox" id="fin" ${o.status === 'done' ? 'checked' : ''}> All done</label>
+    <button class="btn danger" id="del" style="width:100%;margin-top:14px">Delete</button>`);
+  bind(v, o, (k) => { if (['type', 'who'].includes(k)) { delete o.msg; route(); } });
+  $('#msg', v).oninput = (e) => { o.msg = e.target.value; save(); };
+  $('#reset', v).onclick = () => { delete o.msg; save(); route(); };
+  $('#send', v).onclick = async () => { const how = await sendTo({ email: o.email, contact: o.contact }, $('#msg', v).value, `${t[1]} · Tariq Bin Ziad School`); o.done.message = Date.now(); o.how = how; save(); setTimeout(route, 300); };
+  $$('[data-g]', v).forEach((c) => (c.onchange = () => { o.gestures[c.dataset.g] = c.checked; save(); route(); }));
+  $$('[data-gd]', v).forEach((b) => (b.onclick = () => { o.done[b.dataset.gd] = Date.now(); if (GESTURES.every(([k]) => !o.gestures[k] || o.done[k])) o.status = 'done'; save(); route(); }));
+  if ($('#gift', v)) $('#gift', v).onchange = (e) => { const g = db.stock.find((x) => x.id === e.target.value); if (!g || !confirm(`Give one ${g.name} to ${o.name}?`)) return; g.moves.push({ at: Date.now(), qty: -1, note: `${t[1]}: ${o.name}` }); o.done.gift = Date.now(); o.giftName = g.name; save(); toast('Taken from stock'); route(); };
+  if ($('#post', v)) $('#post', v).onclick = () => { const s = newSub({ status: 'new', type: 'Announcement', titleEN: `${t[1]}: ${o.name}`, outlets: { social: true, newsletter: true }, from: 'Community occasions' }); db.subs.push(s); o.done.post = Date.now(); save(); go('#/sub/' + s.id); };
+  $('#fin', v).onchange = (e) => { o.status = e.target.checked ? 'done' : 'todo'; save(); };
+  $('#del', v).onclick = () => { if (confirm('Delete this occasion?')) { db.occasions = db.occasions.filter((x) => x !== o); save(); go('#/community/occasions'); } };
 }
 
 // ================= boot =================

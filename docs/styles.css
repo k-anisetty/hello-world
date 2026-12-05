@@ -154,3 +154,5 @@ pre.mail { white-space: pre-wrap; font: inherit; font-size: 14px; margin: 6px 0 
 .tiles.small .tile { min-height: 84px; padding: 12px; } .tiles.small .tile .ic { font-size: 22px; } .tiles.small .tile b { font-size: 15px; }
 .item.rec { flex-wrap: wrap; } .item.rec .edit { flex-basis: 100%; } .ar { color: var(--text2); font-size: 15px; }
 canvas.certprev { width: 100%; height: auto; border-radius: 8px; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.15); }
+.seg a { flex: 1; text-align: center; color: var(--text); text-decoration: none; padding: 7px 6px; border-radius: 7px; font-size: 14px; font-weight: 500; }
+.seg a.on { background: var(--cell); box-shadow: 0 1px 3px rgba(0,0,0,.15); font-weight: 600; }
