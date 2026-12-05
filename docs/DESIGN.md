@@ -134,3 +134,28 @@ so adding TikTok / YouTube Shorts / X is a data change, not a rebuild.
 1. **Structure**: portal home, events, plan, planned/unplanned stories, Coverage/Speaker, speakers, ChatGPT copy-paste, Back/Home navigation, clear progress while making videos. The Phone check page is removed.
 2. **Subtitles**: transcription, editing, translation via ChatGPT, burned-in captions.
 3. **Camera and platforms**: in-app camera with live template overlay; more platform sizes.
+
+## Media consent
+
+The people feed (v3) reads the school's consent tracker inside Google and adds two columns to each student:
+**Consent** (`public`, `school`, `class`, `none`, `pending`, `unknown`) and **External media** (yes/no).
+Students are matched by Qatar ID, or by name and grade when the QID is missing. Parent names, emails and phone
+numbers never leave Google.
+
+- **Picker:** every student shows a consent badge.
+- **Stories:** Instagram is public, so a piece that tags a student without `public` consent can't be made. The
+  app says who it is and why, and the student can be removed with ✕. Consent is read live from the latest list
+  download, not from when the student was added.
+- **Media consent screen** (`#/consent`): a summary bar, classes filtered by *No reply* / *Limited or declined* /
+  *All*, and a class page that lists students by consent level.
+- **Reminders:** a class page can ask the feed to email the families that haven't answered (`action=remind`).
+  The first call is a preview: how many families, how many were reminded recently and skipped, how many have no
+  email, and the email text. The second call (`send=1`) sends one bilingual email per family from the account
+  that deployed the script. A family gets at most one reminder every 3 days, recorded in the script's properties.
+
+## Privacy mode: fetch, use, close
+
+Settings › *Don't keep linked people lists on this phone*. When it's on, people from linked lists are kept only
+in `sessionStorage` while the app is open. They are fetched again from Drive each time the app opens, and the
+offline note says so when there's no connection. Lists added from a file, and people already added to events,
+are still saved.

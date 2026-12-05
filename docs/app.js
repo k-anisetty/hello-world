@@ -7,7 +7,19 @@ const load = (k) => { try { return JSON.parse(localStorage.getItem(k)); } catch 
 let db = load(LS) || { events: [], looks: [], prefs: {} };
 db.looks ||= []; db.events ||= []; db.lists ||= [];
 db.prefs = Object.assign({ handle: '@tariqbinziad_qf', showHandle: false }, db.prefs);
-const save = () => localStorage.setItem(LS, JSON.stringify(db));
+// Privacy mode: people from linked lists are held only while the app is open (sessionStorage), never saved
+// on the phone. They are fetched again from Drive each time the app opens, so they need a connection.
+const LSP = LS + '.people';
+if (db.prefs.noCopy) {
+  let held = {}; try { held = JSON.parse(sessionStorage.getItem(LSP)) || {}; } catch { /* none */ }
+  for (const l of db.lists) if (l.sourceUrl) { l.people = held[l.id] || []; if (!held[l.id]) l.synced = 0; }
+}
+const save = () => {
+  if (!db.prefs.noCopy) { localStorage.setItem(LS, JSON.stringify(db)); sessionStorage.removeItem(LSP); return; }
+  const linked = db.lists.filter((l) => l.sourceUrl);
+  localStorage.setItem(LS, JSON.stringify({ ...db, lists: db.lists.map((l) => (l.sourceUrl ? { ...l, people: [], pending: null, change: null } : l)) }));
+  try { sessionStorage.setItem(LSP, JSON.stringify(Object.fromEntries(linked.map((l) => [l.id, l.people])))); } catch { /* full: kept in memory only */ }
+};
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -131,6 +143,38 @@ function slideFor(ev, st) {
   for (const k of Object.keys(d)) s[k] = st[k] || d[k] || '';
   return s;
 }
+// ---------- media consent ----------
+// Codes from the consent tracker (via the people feed). Instagram is public, so only 'public' may appear in a post.
+const CONSENT = {
+  public: { en: 'Consent ✓', long: 'Public media allowed', cls: 'ok' },
+  school: { en: 'School only', long: 'School platforms only (not public social media)', cls: 'warn' },
+  class: { en: 'Class photos only', long: 'Class and group photos only, not published', cls: 'warn' },
+  none: { en: 'No consent', long: 'Parents did not consent to photos', cls: 'bad' },
+  pending: { en: 'No reply yet', long: 'Parents have not answered the consent form', cls: 'bad' },
+  unknown: { en: 'Not in tracker', long: 'Not found in the consent tracker', cls: 'bad' },
+};
+function normConsent(v) {
+  const t = String(v || '').trim().toLowerCase();
+  if (!t) return '';
+  if (CONSENT[t]) return t;
+  if (/^(yes|y|received|consent|public|نعم)$/.test(t)) return 'public';
+  if (/no reply|not received|pending|awaiting/.test(t)) return 'pending';
+  if (/^(no|n|لا)$|do not|refus/.test(t)) return 'none';
+  return 'unknown';
+}
+// A person on an event, back to their row in a list (so consent is always the latest download).
+function listPerson(sp) {
+  if (!sp?.listId) return null;
+  for (const l of db.lists) { const p = l.people.find((x) => x.id === sp.listId); if (p) return p; }
+  return null;
+}
+const consentOf = (sp) => (sp?.student ? (listPerson(sp)?.consent ?? sp.consent ?? '') : '');
+const consentBadge = (code) => (code && CONSENT[code] ? `<span class="cons ${CONSENT[code].cls}">${CONSENT[code].en}</span>` : '');
+// Students in this piece whose parents have not allowed public media.
+function noConsentIn(ev, st) {
+  return peopleToCheck(ev, st).filter((p) => p.student && consentOf(p) && consentOf(p) !== 'public');
+}
+
 // People whose name and title must be checked before this story can be made.
 function peopleToCheck(ev, st) {
   const ids = new Set(st.people || []);
@@ -139,6 +183,8 @@ function peopleToCheck(ev, st) {
 }
 function blockReason(ev, st) {
   if (st.kind === 'speaker' && !spById(ev, st.speakerId)) return 'Choose the speaker first';
+  const blocked = noConsentIn(ev, st);
+  if (blocked.length) return `${blocked.map((p) => p.nameEN || p.nameAR).join(', ')}: no consent for public posts. Remove them first`;
   const open = peopleToCheck(ev, st).filter((p) => !p.verified);
   if (open.length) return `Confirm ${open.length === 1 ? 'the name' : open.length + ' names'} first`;
   return '';
@@ -298,6 +344,8 @@ const ROUTES = [
   [/^#\/event\/(\w+)\/story\/(\w+)$/, storyView],
   [/^#\/event\/(\w+)\/carousel\/(\w+)$/, carouselView],
   [/^#\/people$/, peopleView],
+  [/^#\/consent$/, consentView],
+  [/^#\/consent\/([\w-]+)$/, consentClassView],
   [/^#\/people\/(\w+)$/, listView],
   [/^#\/looks$/, looksView],
   [/^#\/look\/([\w-]+)$/, lookView],
@@ -327,6 +375,7 @@ function homeView() {
       <a class="tile" href="#/engage"><span class="ic">🤝</span><b>External engagement</b><span>${(db.engagements || []).filter((g) => !['done', 'declined'].includes(g.status)).length} open</span></a>
       <a class="tile" href="#/social"><span class="ic">📱</span><b>Social content</b><span>Stories, reels, posts, carousels</span></a>
       <a class="tile" href="#/people"><span class="ic">👥</span><b>People lists</b><span>${db.lists.length ? db.lists.reduce((n, l) => n + l.people.length, 0) + ' people · ' + listsAge() : 'Staff and students'}</span></a>
+      ${consentLists().length ? `<a class="tile" href="#/consent"><span class="ic">📷</span><b>Media consent</b><span>${(() => { const s = consentStats(consentStudents()); return `${s.public} of ${s.total} ready · ${s.pending} no reply`; })()}</span></a>` : ''}
       <a class="tile" href="#/settings"><span class="ic">⚙︎</span><b>Settings</b><span>Font, handle, data</span></a>
     </div>`);
   wireOfflineNote($('#view'));
@@ -591,6 +640,8 @@ function settingsView() {
     <label class="check"><input type="checkbox" data-k="showHandle"> Show the handle on stories</label>
     <h3>Data on this phone</h3>
     <div class="hint">${db.events.length} events · ${db.looks.length} custom looks. Export events from each event's Details.</div>
+    <label class="check"><input type="checkbox" id="noCopy" ${db.prefs.noCopy ? 'checked' : ''}> Don’t keep linked people lists on this phone</label>
+    <div class="hint">On: names and consent are fetched from Drive each time you open the app and are gone when you close it. Nothing is stored on the phone, but the lists need a connection. Off: a copy is kept so they also work offline. People you add to an event are kept either way.</div>
     <button class="btn danger" id="reset">Clear everything</button>`);
   bind(v, db.prefs);
   $('#fontFiles', v).onchange = async (e) => {
@@ -599,6 +650,11 @@ function settingsView() {
       try { const buf = await f.arrayBuffer(); const w = weightFromName(f.name); const ff = new FontFace('QF', buf, { weight: String(w) }); await ff.load(); document.fonts.add(ff); await idbPut('w' + w, { weight: w, buf }); n++; } catch { toast('Could not read ' + f.name); }
     }
     if (n) { fontOK = true; thumbCache.clear(); $('#fontStatus', v).textContent = `Loaded ${n} font file${n > 1 ? 's' : ''}. ✓`; }
+  };
+  $('#noCopy', v).onchange = async (e) => {
+    db.prefs.noCopy = e.target.checked; save();
+    toast(e.target.checked ? 'Linked lists are no longer stored on this phone' : 'A copy will be kept for offline use');
+    if (!e.target.checked) await syncAll(true);
   };
   $('#reset', v).onclick = () => { if (confirm('Delete all events, looks and settings on this phone?')) { localStorage.removeItem(LS); location.hash = '#/'; location.reload(); } };
 }
@@ -924,6 +980,8 @@ const COLS = {
   dept: ['department', 'dept', 'school', 'phase', 'القسم'],
   email: ['email', 'e-mail', 'email address', 'البريد', 'البريد الإلكتروني'],
   phone: ['phone', 'mobile', 'whatsapp', 'mobile number', 'phone number', 'الجوال', 'الهاتف'],
+  consent: ['consent', 'media consent', 'photo consent', 'الموافقة'],
+  ext: ['external media', 'external media interest'],
 };
 function parseRows(rows) {
   rows = rows.filter((r) => r.some((c) => String(c ?? '').trim()));
@@ -937,6 +995,8 @@ function parseRows(rows) {
   const all = rows.slice(1).map((r) => ({
     id: uid('m'), nameEN: get(r, 'nameEN'), nameAR: get(r, 'nameAR'), roleEN: get(r, 'roleEN'), roleAR: get(r, 'roleAR'),
     grade: get(r, 'grade'), section: get(r, 'section'), dept: get(r, 'dept'), email: get(r, 'email'), phone: get(r, 'phone'),
+    ...(idx.consent >= 0 ? { consent: normConsent(get(r, 'consent')) } : {}),
+    ...(idx.ext >= 0 ? { ext: /^(yes|y|نعم)/i.test(get(r, 'ext')) } : {}),
   }));
   const people = all.filter((p) => p.nameEN || p.nameAR);
   people.skipped = all.length - people.length; // rows with other data but no name
@@ -980,6 +1040,7 @@ function importInto(list, people, sourceName) {
   if (list.people.length) list.change = { at: Date.now(), added, removed: removed.length, removedNames: removed.slice(0, 12) };
   list.people = people.map((p) => ({ ...p, id: old.get(key(p)) || p.id }));
   list.skipped = people.skipped || 0;
+  list.hasConsent = people.some((p) => p.consent);
   list.updated = Date.now(); list.source = sourceName; list.error = ''; list.pending = null;
   save();
 }
@@ -1117,6 +1178,7 @@ async function syncAll(force = false) {
 // Shown wherever lists are used, so an old copy is never used without knowing.
 function offlineNote(lists = db.lists) {
   const bad = lists.filter((l) => l.sourceUrl && l.error);
+  if (db.prefs.noCopy && bad.some((l) => !l.people.length)) return `<div class="verify offline"><div class="label">Lists not loaded</div><div class="hint" style="margin:4px 0 0">Linked lists aren’t kept on this phone (Settings). Connect to the internet to load them.</div><button class="btn" data-sync-all style="margin-top:8px">Try again</button></div>`;
   if (!bad.length) return '';
   return `<div class="verify offline"><div class="label">Using the offline copy</div>${bad.map((l) =>
     `<div class="hint" style="margin:4px 0 0"><b>${esc(l.name)}</b> from ${fmtWhen(l.synced || l.updated)}: ${esc(l.error)}.</div>`).join('')}
@@ -1173,7 +1235,7 @@ function peopleView() {
       <button class="btn" id="lpasteGo" hidden style="width:100%;margin-top:8px">Add pasted list</button>
       <div class="hint" style="margin:8px 0 0">Excel or CSV files from Files, Google Drive or OneDrive. File lists don’t update by themselves.</div>
     </div>
-    <div class="hint">Student names: post them only where the school's consent rules allow.</div>`);
+    <div class="hint">Student names: post them only where the school's consent rules allow.${consentLists().length ? ' <a href="#/consent">Media consent by class</a>' : ''}</div>`);
   wireOfflineNote(v);
   const add = (people, src) => {
     const name = $('#lname', v).value.trim() || src.replace(/\.[a-z]+$/i, '') || 'List';
@@ -1321,7 +1383,7 @@ function personFromList(ev, p, list) {
   if (had) return had;
   const student = listKind(list) === 'students';
   const role = student ? studentRole(p) : { roleEN: p.roleEN, roleAR: p.roleAR };
-  const o = { nameEN: p.nameEN, nameAR: p.nameAR, roleEN: role.roleEN || '', roleAR: role.roleAR || '', listId: p.id, from: list.name, student };
+  const o = { nameEN: p.nameEN, nameAR: p.nameAR, roleEN: role.roleEN || '', roleAR: role.roleAR || '', listId: p.id, from: list.name, student, ...(student && p.consent ? { consent: p.consent } : {}) };
   // Names from an imported list count as checked when complete in both languages.
   const sp = newSpeaker({ ...o, verified: !!(o.nameAR && o.nameEN && o.roleAR && o.roleEN) });
   ev.speakers.unshift(sp); save();
@@ -1358,11 +1420,106 @@ function personPicker(box, onPick, { kind = '', isPicked = () => false } = {}) {
     const narrow = !q && !grade && all.length > 80;
     const rows = narrow ? [] : all.sort((a, b) => (a[0].nameEN || a[0].nameAR).localeCompare(b[0].nameEN || b[0].nameAR)).slice(0, 150);
     $('#pr', box).innerHTML = narrow ? `<div class="hint">${all.length} people. Choose a grade or type a name.</div>`
-      : rows.map(([p, l], i) => { const on = isPicked(p); return `<button class="item${on ? ' picked' : ''}" data-i="${i}"><div class="main"><div class="t">${esc(p.nameEN || p.nameAR)}${p.nameAR && p.nameEN ? ` <span dir="rtl" class="ar">${esc(p.nameAR)}</span>` : ''}</div><div class="s">${esc([p.roleEN, p.grade && gradeLabel(p.grade) + (p.section ? ' ' + p.section : ''), lists.length > 1 && !listId ? l.name : ''].filter(Boolean).join(' · '))}${p.nameAR ? '' : ' · <span style="color:var(--orange)">no Arabic name</span>'}</div></div><span style="color:var(--tint)">${on ? '✓' : 'Add'}</span></button>`; }).join('') || '<div class="hint">Nobody found.</div>';
+      : rows.map(([p, l], i) => { const on = isPicked(p); return `<button class="item${on ? ' picked' : ''}" data-i="${i}"><div class="main"><div class="t">${esc(p.nameEN || p.nameAR)}${p.nameAR && p.nameEN ? ` <span dir="rtl" class="ar">${esc(p.nameAR)}</span>` : ''}</div><div class="s">${esc([p.roleEN, p.grade && gradeLabel(p.grade) + (p.section ? ' ' + p.section : ''), lists.length > 1 && !listId ? l.name : ''].filter(Boolean).join(' · '))}${p.nameAR ? '' : ' · <span style="color:var(--orange)">no Arabic name</span>'} ${consentBadge(p.consent)}</div></div><span style="color:var(--tint)">${on ? '✓' : 'Add'}</span></button>`; }).join('') || '<div class="hint">Nobody found.</div>';
     $$('#pr .item', box).forEach((b) => (b.onclick = () => { onPick(...rows[+b.dataset.i]); render(); }));
   };
   wireOfflineNote(box);
   $('#pq', box).oninput = render; render();
+}
+
+// ================= media consent =================
+const consentLists = () => db.lists.filter((l) => listKind(l) === 'students' && (l.hasConsent || l.people.some((p) => p.consent)));
+const consentStudents = () => consentLists().flatMap((l) => l.people.map((p) => ({ p, l })));
+function consentStats(rows) {
+  const s = { total: rows.length, public: 0, school: 0, class: 0, none: 0, pending: 0, unknown: 0 };
+  rows.forEach(({ p }) => { s[p.consent || 'unknown']++; });
+  return s;
+}
+const classKey = (p) => `${p.grade || '—'}_${(p.section || '').toUpperCase()}`;
+function consentBar(s) {
+  const seg = (n, c) => (n ? `<span style="flex:${n};background:var(${c})"></span>` : '');
+  return `<div class="cbar">${seg(s.public, '--green')}${seg(s.school + s.class, '--orange')}${seg(s.none, '--red')}${seg(s.pending + s.unknown, '--sep')}</div>`;
+}
+function consentView() {
+  const lists = consentLists();
+  if (!lists.length) return show('Media consent', '#/people', `<div class="hint">No student list with consent yet. Link the student lists from the people feed (v3) in People lists.</div>`);
+  const rows = consentStudents(), all = consentStats(rows);
+  const classes = new Map();
+  rows.forEach((r) => { const k = classKey(r.p); if (!classes.has(k)) classes.set(k, []); classes.get(k).push(r); });
+  const keys = [...classes.keys()].sort((a, b) => gradeSort(a.split('_')[0], b.split('_')[0]) || a.localeCompare(b));
+  const v = show('Media consent', '#/', `
+    ${offlineNote(lists)}
+    <div class="card"><div class="label">All students</div>${consentBar(all)}
+      <div class="hint" style="margin:6px 0 0"><b>${all.public}</b> can appear in public posts · <b>${all.school + all.class}</b> limited · <b>${all.none}</b> declined · <b>${all.pending + all.unknown}</b> no reply</div>
+      <div class="hint" style="margin:4px 0 0">From the consent tracker in Drive, checked ${fmtWhen(Math.min(...lists.map((l) => l.synced || l.updated || 0)))}.</div></div>
+    <div class="seg" id="cf"><button data-v="pending">No reply</button><button data-v="limited">Limited or declined</button><button data-v="all">All classes</button></div>
+    <div class="list" id="cl"></div>
+    <div class="hint">Instagram is public: only students marked “Consent ✓” can be tagged in a post. The app blocks the others.</div>`);
+  let f = 'pending';
+  const render = () => {
+    $$('#cf button', v).forEach((b) => b.classList.toggle('on', b.dataset.v === f));
+    $('#cl', v).innerHTML = keys.map((k) => {
+      const s = consentStats(classes.get(k));
+      const n = f === 'pending' ? s.pending + s.unknown : f === 'limited' ? s.school + s.class + s.none : s.total;
+      if (!n && f !== 'all') return '';
+      const [g, sec] = k.split('_');
+      return `<a class="item" href="#/consent/${encodeURIComponent(k)}"><div class="main"><div class="t">${esc(gradeLabel(g))}${sec ? ' ' + esc(sec) : ''}</div>
+        <div class="s">${s.public}/${s.total} ready${s.pending + s.unknown ? ` · <span style="color:var(--red)">${s.pending + s.unknown} no reply</span>` : ''}${s.school + s.class + s.none ? ` · ${s.school + s.class + s.none} limited/declined` : ''}</div>${consentBar(s)}</div><span class="chev">›</span></a>`;
+    }).join('') || '<div class="hint">Nothing here. ✓</div>';
+  };
+  $$('#cf button', v).forEach((b) => (b.onclick = () => { f = b.dataset.v; render(); }));
+  render(); wireOfflineNote(v);
+}
+function consentClassView(key) {
+  key = decodeURIComponent(key);
+  const [g, sec] = key.split('_');
+  const rows = consentStudents().filter((r) => classKey(r.p) === key)
+    .sort((a, b) => (a.p.nameEN || a.p.nameAR).localeCompare(b.p.nameEN || b.p.nameAR));
+  if (!rows.length) return location.replace('#/consent');
+  const s = consentStats(rows);
+  const order = ['pending', 'unknown', 'none', 'class', 'school', 'public'];
+  const groups = order.map((c) => [c, rows.filter((r) => (r.p.consent || 'unknown') === c)]).filter(([, r]) => r.length);
+  const src = rows[0].l.sourceUrl && isScript(rows[0].l.sourceUrl) ? rows[0].l.sourceUrl : '';
+  const title = `${gradeLabel(g)}${sec ? ' ' + sec : ''}`;
+  const v = show(title, '#/consent', `
+    <div class="card">${consentBar(s)}<div class="hint" style="margin:6px 0 0">${s.public} of ${s.total} can appear in public posts.</div></div>
+    ${s.pending ? `<div class="card"><div class="label">Remind parents who haven’t answered</div>
+      <div class="hint" style="margin:0 0 8px">An email goes from your school account to each family with the form link, in Arabic and English. Parent emails stay in Drive; this phone never sees them.</div>
+      ${src ? `<button class="btn primary" id="remind" style="width:100%">Check who would get a reminder</button><div id="remBox"></div>` : `<div class="hint" style="margin:0">Needs the linked people feed (v3).</div>`}</div>` : ''}
+    ${groups.map(([c, r]) => `<h3>${CONSENT[c].long} (${r.length})</h3><div class="list">${r.map(({ p }) =>
+      `<div class="item"><div class="main"><div class="t">${esc(p.nameEN || p.nameAR)}${p.nameAR && p.nameEN ? ` <span dir="rtl" class="ar">${esc(p.nameAR)}</span>` : ''}</div>
+        <div class="s">${consentBadge(p.consent || 'unknown')}${p.ext ? ' · open to external media' : ''}</div></div></div>`).join('')}</div>`).join('')}`);
+  if (!$('#remind', v)) return;
+  const call = async (send) => {
+    const u = new URL(src); u.searchParams.set('action', 'remind'); u.searchParams.set('grade', g); if (sec) u.searchParams.set('section', sec);
+    if (send) u.searchParams.set('send', '1');
+    u.searchParams.set('_', Date.now());
+    const j = JSON.parse(await fetchJSON(u.href));
+    if (j.error) throw new Error(j.error);
+    return j;
+  };
+  $('#remind', v).onclick = async (e) => {
+    e.target.disabled = true; e.target.textContent = 'Checking…';
+    let j;
+    try { j = await call(false); } catch (err) { e.target.disabled = false; e.target.textContent = 'Check who would get a reminder'; return toast('Could not check: ' + whyFailed(err), 7000); }
+    e.target.hidden = true;
+    $('#remBox', v).innerHTML = `<div class="hint" style="margin:0"><b>${j.families}</b> famil${j.families === 1 ? 'y' : 'ies'} will get an email.
+      ${j.recentlyReminded ? ` ${j.recentlyReminded} already reminded in the last ${j.gapDays} days (skipped).` : ''}
+      ${j.noEmail ? ` <span style="color:var(--orange)">${j.noEmail} have no parent email in the tracker</span>; contact them another way.` : ''}</div>
+      <details class="more" style="margin-top:8px"><summary>See the email</summary><div class="in"><div class="hint" style="margin:0"><b>${esc(j.subject)}</b></div><pre class="mail">${esc(j.body)}</pre></div></details>
+      ${j.families ? `<button class="btn primary" id="send" style="width:100%;margin-top:8px">Send ${j.families} email${j.families === 1 ? '' : 's'}</button>` : ''}`;
+    if ($('#send', v)) $('#send', v).onclick = async (b) => {
+      if (!confirm(`Send the consent reminder to ${j.families} famil${j.families === 1 ? 'y' : 'ies'} in ${title}?`)) return;
+      b.target.disabled = true; b.target.textContent = 'Sending…';
+      try {
+        const r = await call(true);
+        db.consentLog = [...(db.consentLog || []), { at: Date.now(), cls: key, sent: r.sent }].slice(-100); save();
+        $('#remBox', v).innerHTML = `<div class="hint" style="margin:0">Sent ${r.sent} email${r.sent === 1 ? '' : 's'} ✓${r.failed ? ` · <span style="color:var(--red)">${r.failed} not sent: ${esc(r.failReason)}</span>` : ''}. Replies come to your inbox; the list updates when parents submit the form.</div>`;
+      } catch (err) { b.target.disabled = false; b.target.textContent = 'Send'; toast('Not sent: ' + whyFailed(err), 7000); }
+    };
+  };
+  const last = (db.consentLog || []).filter((x) => x.cls === key).pop();
+  if (last) $('#remind', v).insertAdjacentHTML('beforebegin', `<div class="hint" style="margin:0 0 8px">Last reminder from this phone: ${fmtWhen(last.at)} (${last.sent} sent).</div>`);
 }
 
 // ================= carousel =================
@@ -1605,7 +1762,7 @@ function storyView(id, sid) {
   // Who's in this: picked people are added to the event and tagged on this story; for a name card, the first pick is the speaker.
   const inClip = () => {
     const ids = [...new Set([st.speakerId, ...st.people].filter(Boolean))];
-    $('#inClip', v).innerHTML = ids.map((i) => spById(ev, i)).filter(Boolean).map((p) => `<button data-x="${p.id}" class="on">${esc(p.nameEN || p.nameAR || 'Unnamed')}${p.id === st.speakerId ? ' · speaker' : ''} ✕<small>${esc(p.roleEN || '')}</small></button>`).join('')
+    $('#inClip', v).innerHTML = ids.map((i) => spById(ev, i)).filter(Boolean).map((p) => `<button data-x="${p.id}" class="on${p.student && consentOf(p) && consentOf(p) !== 'public' ? ' nocons' : ''}">${esc(p.nameEN || p.nameAR || 'Unnamed')}${p.id === st.speakerId ? ' · speaker' : ''} ✕<small>${esc(p.roleEN || '')}${p.student && consentOf(p) ? ' · ' + CONSENT[consentOf(p)].en : ''}</small></button>`).join('')
       || '<span class="hint" style="margin:0">Nobody picked. Optional for coverage; needed for a speaker.</span>';
     $$('#inClip button', v).forEach((b) => (b.onclick = () => {
       const x = b.dataset.x; st.people = st.people.filter((i) => i !== x); if (st.speakerId === x) st.speakerId = null;
@@ -1636,7 +1793,10 @@ function storyView(id, sid) {
     const showsName = needsSpeaker();
     const opts = ev.speakers.map((s) => `<option value="${s.id}" ${s.id === st.speakerId ? 'selected' : ''}>${esc(s.nameEN || s.nameAR || 'Unnamed')}${s.roleEN ? ' · ' + esc(s.roleEN) : ''}</option>`).join('');
     const check = peopleToCheck(ev, st);
+    const nc = noConsentIn(ev, st);
     $('#people', v).innerHTML = `
+      ${nc.length ? `<div class="verify offline"><div class="label">No consent for public posts</div>${nc.map((p) => `<div class="hint" style="margin:4px 0 0"><b>${esc(p.nameEN || p.nameAR)}</b>: ${CONSENT[consentOf(p)].long}.</div>`).join('')}
+        <div class="hint" style="margin:6px 0 0">Remove them from this piece (✕ above), or film without them. <a href="#/consent">Consent by class</a></div></div>` : ''}
       ${showsName ? `<div class="field"><div class="label">${st.template === 'quote' && st.kind !== 'speaker' ? 'Quote by' : 'Speaker'}</div>
         <select id="spSel"><option value="">Choose…</option>${opts}</select>
         <a href="#/event/${ev.id}/speakers/${st.id}" style="display:block;margin-top:8px;font-size:15px">Add or edit people</a></div>` : ''}

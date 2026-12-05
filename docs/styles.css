@@ -142,3 +142,12 @@ details.more h3 { margin-left: 0; }
 .picker .item.picked { background: var(--tint-bg); }
 .picker .ar { color: var(--text2); font-weight: 400; margin-left: 6px; }
 .verify .fix { margin: -4px 0 10px 32px; }
+
+/* media consent */
+.cons { display: inline-block; font-size: 12px; font-weight: 600; padding: 1px 7px; border-radius: 9px; vertical-align: 1px; }
+.cons.ok { color: var(--green); background: color-mix(in srgb, var(--green) 14%, transparent); }
+.cons.warn { color: var(--orange); background: color-mix(in srgb, var(--orange) 14%, transparent); }
+.cons.bad { color: var(--red); background: color-mix(in srgb, var(--red) 12%, transparent); }
+.cbar { display: flex; height: 6px; border-radius: 3px; overflow: hidden; margin-top: 6px; background: var(--sep); gap: 1px; }
+.chips button.nocons { background: var(--red); border-color: var(--red); }
+pre.mail { white-space: pre-wrap; font: inherit; font-size: 14px; margin: 6px 0 0; color: var(--text2); }
