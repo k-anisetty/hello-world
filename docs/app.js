@@ -34,7 +34,7 @@ const nowHHMM = () => { const d = new Date(); return `${String(d.getHours()).pad
 function newEvent(o = {}) {
   return {
     id: uid('e'), titleEN: '', titleAR: '', kickerEN: 'Live from TBZ', kickerAR: 'مباشر من مدرسة طارق بن زياد',
-    subEN: '', subAR: '', date: '', description: '', lookId: 'tbz-classic',
+    subEN: '', subAR: '', date: '', description: '', lookId: 'tbz-classic', school: '', createdBy: '',
     captionEN: '', captionAR: '', hashtags: '#TBZ #QatarFoundation', speakers: [], stories: [], created: Date.now(), ...o,
   };
 }
@@ -318,7 +318,7 @@ function show(title, parent, html) {
   $('#barTitle').textContent = title;
   parentHash = parent;
   $('#backBtn').disabled = !parent;
-  const v = $('#view'); v.innerHTML = html;
+  const v = $('#view'); v.innerHTML = detourBanner() + html; wireDetour(v);
   window.scrollTo(0, 0);
   return v;
 }
@@ -583,7 +583,8 @@ function detailsView(id) {
   const ev = getEvent(id); if (!ev) return location.replace('#/events');
   const v = show(ev.quick ? 'Defaults' : 'Details & look', ev.quick ? '#/social' : `#/event/${id}`, `
     <div class="field"><div class="label">Event name</div><div class="pair"><input type="text" dir="rtl" data-k="titleAR" placeholder="اسم الفعالية"><input type="text" data-k="titleEN" placeholder="Event name"></div></div>
-    <div class="field"><div class="label">Date</div><input type="date" data-k="date"></div>
+    <div class="field"><div class="label">Date</div><input type="date" data-k="date">
+      ${ev.quick ? '' : `<div class="pair" style="margin-top:8px"><select data-k="school"><option value="">Whole school</option><option>Early Years</option><option>Primary</option><option>Middle</option></select><input type="text" data-k="createdBy" placeholder="Created by (owner)"></div>`}</div>
     <div class="field"><div class="label">Date · place line (shown on covers)</div><div class="pair"><input type="text" dir="rtl" data-k="subAR" placeholder="١٨ ديسمبر · المبنى الابتدائي"><input type="text" data-k="subEN" placeholder="18 December · Primary Campus"></div></div>
     <div class="field"><div class="label">Small line above titles</div><div class="pair"><input type="text" dir="rtl" data-k="kickerAR"><input type="text" data-k="kickerEN"></div></div>
     <h3>Look</h3>
@@ -596,7 +597,7 @@ function detailsView(id) {
     <h3>File</h3>
     <div class="row"><button class="btn" id="export">Export event file</button></div>
     <div class="hint">Saves the plan, speakers and texts (not the photos/videos) as a file you can keep or open on another phone.</div>
-    <a class="btn primary big" href="${ev.quick ? '#/social' : '#/event/' + id}">Done</a>
+    ${detours().at(-1)?.evId === id ? `<button class="btn primary big" id="doneBack">Save and go back to the request</button>` : `<a class="btn primary big" href="${ev.quick ? '#/social' : '#/event/' + id}">Done</a>`}
     <button class="btn danger" id="del" style="margin-top:24px;width:100%">Delete event</button>`);
   bind(v, ev);
   const looks = () => {
@@ -605,6 +606,7 @@ function detailsView(id) {
   };
   looks();
   $('#export', v).onclick = () => exportEvent(ev);
+  if ($('#doneBack', v)) $('#doneBack', v).onclick = () => { if (!ev.titleEN && !ev.titleAR) return toast('Give the event a name first'); finishDetour(); };
   $('#del', v).onclick = () => { if (confirm('Delete this event and its plan from this phone?')) { db.events = db.events.filter((e) => e.id !== id); save(); go('#/events'); } };
 }
 
@@ -672,9 +674,13 @@ function settingsView() {
     <div class="hint">Paste the contents of the Drive file “TBZ PR portal links” to add its links to the hubs. They stay on this phone.</div>
     <textarea id="linksIn" rows="3" placeholder='{"events":[{"name":"…","url":"https://…"}]}'></textarea>
     <button class="btn" id="linksGo">Import links</button>
+    <div class="field" style="margin-top:10px"><div class="label">Master SOW (Google Doc link)</div><input type="url" id="mSow" value="${esc(db.prefs.masters?.sow || '')}">
+      <div class="label" style="margin-top:8px">Master PRF (Google Sheet link)</div><input type="url" id="mPrf" value="${esc(db.prefs.masters?.prf || '')}">
+      <div class="label" style="margin-top:8px">My name (requester on PRFs, signs reminders)</div><input type="text" data-k="myName"></div>
     <div class="field" style="margin-top:10px"><div class="label">Working days between reminders</div><input type="number" min="1" max="10" data-k="nudgeGap"></div>
     <button class="btn danger" id="reset">Clear everything</button>`);
   bind(v, db.prefs);
+  ['#mSow', '#mPrf'].forEach((sel) => ($(sel, v).onchange = () => { db.prefs.masters = { sow: $('#mSow', v).value.trim(), prf: $('#mPrf', v).value.trim() }; save(); }));
   $('#linksGo', v).onclick = () => { try { const n = importLinks($('#linksIn', v).value); toast(n ? `Added ${n} link${n > 1 ? 's' : ''}` : 'No new links in that text'); $('#linksIn', v).value = ''; } catch { toast('That is not a links file'); } };
   $('#fontFiles', v).onchange = async (e) => {
     let n = 0;
@@ -2755,8 +2761,8 @@ function nextNudge(r) {
 function leadTime(r) {
   const a = +String(r.amount || itemsTotal(r)).replace(/[^\d.]/g, '') || 0;
   const days = a <= 50000 ? 25 : a <= 100000 ? 40 : a <= 250000 ? 50 : a <= 500000 ? 75 : null;
-  if (!r.needBy || days == null) return { days, amount: a };
   const buffer = r.route === 'goods' ? 10 : 5;
+  if (!r.needBy || days == null) return { days, buffer, amount: a };
   let d = new Date(r.needBy), k = 0; while (k < days + buffer) { d.setDate(d.getDate() - 1); if (isWorkday(d)) k++; }
   return { days, buffer, amount: a, latest: d.toISOString().slice(0, 10), late: today() > d.toISOString().slice(0, 10) };
 }
@@ -2873,10 +2879,12 @@ function reqView(id) {
   const lt = isProc ? leadTime(r) : null;
   const v = show(T.label, '#/track', `
     <div class="field"><div class="label">What is it?</div><input type="text" data-k="title" placeholder="e.g. National Day printables, Kafu stickers">
-      ${evs.length ? `<div class="label" style="margin-top:8px">For an event (optional)</div><select data-k="eventId"><option value="">Not for an event</option>${evs.map((e) => `<option value="${e.id}">${esc(e.titleEN || e.titleAR || 'Untitled')}${e.date ? ' · ' + esc(e.date) : ''}</option>`).join('')}</select>` : ''}
+      <div class="label" style="margin-top:8px">For an event (optional)</div><select data-k="eventId"><option value="">Not for an event</option>${evs.map((e) => `<option value="${e.id}">${esc(e.titleEN || e.titleAR || 'Untitled')}${e.date ? ' · ' + esc(e.date) : ''}</option>`).join('')}<option value="__new">➕ New event (not in the app yet)…</option></select>
+      <div class="label" style="margin-top:8px">School</div><select data-k="school"><option value="">Both / whole school</option><option>Primary</option><option>Middle</option></select>
       <div class="label" style="margin-top:8px">Needed by</div><input type="date" data-k="needBy">
       <div class="label" style="margin-top:8px">Folder or file in Drive (link)</div><input type="url" data-k="folder" placeholder="https://drive.google.com/…">
       ${r.folder ? `<a class="btn" style="margin-top:6px;display:block;text-align:center" href="${esc(r.folder)}" target="_blank">Open the folder</a>` : ''}</div>
+    ${ctxHtml(r)}
 
     <h3>Where it is</h3>
     <div class="list" id="stages">${T.stages.map((s, i) => `<div class="item" style="${i === r.stage && !r.closed ? 'box-shadow:inset 3px 0 0 var(--tint)' : ''}"><span style="width:22px;text-align:center">${r.closed || i < r.stage ? '✓' : i === r.stage ? '●' : '○'}</span>
@@ -2895,22 +2903,30 @@ function reqView(id) {
     ${isProc ? `<h3>Procurement</h3>
       <div class="card">
         <div class="seg" id="route"><button data-v="goods">Goods</button><button data-v="service">Service</button></div>
-        <div class="seg" id="tender" style="margin-top:8px"><button data-v="competitive">Competitive quotes</button><button data-v="single">Single source</button></div>
+        <div class="seg" id="tender" style="margin-top:8px"><button data-v="competitive">Limited / open (quotes)</button><button data-v="single">Single source</button></div>
         ${lt?.days ? `<div class="${lt.late ? 'verify offline' : 'verify'}" style="margin-top:10px"><div class="label">PUE lead time: ${lt.days} working days + ${lt.buffer} for delivery</div><div class="hint" style="margin:4px 0 0">${r.needBy ? `To have it by ${esc(r.needBy)}, the signed PRF should reach PUE Procurement by <b>${esc(lt.latest)}</b>.${lt.late ? ' That date has passed: talk to the coordinator before raising it.' : ''}` : 'Add the needed-by date to see the latest submission date.'}</div></div>` : ''}
         <div class="pair" style="margin-top:8px"><input type="text" data-k="mr" placeholder="MR number"><input type="text" data-k="po" placeholder="PO number"></div>
-        <input type="text" data-k="vendor" placeholder="Supplier (if known)" style="margin-top:6px" list="suppliers"><datalist id="suppliers">${(db.entities?.rows || []).filter((e) => /supplier|vendor|print|service/i.test(e.category || '')).map((e) => `<option value="${esc(e.name)}">`).join('')}</datalist>
+        <input type="text" data-k="vendor" placeholder="Supplier (if known)" style="margin-top:6px" list="suppliers"><a href="#" id="newSup" style="font-size:15px">+ New supplier in the register</a><datalist id="suppliers">${(db.entities?.rows || []).filter((e) => /supplier|vendor|print|service/i.test(e.category || '')).map((e) => `<option value="${esc(e.name)}">`).join('')}</datalist>
         <div class="label" style="margin-top:10px">Items (as on the PRF)</div>
         <div id="items"></div><button class="btn" id="addItem" style="width:100%">+ Item</button>
         <div class="hint" id="total" style="margin:6px 0 0"></div>
-        <div class="row" style="margin-top:8px"><button class="btn" id="prfCopy">Copy PRF lines</button><button class="btn" id="sow">SOW with ChatGPT</button></div>
-      </div>` : ''}
+      </div>${sowHtml(r)}` : ''}
 
     ${T.docs.length ? `<h3>Documents</h3><div class="list" id="docs">${T.docs.map((d) => { const x = r.docs[d] || {}; return `<div class="item"><label class="check" style="margin:0;flex:1"><input type="checkbox" data-d="${esc(d)}" ${x.done ? 'checked' : ''}> ${esc(d)}</label>${x.url ? `<a href="${esc(x.url)}" target="_blank">Open</a>` : ''}<button class="btn" data-du="${esc(d)}" style="padding:4px 10px">Link</button></div>`; }).join('')}</div>` : ''}
 
     <div class="field"><div class="label">Notes</div><textarea rows="3" data-k="notes" placeholder="Decisions, changes, phone calls…"></textarea></div>
     <h3>Log</h3><div class="hint">${[...r.log].reverse().slice(0, 20).map((l) => `${fmtDay(l.at)} · ${esc(l.text)}`).join('<br>') || 'Nothing yet.'}</div>
     <button class="btn danger" id="del" style="width:100%;margin-top:18px">Delete</button>`);
-  bind(v, r, (k) => { if (['needBy', 'eventId'].includes(k)) route(); });
+  bind(v, r, (k) => {
+    if (k === 'eventId' && r.eventId === '__new') {
+      const ev = newEvent({ school: r.school || '', createdBy: db.prefs.myName || '', titleEN: r.title || '' }); db.events.push(ev); r.eventId = ev.id; save();
+      return detour(`#/event/${ev.id}/details`, { kind: 'event', reqId: r.id, evId: ev.id, back: '#/req/' + r.id, label: `${T.label}: ${r.title || 'request'}` });
+    }
+    if (k === 'eventId') { const ev = getEvent(r.eventId); if (ev?.school && !r.school) r.school = ev.school; save(); }
+    if (['needBy', 'eventId'].includes(k)) route();
+  });
+  wireCtx(v, r);
+  if ($('#newSup', v)) $('#newSup', v).onclick = (e) => { e.preventDefault(); const en = { id: uid('new'), name: r.vendor || '', status: 'Not contacted', category: 'Supplier' }; (db.entities.rows ||= []).push(en); save(); detour('#/entity/' + en.id, { kind: 'supplier', reqId: r.id, entId: en.id, back: '#/req/' + r.id, label: `${T.label}: ${r.title || 'request'}` }); };
   $('#next', v).onclick = () => { if (r.closed) { r.closed = 0; reqLog(r, 'Reopened'); save(); } else { const wasStock = reqStage(r)[0] === 'stock'; moveStage(r, 1); if (wasStock && r.items.length && confirm('Add these items to Stock?')) addToStock(r); } route(); };
   $('#back', v).onclick = () => { moveStage(r, -1); route(); };
   if ($('#waitCard', v)) {
@@ -2922,7 +2938,7 @@ function reqView(id) {
   }
   if (isProc) {
     const seg = (sel, key) => $$(sel + ' button', v).forEach((b) => { b.classList.toggle('on', b.dataset.v === r[key]); b.onclick = () => { r[key] = b.dataset.v; save(); route(); }; });
-    seg('#route', 'route'); seg('#tender', 'tender');
+    seg('#route', 'route'); seg('#tender', 'tender'); wireSow(v, r);
     const items = () => {
       $('#items', v).innerHTML = r.items.map((x, i) => `<div class="pair" data-i="${i}" style="margin-bottom:6px"><input type="text" data-x="desc" placeholder="Description / specification" value="${esc(x.desc)}"><input type="number" data-x="qty" placeholder="Qty" value="${esc(x.qty)}"><input type="text" data-x="uom" placeholder="Unit (pcs, set…)" value="${esc(x.uom)}"><input type="number" data-x="price" placeholder="Unit price QAR" value="${esc(x.price)}"></div>`).join('');
       $$('#items [data-x]', v).forEach((inp) => (inp.oninput = () => { r.items[+inp.closest('[data-i]').dataset.i][inp.dataset.x] = inp.value; save(); total(); }));
@@ -2931,16 +2947,9 @@ function reqView(id) {
     const total = () => { const t = itemsTotal(r); $('#total', v).textContent = t ? `Estimated total: QAR ${t.toLocaleString()}` : ''; if (t) r.amount = String(t); };
     $('#addItem', v).onclick = () => { r.items.push({ desc: '', qty: '', uom: '', price: '' }); save(); items(); };
     $('#prfCopy', v).onclick = async () => {
-      const lines = r.items.map((x, i) => [i + 1, x.desc, x.qty, x.uom, 'QAR', x.price, (+x.qty || 0) * (+x.price || 0)].join('\t')).join('\n');
-      toast((await copyText(`Need by: ${r.needBy}\nTender method: ${r.tender === 'single' ? 'Single source' : 'Competitive'}\nType: ${r.route === 'goods' ? 'Goods' : 'Service'}\n\n${lines}\n\nEstimated total: ${itemsTotal(r)}`)) ? 'PRF lines copied: paste into the PRF sheet' : 'Could not copy');
+      const lines = r.items.filter((x) => x.desc).map((x) => [x.desc.replace(/\s+/g, ' '), x.qty, x.uom, 'QAR', x.price].join('\t')).join('\n');
+      toast((await copyText(lines)) ? 'Item lines copied: in the PRF, tap cell C15 (first item description) and paste' : 'Could not copy', 5000);
     };
-    $('#sow', v).onclick = () => openAI(`Write a short Scope of Work (SOW) for a Qatar Foundation Pre-University Education procurement request from Tariq Bin Ziad School. Use clear headings: Background, Objective, Scope and deliverables (numbered, measurable), Specifications, Quantities, Timeline and delivery (needed by ${r.needBy || 'TBC'}; delivery to the QF Warehouse if goods), Acceptance criteria (how the school confirms completion: ${r.route === 'service' ? 'Work Completion Certificate' : 'delivery note and inspection'}), Branding (school logo use must be approved by PR before production), and Contact (through PUE Procurement only). Keep it to one page, formal English.${r.tender === 'single' ? ' Also draft a 3-sentence single-source justification.' : ''}
-
-Request: ${r.title}
-Type: ${r.route}
-Items:
-${r.items.map((x) => `- ${x.desc} × ${x.qty} ${x.uom}`).join('\n') || '- (describe)'}
-Notes: ${r.notes || '-'}`, 'chatgpt');
     items();
   }
   $$('[data-d]', v).forEach((c) => (c.onchange = () => { (r.docs[c.dataset.d] ||= {}).done = c.checked; if (c.checked) reqLog(r, c.dataset.d + ' ✓'); save(); }));
@@ -3151,6 +3160,7 @@ function hubView(key, sub) {
 // Paste a JSON of links (from the Drive file "TBZ PR portal links") into Settings.
 function importLinks(text) {
   const o = parseAnswer(text); let n = 0;
+  if (o.masters && typeof o.masters === 'object') { db.prefs.masters = { ...(db.prefs.masters || {}), ...o.masters }; n++; }
   for (const [k, arr] of Object.entries(o)) if (Array.isArray(arr)) { const L = (db.prefs.links[k] ||= []); for (const l of arr) if (l.url && !L.some((x) => x.url === l.url)) { L.push({ name: l.name || 'Link', url: l.url }); n++; } }
   save(); return n;
 }
@@ -3241,6 +3251,223 @@ function tplView(id) {
   $('#img', v).onchange = async (e) => { const f = e.target.files[0]; if (!f) return; await sigPut('tpl:' + t.id, f); CERT_ASSETS.tpls?.delete(t.id); t.hasImg = true; save(); route(); };
   $('#del', v).onclick = async () => { if (!confirm('Remove this design from the app?')) return; await sigPut('tpl:' + t.id, null); db.prefs.certTemplates = db.prefs.certTemplates.filter((x) => x !== t); save(); go('#/certs'); };
   draw();
+}
+
+// ---------- detours: start something new from inside a request, then come back ----------
+// e.g. a purchase for an event that isn't in the app yet: create the event, fill it in, and return to the request.
+// The trail is kept for this browsing session only.
+const DETOUR = 'tbzDetour';
+const detours = () => { try { return JSON.parse(sessionStorage.getItem(DETOUR) || '[]'); } catch { return []; } };
+const setDetours = (a) => sessionStorage.setItem(DETOUR, JSON.stringify(a.slice(-5)));
+function detour(to, entry) { setDetours([...detours(), entry]); go(to); }
+function finishDetour() {
+  const a = detours(); const d = a.pop(); setDetours(a); if (!d) return;
+  const r = d.reqId && reqById(d.reqId);
+  if (r && d.kind === 'supplier') { const e = entById(d.entId); if (e?.name) { r.vendor = e.name; r.vendorId = e.id; reqLog(r, 'Supplier added: ' + e.name); } }
+  if (r && d.kind === 'event') { const ev = getEvent(d.evId); if (ev) { r.eventId = ev.id; if (!r.school && ev.school) r.school = ev.school; reqLog(r, 'Linked to new event: ' + (ev.titleEN || ev.titleAR || 'event')); } }
+  save(); go(d.back);
+}
+function detourBanner() {
+  const d = detours().at(-1); if (!d || location.hash === d.back) return '';
+  return `<div class="verify" id="detour" style="display:flex;gap:8px;align-items:center"><div style="flex:1"><div class="label">Started from ${esc(d.label)}</div><div class="hint" style="margin:2px 0 0">Fill this in, then go back. It will be linked.</div></div>
+    <button class="btn primary" id="detourBack" style="padding:8px 12px">Back to it ›</button><button class="btn" id="detourX" style="padding:8px 10px" aria-label="Forget">✕</button></div>`;
+}
+function wireDetour(v) {
+  if ($('#detourBack', v)) $('#detourBack', v).onclick = finishDetour;
+  if ($('#detourX', v)) $('#detourX', v).onclick = () => { const a = detours(); a.pop(); setDetours(a); $('#detour', v).remove(); };
+}
+
+// ---------- reading files on the phone: Word, Excel, text, email ----------
+async function unzipEntries(buf, want) {
+  const u8 = new Uint8Array(buf), dv = new DataView(buf); let e = u8.length - 22;
+  while (e >= 0 && dv.getUint32(e, true) !== 0x06054b50) e--;
+  if (e < 0) throw new Error('Not a Word or Excel file');
+  let p = dv.getUint32(e + 16, true); const n = dv.getUint16(e + 10, true), out = {};
+  for (let i = 0; i < n; i++) {
+    const method = dv.getUint16(p + 10, true), size = dv.getUint32(p + 20, true), nl = dv.getUint16(p + 28, true), xl = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true), lo = dv.getUint32(p + 42, true);
+    const name = new TextDecoder().decode(u8.subarray(p + 46, p + 46 + nl)); p += 46 + nl + xl + cl;
+    if (!want(name)) continue;
+    const start = lo + 30 + dv.getUint16(lo + 26, true) + dv.getUint16(lo + 28, true), data = u8.subarray(start, start + size);
+    out[name] = method === 0 ? data : new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+  }
+  return out;
+}
+const xmlText = (x) => x.replace(/<\/w:p>\s*(?=<\/w:tc>)/g, '').replace(/<\/w:tc>\s*<\/w:tr>/g, '</w:tr>').replace(/<\/w:tr>/g, '\n').replace(/<w:tab\/>/g, '\t').replace(/<\/w:p>/g, '\n').replace(/<w:br\/>/g, '\n').replace(/<\/w:tc>/g, ' | ').replace(/<[^>]+>/g, '')
+  .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+async function fileText(f) {
+  const n = f.name.toLowerCase();
+  if (n.endsWith('.docx')) { const z = await unzipEntries(await f.arrayBuffer(), (x) => x === 'word/document.xml'); return xmlText(new TextDecoder().decode(z['word/document.xml'] || new Uint8Array())); }
+  if (/\.(xlsx|xls|csv)$/.test(n) && !n.endsWith('.csv')) { const X = await loadXLSX(); const wb = X.read(await f.arrayBuffer()); return wb.SheetNames.slice(0, 3).map((s) => `[${s}]\n` + X.utils.sheet_to_csv(wb.Sheets[s], { blankrows: false }).split('\n').slice(0, 120).join('\n')).join('\n\n'); }
+  if (/\.(txt|csv|md|eml|json|html?)$/.test(n) || f.type.startsWith('text/')) { let t = await f.text(); if (n.endsWith('.eml')) t = t.split(/\r?\n\r?\n/).slice(1).join('\n\n'); if (/\.html?$/.test(n)) t = t.replace(/<[^>]+>/g, ' '); return t.trim(); }
+  if (n.endsWith('.pdf')) throw new Error('For a PDF: open it, select the text, copy, and paste it here');
+  if (n.endsWith('.doc')) throw new Error('Old .doc files: open in Word or Google Docs and save as .docx, or copy the text and paste it');
+  throw new Error('This kind of file cannot be read here: copy the text and paste it');
+}
+
+// ---------- context: what you know about a request, from anywhere ----------
+// Kept items stay on this phone with the request. Only what you keep is used to fill the request.
+const CTX_MAX = 4000;
+const ctxIcon = { paste: '📋', file: '📄', mail: '✉️', drive: '🗂' };
+function ctxHtml(r) {
+  const k = r.context ||= [];
+  return `<details class="more" id="ctxBox" ${k.length ? '' : 'open'}><summary>Information for this request (${k.length})</summary><div class="in">
+    <div class="hint" style="margin-top:0">Bring in emails, quotes, old PRFs or SOWs, notes. Keep what's relevant, then let ChatGPT fill the request. Stays on this phone.</div>
+    <div class="list" id="ctxList">${k.map((c, i) => `<div class="item"><span>${ctxIcon[c.src] || '•'}</span><div class="main"><div class="t">${esc(c.title)}</div><div class="s">${esc([c.who, c.date, (c.text || '').length + ' characters'].filter(Boolean).join(' · '))}</div></div>${c.url ? `<a href="${esc(c.url)}" target="_blank">Open</a>` : ''}<button class="btn" data-cx="${i}" style="padding:4px 10px">✕</button></div>`).join('') || '<div class="hint">Nothing yet.</div>'}</div>
+    <div class="row" style="margin-top:8px"><button class="btn" id="ctxPasteBtn">Paste text</button><label class="btn">From a file<input type="file" id="ctxFile" accept=".docx,.xlsx,.xls,.csv,.txt,.eml,.md,.pdf,.doc" multiple hidden></label><button class="btn" id="ctxSearchBtn">Search email &amp; Drive</button></div>
+    <div id="ctxPaste" hidden><textarea id="ctxPasteT" rows="5" placeholder="Paste an email, WhatsApp message, quote or notes"></textarea><button class="btn" id="ctxPasteGo" style="width:100%;margin-top:6px">Keep this</button></div>
+    <div id="ctxSearch" hidden><div class="pair"><input type="text" id="ctxQ" value="${esc(r.title || '')}" placeholder="What to look for"><select id="ctxWhere"><option value="mail,drive">Email and Drive</option><option value="mail">Email only</option><option value="drive">Drive only</option></select></div>
+      <button class="btn" id="ctxGo" style="width:100%;margin-top:6px">Search</button><div id="ctxRes"></div></div>
+    <h3 style="margin-top:14px">Fill the request</h3>
+    <div class="hint" style="margin-top:0">ChatGPT sees the request and what you kept above. Remove personal details you don't want to share first.</div>
+    <button class="btn primary" id="ctxFill" style="width:100%">Copy prompt &amp; open ChatGPT</button>
+    <textarea id="ctxAns" rows="3" placeholder="Paste ChatGPT's answer here" style="margin-top:8px"></textarea><button class="btn" id="ctxReview" style="width:100%;margin-top:6px">Review the answer</button>
+    <div id="ctxProp"></div></div></details>`;
+}
+function ctxKeep(r, c) { (r.context ||= []).push({ id: uid('x'), at: Date.now(), ...c, text: String(c.text || '').slice(0, CTX_MAX) }); reqLog(r, 'Kept: ' + c.title); save(); }
+const sowOf = (r) => (r.sow ||= { objective: '', scope: '', milestones: '', timeframe: '' });
+function fillPrompt(r) {
+  const T = reqType(r), ev = r.eventId ? getEvent(r.eventId) : null, proc = r.type === 'procurement', s = sowOf(r);
+  const cur = { title: r.title, needBy: r.needBy, notes: r.notes, ...(proc ? { route: r.route, tender: r.tender, vendor: r.vendor, items: r.items, objective: s.objective, scope: s.scope, milestones: s.milestones, timeframe: s.timeframe } : {}) };
+  const ctx = (r.context || []).map((c, i) => `--- Source ${i + 1}: ${c.title}${c.who ? ' (from ' + c.who + ')' : ''}${c.date ? ', ' + c.date : ''}\n${c.text}`).join('\n\n').slice(0, 14000);
+  return `You help the PR coordinator of Tariq Bin Ziad School (Qatar Foundation, Pre-University Education) prepare a "${T.label}" request.
+Use ONLY the sources below and the current request. Do not invent prices, quantities, dates or names; leave a field empty if the sources don't say. Today is ${today()}.${ev ? `\nEvent: ${ev.titleEN || ev.titleAR}${ev.date ? ' on ' + ev.date : ''}${ev.school ? ', ' + ev.school : ''}.` : ''}
+${proc ? `This is a QF PUE procurement. The Scope of Work (SOW) has: Objective (what the request is for, 1–3 points), Scope of services (what the bidder must do, one point per line, measurable), Deliverables (the item lines: description, quantity, unit), and Timeline (milestones with dates). Item descriptions should be specific enough for suppliers to quote (size, material, finish, language, delivery).
+route is "goods" or "service"; tender is "competitive" (limited/open quotes) or "single" (single source, needs a justification).` : ''}
+
+Answer ONLY with JSON in this shape (omit what you can't fill):
+{"title":"","needBy":"YYYY-MM-DD","notes":""${proc ? ',"route":"goods|service","tender":"competitive|single","vendor":"","items":[{"desc":"","qty":"","uom":"","price":""}],"objective":["…"],"scope":["…"],"milestones":[{"what":"","when":""}],"timeframe":"e.g. by 10 December 2026","singleSource":"justification if single source"' : ''}}
+
+Current request:
+${JSON.stringify(cur, null, 1)}
+
+Sources:
+${ctx || '(none)'}`;
+}
+// What ChatGPT proposes, field by field; you tick what to apply.
+function ctxProposal(r, o) {
+  const s = sowOf(r), lines = (x) => (Array.isArray(x) ? x.map((y) => String(y).trim()).filter(Boolean).join('\n') : String(x || '').trim());
+  const P = [];
+  const add = (k, label, now, next, apply) => { if (next == null || next === '' || lines(next) === lines(now)) return; P.push({ k, label, now: lines(now), next: lines(next), apply }); };
+  add('title', 'Title', r.title, o.title, (x) => (r.title = x));
+  if (/^\d{4}-\d\d-\d\d$/.test(o.needBy || '')) add('needBy', 'Needed by', r.needBy, o.needBy, (x) => (r.needBy = x));
+  add('notes', 'Notes (added)', '', o.notes, (x) => (r.notes = [r.notes, x].filter(Boolean).join('\n')));
+  if (r.type === 'procurement') {
+    if (['goods', 'service'].includes(o.route)) add('route', 'Goods or service', r.route, o.route, (x) => (r.route = x));
+    if (['competitive', 'single'].includes(o.tender)) add('tender', 'Tender method', r.tender, o.tender, (x) => (r.tender = x));
+    add('vendor', 'Supplier', r.vendor, o.vendor, (x) => (r.vendor = x));
+    if (Array.isArray(o.items) && o.items.length) add('items', 'Items', r.items.map(itemLine), o.items.map(itemLine), () => { r.items = o.items.map((x) => ({ desc: String(x.desc || ''), qty: String(x.qty ?? ''), uom: String(x.uom || ''), price: String(x.price ?? '') })); });
+    add('objective', 'SOW: objective', s.objective, o.objective, (x) => (s.objective = x));
+    add('scope', 'SOW: scope of services', s.scope, o.scope, (x) => (s.scope = x));
+    if (Array.isArray(o.milestones)) add('milestones', 'SOW: timeline', s.milestones, o.milestones.map((m) => `${m.what || ''} | ${m.when || ''}`), (x) => (s.milestones = x));
+    add('timeframe', 'SOW: completed…', s.timeframe, o.timeframe, (x) => (s.timeframe = x));
+    add('singleSource', 'Single-source justification (added to notes)', '', o.singleSource, (x) => (r.notes = [r.notes, 'Single-source justification: ' + x].filter(Boolean).join('\n')));
+  }
+  return P;
+}
+const itemLine = (x) => [x.desc, x.qty && `× ${x.qty}`, x.uom, x.price && `@ ${x.price} QAR`].filter(Boolean).join(' ');
+function wireCtx(v, r) {
+  const k = r.context ||= [];
+  $$('[data-cx]', v).forEach((b) => (b.onclick = () => { k.splice(+b.dataset.cx, 1); save(); route(); }));
+  $('#ctxPasteBtn', v).onclick = () => { $('#ctxPaste', v).hidden = false; $('#ctxSearch', v).hidden = true; $('#ctxPasteT', v).focus(); };
+  $('#ctxPasteGo', v).onclick = () => { const t = $('#ctxPasteT', v).value.trim(); if (!t) return; ctxKeep(r, { src: 'paste', title: t.split('\n')[0].slice(0, 70), date: today(), text: t }); route(); };
+  $('#ctxFile', v).onchange = async (e) => {
+    let n = 0;
+    for (const f of e.target.files) { try { const t = await fileText(f); if (!t) throw new Error('No text found in ' + f.name); ctxKeep(r, { src: 'file', title: f.name, date: today(), text: t }); n++; } catch (err) { toast(err.message, 6000); } }
+    if (n) route();
+  };
+  $('#ctxSearchBtn', v).onclick = () => { $('#ctxSearch', v).hidden = false; $('#ctxPaste', v).hidden = true; };
+  $('#ctxGo', v).onclick = async () => {
+    const box = $('#ctxRes', v); box.innerHTML = '<div class="hint">Searching…</div>';
+    try {
+      const j = await feedGet({ action: 'search', q: $('#ctxQ', v).value.trim(), where: $('#ctxWhere', v).value });
+      if (!Array.isArray(j.results)) throw new Error('The people feed needs the v5 update for search (see the setup doc).');
+      const res = j.results;
+      box.innerHTML = res.length ? `<div class="hint">Tick what's relevant.</div><div class="list">${res.map((x, i) => `<label class="item" style="align-items:flex-start"><input type="checkbox" data-ri="${i}" style="margin-top:4px">
+          <div class="main"><div class="t">${ctxIcon[x.src]} ${esc(x.title)}</div><div class="s">${esc([x.who, x.date, x.type].filter(Boolean).join(' · '))}</div><div class="s" style="white-space:pre-wrap;max-height:7.5em;overflow:hidden">${esc((x.text || 'No text preview (open it to read).').slice(0, 400))}</div></div></label>`).join('')}</div>
+          <button class="btn primary" id="ctxKeepSel" style="width:100%;margin-top:6px">Keep the ticked ones</button>` : '<div class="hint">Nothing found. Try fewer or other words.</div>';
+      if ($('#ctxKeepSel', v)) $('#ctxKeepSel', v).onclick = () => { const sel = $$('[data-ri]:checked', v).map((c) => res[+c.dataset.ri]); if (!sel.length) return toast('Tick at least one'); sel.forEach((x) => ctxKeep(r, x)); route(); };
+    } catch (err) { box.innerHTML = `<div class="hint">${esc(err.message)}</div>`; }
+  };
+  $('#ctxFill', v).onclick = () => openAI(fillPrompt(r), 'chatgpt');
+  $('#ctxReview', v).onclick = () => {
+    let o; try { o = parseAnswer($('#ctxAns', v).value); } catch (e) { return toast(e.message, 5000); }
+    const P = ctxProposal(r, o), box = $('#ctxProp', v);
+    if (!P.length) { box.innerHTML = '<div class="hint">Nothing new in that answer.</div>'; return; }
+    box.innerHTML = `<div class="hint">Tick what to use.</div><div class="list">${P.map((p, i) => `<label class="item" style="align-items:flex-start"><input type="checkbox" data-pi="${i}" ${p.now && !['route', 'tender', 'needBy'].includes(p.k) ? '' : 'checked'} style="margin-top:4px">
+      <div class="main"><div class="t">${esc(p.label)}</div>${p.now ? `<div class="s" style="text-decoration:line-through;white-space:pre-wrap">${esc(p.now.slice(0, 300))}</div>` : ''}<div class="s" style="white-space:pre-wrap;color:var(--text)">${esc(p.next.slice(0, 900))}</div></div></label>`).join('')}</div>
+      <button class="btn primary" id="ctxApply" style="width:100%;margin-top:6px">Use the ticked ones</button>`;
+    $('#ctxApply', v).onclick = () => { const sel = $$('[data-pi]:checked', v).map((c) => P[+c.dataset.pi]); sel.forEach((p) => p.apply(p.next)); reqLog(r, 'Filled from ChatGPT: ' + sel.map((p) => p.label).join(', ')); save(); toast(`Updated ${sel.length} field${sel.length === 1 ? '' : 's'}`); route(); };
+  };
+}
+
+// ---------- SOW and PRF from the master templates ----------
+// Masters live in Drive ("0 Procurement Template"); their links are kept on this phone (Settings or the links file).
+const SOW_CLAUSES = [
+  ['Approval before printing', 'Prepare print-ready layouts from the content, logos and photographs supplied by TBZ. Nothing is printed or produced before TBZ approves the final layout in writing.'],
+  ['Site visit & measuring', 'Visit the school to measure the areas before submitting the final price. Sizes are confirmed with TBZ before approval.'],
+  ['Delivery, installation, removal', 'Delivery and installation of the required items, removal after the event, and clean-up of all areas.'],
+  ['Permit to work', 'Any work at height, drilling, screwing or fixing requires a permit to work, requested through TBZ before starting. School access and any security approval are arranged through TBZ.'],
+  ['Purchase vs rental', 'Items listed as purchase remain TBZ property after the event; items listed as rental are collected by the bidder.'],
+  ['Goods to QF Warehouse', 'Goods are delivered to the QF Warehouse with a delivery note, unless TBZ agrees in writing to delivery at the school.'],
+  ['Brand use', 'School and QF logos and brand elements are used only as supplied by TBZ and approved by the TBZ PR team.'],
+  ['Review before final', 'Drafts, rough cuts and visual directions are submitted to TBZ for review and approval before finalisation.'],
+  ['Arabic and English', 'All text and captions are provided in Arabic and English and checked by TBZ before use.'],
+  ['Fact-checking', 'All content is fact-checked, particularly any historical information, and corrected before final delivery.'],
+  ['No AI on students', "Safeguarding compliance: no student's face or video footage shall be used in or processed by any AI tool or AI-generated or AI-altered content."],
+  ['Focal point', 'A designated communication focal point responds to the school in a timely manner (approvals, clarifications, access and scheduling) to avoid delays.'],
+  ['Source files', 'Final files and editable source files are handed over to TBZ on completion.'],
+];
+const schoolCode = (s) => (/middle/i.test(s || '') ? 'TBZM' : /primary|early/i.test(s || '') ? 'TBZP' : 'TBZ');
+const docName = (kind, r) => `${kind}_${schoolCode(r.school)}_${(r.title || 'Request').replace(/[\\/:*?"<>|]+/g, ' ').trim()}`;
+const longDate = (iso) => (iso ? new Date(iso + 'T12:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : '');
+const sowLines = (t) => String(t || '').split('\n').map((x) => x.replace(/^\s*[-•\d.)]+\s*/, '').trim()).filter(Boolean);
+function sowData(r) {
+  const s = sowOf(r), ev = r.eventId ? getEvent(r.eventId) : null;
+  return { title: `${schoolCode(r.school)} – ${r.title || ev?.titleEN || ''}`.trim(), objective: sowLines(s.objective), scope: sowLines(s.scope), timeframe: s.timeframe || (r.needBy ? 'by ' + longDate(r.needBy) : ''),
+    deliverables: r.items.filter((x) => x.desc).map((x) => ({ desc: x.desc, qty: x.qty, uom: x.uom })), milestones: sowLines(s.milestones).map((l) => { const [what, when] = l.split('|'); return { what: (what || '').trim(), when: (when || '').trim() }; }) };
+}
+function sowText(r) {
+  const d = sowData(r);
+  return `SCOPE OF WORK (SOW)\n${d.title}\n\nARTICLE 2 – OBJECTIVE\nThe main purpose of this request is to:\n${d.objective.map((x) => '• ' + x).join('\n')}\n\nARTICLE 3 – SCOPE OF SERVICES\nThe bidder will be responsible for delivering the following:\n${d.scope.map((x) => '• ' + x).join('\n')}\n\nARTICLE 4 – DELIVERABLES\nSN\tDESCRIPTION\tQTY\tUOM\n${d.deliverables.map((x, i) => `${i + 1}.\t${x.desc}\t${x.qty}\t${x.uom}`).join('\n')}\n\nARTICLE 5 – TIMELINE\nThe project is expected to be completed ${d.timeframe}, with key milestones as follows:\n${d.milestones.map((m) => `${m.what}\t${m.when}`).join('\n')}`;
+}
+const masterCopy = (u) => (u ? u.replace(/\/(edit|view)[^/]*$/, '').replace(/\/$/, '') + '/copy' : '');
+function sowHtml(r) {
+  const M = db.prefs.masters || {};
+  return `<h3>Scope of Work &amp; PRF</h3><div class="card">
+    <div class="label">Objective: what it's for (one point per line)</div><textarea rows="3" data-s="objective" placeholder="Celebrate Qatar National Day with…"></textarea>
+    <div class="label" style="margin-top:8px">Scope of services: what the supplier must do (one per line)</div><textarea rows="5" data-s="scope"></textarea>
+    <div class="chips" id="clauses" style="margin-top:6px">${SOW_CLAUSES.map(([n], i) => `<button data-cl="${i}">+ ${esc(n)}</button>`).join('')}</div>
+    <div class="hint" style="margin:6px 0 0">Deliverables come from the items above.</div>
+    <div class="label" style="margin-top:8px">Completed…</div><input type="text" data-s="timeframe" placeholder="${esc(r.needBy ? 'by ' + longDate(r.needBy) : 'by 10 December 2026')}">
+    <div class="label" style="margin-top:8px">Milestones (one per line: what | when)</div><textarea rows="3" data-s="milestones" placeholder="Artwork approved | 1 December 2026&#10;Delivery | 7 December 2026"></textarea>
+    <div class="row" style="margin-top:10px"><button class="btn primary" id="mkSow">Create SOW in Drive</button><button class="btn primary" id="mkPrf">Create PRF in Drive</button></div>
+    <div class="hint" id="mkMsg" style="margin:6px 0 0">Copies the master templates into the request's folder and fills them in (needs the people feed v5).</div>
+    <div class="row" style="margin-top:6px"><button class="btn" id="cpSow">Copy SOW text</button><button class="btn" id="prfCopy">Copy PRF lines</button></div>
+    <div class="row">${M.sow ? `<a class="btn" href="${esc(masterCopy(M.sow))}" target="_blank">Copy master SOW</a>` : ''}${M.prf ? `<a class="btn" href="${esc(masterCopy(M.prf))}" target="_blank">Copy master PRF</a>` : ''}</div>
+    ${M.sow || M.prf ? '' : '<div class="hint" style="margin:6px 0 0">Add the master template links in Settings to open them from here.</div>'}</div>`;
+}
+function wireSow(v, r) {
+  const s = sowOf(r);
+  $$('[data-s]', v).forEach((el) => { el.value = s[el.dataset.s] || ''; el.oninput = () => { s[el.dataset.s] = el.value; save(); }; });
+  $$('[data-cl]', v).forEach((b) => (b.onclick = () => { const t = SOW_CLAUSES[+b.dataset.cl][1]; if (sowLines(s.scope).includes(t)) return toast('Already in'); s.scope = [s.scope.trim(), t].filter(Boolean).join('\n'); save(); $('[data-s=scope]', v).value = s.scope; }));
+  $('#cpSow', v).onclick = async () => toast((await copyText(sowText(r))) ? 'SOW text copied: paste into a copy of the master SOW' : 'Could not copy');
+  const make = async (kind) => {
+    const msg = $('#mkMsg', v), name = docName(kind.toUpperCase(), r);
+    if (!r.title) return toast('Add what it is first');
+    if (kind === 'prf' && !r.items.some((x) => x.desc)) return toast('Add the items first');
+    msg.textContent = `Creating ${name}…`;
+    try {
+      const d = kind === 'sow' ? sowData(r) : { requester: db.prefs.myName || '', mr: r.mr, needBy: longDate(r.needBy), tender: r.tender, route: r.route, items: r.items.filter((x) => x.desc) };
+      const j = await feedPost({ action: 'makeDoc', kind, name, title: r.title, folder: r.folder, d });
+      if (!r.folder && j.folder) r.folder = j.folder;
+      const key = kind === 'sow' ? 'Scope of Work (SOW)' : 'PRF'; (r.docs[key] ||= {}).url = j.url;
+      reqLog(r, `${kind.toUpperCase()} created from the master`); save();
+      msg.innerHTML = `Created. <a href="${esc(j.url)}" target="_blank">Open ${esc(name)}</a>${j.warn ? ' · ' + esc(j.warn) : ''}`;
+      window.open(j.url, '_blank');
+    } catch (e) { msg.textContent = /Unknown action/.test(e.message) ? 'The people feed needs the v5 update for this (see the setup doc). Use "Copy SOW text" meanwhile.' : 'Could not create it: ' + e.message; }
+  };
+  $('#mkSow', v).onclick = () => make('sow');
+  $('#mkPrf', v).onclick = () => make('prf');
 }
 
 // ================= boot =================

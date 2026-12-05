@@ -192,3 +192,14 @@ The existing designs (Kafu, Quran, Math Day, Appreciation, QF generic) are kept 
 - Sliders place the name, class line, reason, date and signature.
 - A campaign picks either the standard design or one of these originals.
 - The page is A4 and follows the artwork's orientation. Print-shop mode adds bleed and crop marks.
+
+## Detours, context and templates
+
+- **Detours:** from a request you can start something that doesn't exist yet: "➕ New event" in the event list, or "+ New supplier in the register". The app opens the new event or supplier and keeps a banner, "Started from …", on every page until you tap "Back to it". You then return to the request with the new item linked; the event's school carries over too. The trail lives in sessionStorage (this session only, last 5). The event details screen also has a "Save and go back to the request" button.
+- **Events** now have a school and "created by" (prefilled with My name from Settings).
+- **Information for this request:** paste text, open a file (Word .docx including tables, Excel, CSV, text or .eml; PDFs are copy-and-paste), or search Gmail and Drive through the feed (v5 `action=search`: 6 emails and 6 files, short excerpts, nothing stored by the script). You tick what to keep. Kept items stay on the phone with the request (up to 4,000 characters each).
+- **Fill with ChatGPT:** the prompt contains the request plus only the kept items, and asks for JSON. The answer is shown field by field (current value struck out, proposed value below). Fields that are already filled stay unticked, except route, tender and need-by. You apply what you tick.
+- **SOW & PRF:** the request holds the SOW's variable parts: objective, scope of services, timeline and "completed…". Deliverables come from the items. A clause library (taken from past TBZ SOWs) adds standard lines in one tap.
+  - **Create SOW in Drive / Create PRF in Drive** (feed v5 `makeDoc`): copies the master Google Doc or Sheet into the request's folder and fills it in. The files are named `SOW_TBZP_<title>` (TBZP, TBZM or TBZ by school). If the request has no folder, one is created under the year's requests folder.
+  - **Manual path:** "Copy SOW text", "Copy PRF lines" (pasted at cell C15), and "Copy master SOW/PRF" (the Google /copy link).
+  - The master links are kept on the phone (Settings, or the masters key in the links file), never in the repo.
