@@ -383,6 +383,9 @@ const ROUTES = [
   [/^#\/shoot\/(\w+)\/c\/([^/]+)$/, shootClassView],
   [/^#\/shoot\/(\w+)\/desk$/, deskView],
   [/^#\/comms$/, commsView],
+  [/^#\/calendar(?:\?.*)?$/, calendarView],
+  [/^#\/planner(?:\?.*)?$/, plannerView],
+  [/^#\/post\/(\w+)$/, postView],
   [/^#\/community(?:\/(\w+))?(?:\?.*)?$/, communityView],
   [/^#\/talent\/(\w+)$/, talentView],
   [/^#\/occasion\/(\w+)$/, occasionView],
@@ -407,6 +410,8 @@ function homeView() {
     ${offlineNote()}
     <div class="tiles">
       <a class="tile" href="#/track"><span class="ic">⏳</span><b>My work</b><span>${(() => { const o = (db.requests || []).filter((r) => !r.closed); const me = o.filter((r) => reqWho(r) === 'me').length; const due = o.filter((r) => reqWho(r) !== 'me' && nextNudge(r)?.overdue).length; const s = (db.subs || []).filter((x) => x.status === 'new').length; return o.length || s ? `${me} with me · ${o.length - me} waiting${due ? ' · ' + due + ' to nudge' : ''}${s ? ' · ' + s + ' new stories' : ''}` : 'Requests, follow-ups, tasks'; })()}</span></a>
+      <a class="tile" href="#/calendar"><span class="ic">🗓</span><b>Calendar</b><span>${(() => { const n = realEvents().filter((e) => e.date && daysTo(e.date) >= 0).sort((a, b) => a.date.localeCompare(b.date))[0]; const w = realEvents().filter((e) => e.date && daysTo(e.date) >= 0 && daysTo(e.date) <= 7).length; return n ? `Next: ${esc(t2(n))} in ${daysTo(n.date)} d${w ? ' · ' + w + ' this week' : ''}` : 'Events, term dates, posts'; })()}</span></a>
+      <a class="tile" href="#/planner"><span class="ic">🗒</span><b>Content planner</b><span>${(() => { const late = db.posts.filter(postLate).length, wk = db.posts.filter((p) => p.date && daysTo(p.date) >= 0 && daysTo(p.date) <= 7 && p.status !== 'posted').length; return db.posts.length ? `${wk} this week${late ? ' · ' + late + ' not ready' : ''}` : 'Ideas, production, scheduled posts'; })()}</span></a>
       <a class="tile" href="#/hub/events"><span class="ic">📅</span><b>Events</b><span>Stories, approvals, food, imprest</span></a>
       <a class="tile" href="#/hub/content"><span class="ic">📰</span><b>Content &amp; publications</b><span>Social, stories inbox, Edunation</span></a>
       <a class="tile" href="#/hub/procurement"><span class="ic">🛒</span><b>Procurement &amp; stock</b><span>PRF, PUE process, warehouse</span></a>
@@ -479,6 +484,7 @@ function eventsView() {
       <div class="main"><div class="t">${esc(e.titleEN || e.titleAR || 'Untitled event')}</div><div class="s">${esc(e.date || 'No date')}${e.owner || e.focalName ? ' · ' + esc(OWNERS[evOwner(e)]) + (e.focalName ? ' · focal ' + esc(e.focalName) : ' · <span style="color:var(--red)">no focal</span>') : ''} · ${done}/${e.stories.length} done</div></div><span class="chev">›</span></a>`;
   };
   const v = show('Events', '#/hub/events', `
+    <div class="row"><a class="btn" href="#/calendar">🗓 Calendar</a><a class="btn" href="#/planner">🗒 Content planner</a></div>
     <button class="btn primary big" id="newEvent">+ New event</button>
     <h3>Upcoming</h3><div class="list">${up.map(item).join('') || '<div class="hint">No upcoming events.</div>'}</div>
     ${past.length ? `<h3>Past</h3><div class="list">${past.map(item).join('')}</div>` : ''}
@@ -3159,6 +3165,7 @@ function edunationView() {
 // ---------- hubs: big sections on the home page ----------
 const HUBS = {
   events: { title: 'Events', parent: '#/', tiles: () => [
+    ['#/calendar', '🗓', 'Calendar', 'Events, term dates, posts, clashes'],
     ['#/events', '📅', 'Events', `${realEvents().length} events · stories, speakers`],
     ['#/newreq?type=approval', '✅', 'Event approval', 'PUE / NCC'],
     ['#/newreq?type=procurement', '🛒', 'Buy for an event', 'Printables, activations, media'],
@@ -3168,6 +3175,7 @@ const HUBS = {
     ['#/photos', '📷', 'School photos', 'Photo days, absentees, parent notices'],
   ], links: ['Events calendar', 'Events folder (this year)', 'PUE events & NCC approval', 'Food services price lists'] },
   content: { title: 'Content & publications', parent: '#/', tiles: () => [
+    ['#/planner', '🗒', 'Content planner', `${db.posts.filter((p) => p.status !== 'posted').length} in the pipeline`],
     ['#/social', '📱', 'Social posts', 'Stories, reels, posts, carousels'],
     ['#/inbox', '📥', 'Stories inbox', `${db.subs.filter((s) => s.status === 'new').length} new from staff`],
     ['#/edunation', '📰', 'PUE Edunation', `${db.subs.filter((s) => s.status === 'approved' && s.outlets.edunation && !s.sent.edunation).length} ready to send`],
@@ -3590,7 +3598,7 @@ function ptsByPerson() {
 // Adds the events and requests that are not on this phone yet; ones already here are left as they are.
 function importRequests(o) {
   let ev = 0, rq = 0, skip = 0;
-  for (const e of o.events || []) { if (!e.id || db.events.some((x) => x.id === e.id)) continue; db.events.push(newEvent(e)); ev++; }
+  for (const e of o.events || []) { if (!e.id) continue; const x = getEvent(e.id); if (x) { for (const [k, val] of Object.entries(e)) if (val !== '' && val != null && (x[k] == null || x[k] === '')) x[k] = val; continue; } db.events.push(newEvent(e)); ev++; }
   for (const q of o.requests || []) {
     if (q.id && reqById(q.id)) { skip++; continue; }
     const r = newRequest(REQ_TYPES[q.type] ? q.type : 'general', { ...q, id: q.id || uid('q') });
@@ -3605,6 +3613,7 @@ function importRequests(o) {
 
 // ---------- version history: one line per update, newest first. Add an entry with every release. ----------
 const VERSIONS = [
+  { v: '1.14', date: '2026-12-06', notes: ['Calendar: the 40 events of 2026–27 and the term dates (breaks, exams, PD days) are now built in, no import needed; month view with priorities, posts, holidays and exams; flags for back-to-back events, busy weeks and events during exams or breaks', 'Event priority (high, medium, low) and clash warnings on each event', 'Content planner: idea → planned → in production (checklist per format) → ready → scheduled → posted, with consent checks, captions in English and Arabic (with ChatGPT), make it in the studio, and the standard posts for each event (save the date, day-of stories, highlights, reel, cross-post)', 'Content planner follows the TBZ Content Calendar sheet: import the Idea Bank and calendar tabs, copy rows or a CSV back into the sheet'] },
   { v: '1.13', date: '2026-12-06', notes: ['Community: a register of students, staff, parents and alumni with talents and successes beyond school (athletes, artists, competitors, public figures), with permission to celebrate publicly', 'Achievements and competitions: good-luck messages before, congratulations after, a post or newsletter entry (only with permission and media consent) and a certificate', 'Occasions: weddings, new babies, family graduations, Hajj, new joiners, farewells, get-well and condolences, with a bilingual message and gestures (card, flowers, gift from stock, visit)', 'Communicate lists the messages to send'] },
   { v: '1.12', date: '2026-12-06', notes: ['Communicate on the home page: focal persons to ask for, focals to brief, points to clarify, photos to collect and entries to ask for, each with the people and a drafted email', 'Year events from the calendars: owner (Primary or Middle leadership), focal person, and a prep pack per event (PRF & SOW, approval, food, media coverage, social posts); a task when an event in the next 60 days has no focal', 'Official school photography: import the company roster (student ID, sitting ID, parent email, status), photos-ready and collect-at-reception notices, reminders for packs not collected, a reception desk with signature, and a collection log', 'Projects: Annual Report 2026–27, Yearbook 2026–27, Primary monthly letter, Middle newsletter, photography and video, social media, alumni and legacy, partnerships, corporate gifts, PR store, with requirements, milestones and entry counts', 'Stock by category: corporate gifts (who received what) and PR store (prices and sales)', 'PRF: the Director’s approval can be an email (or DocuSign)'] },
   { v: '1.11', date: '2026-12-06', notes: ['Version history: the version on the home page, and what changed in each update', 'School photos: photo days by class, parent notices in English and Arabic (uniform, time, make-up day), tick who was photographed, absentees and retakes, notes for parents of absent students, photos-sent tracking', 'Imports can now also add tasks to Tasks & notes'] },
@@ -3769,7 +3778,7 @@ const PREP = [
   ['social', '📱', 'Social media posts', ''],
 ];
 const prepReq = (e, key) => (db.requests || []).find((r) => r.eventId === e.id && r.prep === key);
-function prepDone(e) { return PREP.filter(([k]) => (k === 'social' ? e.stories.length : prepReq(e, k))).length; }
+function prepDone(e) { return PREP.filter(([k]) => (k === 'social' ? e.stories.length || db.posts?.some((p) => p.eventId === e.id) : prepReq(e, k))).length; }
 function createPrep(e, key) {
   const t = evTitle(e), school = /middle/i.test(e.school || '') && !/primary/i.test(e.school || '') ? 'Middle' : /primary/i.test(e.school || '') && !/middle/i.test(e.school || '') ? 'Primary' : e.school || '';
   const base = { eventId: e.id, school, prep: key, needBy: e.date || '' };
@@ -3809,18 +3818,20 @@ function syncFocalTasks() {
 }
 function ownerFocalHtml(e) {
   return `<h3>Owner &amp; focal</h3>
-    <div class="field"><div class="label">Owner</div><select data-k="owner">${Object.entries(OWNERS).map(([k, n]) => `<option value="${k}" ${evOwner(e) === k ? 'selected' : ''}>${n}</option>`).join('')}</select>
+    <div class="field"><div class="label">Priority</div><select data-k="priority">${Object.entries(PRIO).map(([k, n]) => `<option value="${k}" ${evPrio(e) === k ? 'selected' : ''}>${n[0]}</option>`).join('')}</select>
+      ${evFlags(e).map(([t, c]) => `<div style="margin-top:6px"><span class="cons ${c}">${esc(t)}</span></div>`).join('')}
+      <div class="label" style="margin-top:8px">Owner</div><select data-k="owner">${Object.entries(OWNERS).map(([k, n]) => `<option value="${k}" ${evOwner(e) === k ? 'selected' : ''}>${n}</option>`).join('')}</select>
       <div class="label" style="margin-top:8px">Focal person (named by the leadership)</div><input type="text" data-k="focalName" placeholder="Not assigned yet">
       <div class="pair" style="margin-top:6px"><input type="email" data-k="focalEmail" placeholder="Focal email"><input type="tel" data-k="focalPhone" placeholder="Focal phone"></div></div>
     ${[e.audience && 'Audience: ' + esc(e.audience), e.vip && 'VIP / protocol: ' + esc(e.vip), e.place && 'Place: ' + esc(e.place), e.sowDue && 'SOW due (PUE): ' + esc(e.sowDue), e.calNote && 'Calendar note: ' + esc(e.calNote)].filter(Boolean).map((x) => `<div class="hint">${x}</div>`).join('')}
     <div class="row"><button class="btn" id="askFocal">${e.focalAskAt ? 'Ask again for a focal' : 'Ask leadership for a focal'}</button><button class="btn" id="briefFocal">${e.briefAt ? 'Brief the focal again' : 'Brief the focal'}</button></div>
     <h3>Prep pack · ${prepDone(e)} of ${PREP.length} started</h3>
     <div class="list">${PREP.map(([k, ic, label]) => { const r = k === 'social' ? null : prepReq(e, k);
-      if (k === 'social') return e.stories.length ? `<a class="item" href="#/event/${e.id}/plan"><span style="font-size:22px">${ic}</span><div class="main"><div class="t">${label}</div><div class="s">${e.stories.length} planned · ${e.stories.filter((s) => s.status === 'done').length} done</div></div><span class="chev">›</span></a>` : `<a class="item" href="#/event/${e.id}/plan"><span style="font-size:22px">${ic}</span><div class="main"><div class="t">${label}</div><div class="s">Plan stories, reels and posts with ChatGPT</div></div><span class="chev">›</span></a>`;
+      if (k === 'social') { const ps = (db.posts || []).filter((p) => p.eventId === e.id); return `<a class="item" href="#/planner?event=${e.id}"><span style="font-size:22px">${ic}</span><div class="main"><div class="t">${label}</div><div class="s">${ps.length ? `${ps.length} posts · ${ps.filter((p) => ['ready', 'scheduled', 'posted'].includes(p.status)).length} ready${ps.some(postLate) ? ' · <span style="color:var(--red)">not ready in time</span>' : ''}` : 'Plan the posts: before, on the day, after'}${e.stories.length ? ` · ${e.stories.length} in the studio` : ''}</div></div><span class="chev">›</span></a>`; }
       return r ? reqRow(r) : `<div class="item"><span style="font-size:22px">${ic}</span><div class="main"><div class="t">${label}</div><div class="s">Not started</div></div><button class="btn" data-prep="${k}" style="flex:none;width:auto;padding:4px 10px;font-size:15px">Start</button></div>`; }).join('')}</div>`;
 }
 function wireOwnerFocal(v, e) {
-  $$('[data-k]', v).forEach((el) => { if (!['owner', 'focalName', 'focalEmail', 'focalPhone'].includes(el.dataset.k)) return; el.value = el.dataset.k === 'owner' ? evOwner(e) : e[el.dataset.k] || '';
+  $$('[data-k]', v).forEach((el) => { if (!['owner', 'priority', 'focalName', 'focalEmail', 'focalPhone'].includes(el.dataset.k)) return; el.value = el.dataset.k === 'owner' ? evOwner(e) : el.dataset.k === 'priority' ? evPrio(e) : e[el.dataset.k] || '';
     el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', () => { e[el.dataset.k] = el.value.trim(); save(); syncFocalTasks(); }); });
   $('#askFocal', v).onclick = () => { const m = focalAskMail(e); if (!m.to) toast('Add the leadership emails in Settings'); e.focalAskAt = Date.now(); save(); openMail(m); };
   $('#briefFocal', v).onclick = () => { if (!e.focalName) return toast('Add the focal person first'); e.briefAt = Date.now(); save(); openMail(focalBriefMail(e)); };
@@ -4254,6 +4265,199 @@ function occasionView(id) {
   $('#del', v).onclick = () => { if (confirm('Delete this occasion?')) { db.occasions = db.occasions.filter((x) => x !== o); save(); go('#/community/occasions'); } };
 }
 
+// ================= year calendar: events, term dates, posts in one place =================
+// The 2026–27 events and term dates ship with the app (calendar-2026-27.json, no internal notes) and are merged once,
+// so they show up without an import. Internal details (VIP, SOW dates, notes) still come from the Drive import.
+db.marks ||= [];
+async function loadYearCalendar() {
+  try {
+    const c = await (await fetch('calendar-2026-27.json', { cache: 'no-cache' })).json();
+    if (db.prefs.calVer === c.ver) return;
+    let n = 0;
+    for (const e of c.events) { const x = getEvent(e.id); if (!x) { db.events.push(newEvent({ ...e, fromCalendar: true })); n++; } else for (const [k, val] of Object.entries(e)) if (x[k] == null || x[k] === '') x[k] = val; }
+    db.marks = c.marks; db.prefs.calVer = c.ver; save();
+    if (n) { toast(`${n} events of the year added to the calendar`, 4000); if (/^#\/?$|^#\/calendar|^#\/events/.test(location.hash || '#/')) route(); }
+  } catch { /* offline: try next time */ }
+}
+const PRIO = { high: ['High', 'bad'], medium: ['Medium', 'warn'], low: ['Low', ''] };
+const evPrio = (e) => e.priority || 'medium';
+const evEnd = (e) => e.dateTo || e.date;
+const inRange = (iso, a, b) => iso >= a && iso <= (b || a);
+function evFlags(e, evs = realEvents()) {
+  const f = []; if (!e.date) return f;
+  const near = evs.filter((x) => x !== e && x.date && !x.quick && Math.abs(daysTo(x.date) - daysTo(e.date)) <= 1 && (evOwner(x) === evOwner(e) || evOwner(x) === 'both' || evOwner(e) === 'both'));
+  if (near.length) f.push(['Back-to-back: ' + near.map(t2).join(', '), 'warn']);
+  const same = evs.filter((x) => x !== e && !near.includes(x) && x.date && !x.quick && inRange(e.date, x.date, evEnd(x)) && x.date === e.date);
+  if (same.length) f.push(['Same day (PR coverage): ' + same.map(t2).join(', '), 'warn']);
+  for (const m of db.marks) if ((m.school === 'both' || evOwner(e) === 'both' || m.school === evOwner(e)) && (inRange(e.date, m.date, m.dateTo) || inRange(m.date, e.date, evEnd(e))) && m.kind !== 'day') f.push([`During: ${m.title}`, m.kind === 'holiday' ? 'bad' : 'warn']);
+  const wk = evs.filter((x) => x.date && !x.quick && Math.abs(daysTo(x.date) - daysTo(e.date)) <= 3).length;
+  if (wk >= 3) f.push([`Busy week: ${wk} events`, 'warn']);
+  return f;
+}
+const ymOf = (iso) => iso.slice(0, 7);
+const addMonths = (ym, n) => { const [y, m] = ym.split('-').map(Number); const d = new Date(y, m - 1 + n, 15); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+function calendarView() {
+  const qs = new URLSearchParams(location.hash.split('?')[1] || '');
+  const ym = qs.get('m') || ymOf(today()), f = qs.get('f') || '', sel = qs.get('d') || '';
+  const evs = realEvents().filter((e) => e.date && (!f || f === 'posts' ? true : evOwner(e) === f || evOwner(e) === 'both'));
+  const showEv = f !== 'posts', showPosts = !f || f === 'posts';
+  const posts = showPosts ? db.posts.filter((p) => p.date) : [];
+  const marks = db.marks.filter((m) => !f || f === 'posts' || m.school === 'both' || m.school === f);
+  const [y, mo] = ym.split('-').map(Number), first = new Date(y, mo - 1, 1), days = new Date(y, mo, 0).getDate();
+  const iso = (d) => `${ym}-${String(d).padStart(2, '0')}`;
+  const onDay = (d) => ({ e: showEv ? evs.filter((e) => inRange(d, e.date, evEnd(e))) : [], p: posts.filter((p) => p.date === d), m: marks.filter((m) => inRange(d, m.date, m.dateTo)) });
+  let cells = ''; for (let i = 0; i < first.getDay(); i++) cells += '<div></div>';
+  for (let d = 1; d <= days; d++) { const k = iso(d), o = onDay(k), hol = o.m.some((m) => m.kind === 'holiday'), ex = o.m.some((m) => m.kind === 'exam');
+    cells += `<a href="#/calendar?m=${ym}${f ? '&f=' + f : ''}&d=${k}" class="cal-d${k === today() ? ' today' : ''}${k === sel ? ' sel' : ''}${hol ? ' hol' : ex ? ' ex' : ''}"><b>${d}</b><span>${o.e.map((e) => `<i class="dot ${evPrio(e)}"></i>`).join('')}${o.p.map(() => '<i class="dot post"></i>').join('')}</span></a>`; }
+  // agenda: the selected day, or the month
+  const daysList = sel ? [sel] : Array.from({ length: days }, (_, i) => iso(i + 1));
+  const ag = daysList.map((d) => { const o = onDay(d); const startE = o.e.filter((e) => e.date === d || d === daysList[0]), startM = o.m.filter((m) => m.date === d || d === daysList[0]);
+    if (!startE.length && !o.p.length && !startM.length) return '';
+    return `<h3>${esc(dayText(d))}${d === today() ? ' · today' : ''}</h3><div class="list">
+      ${startM.map((m) => `<div class="item"><span style="font-size:20px">${m.kind === 'holiday' ? '🏖' : m.kind === 'exam' ? '📝' : '🏫'}</span><div class="main"><div class="t" style="color:var(--text2)">${esc(m.title)}</div><div class="s">${esc([m.dateTo && 'until ' + dayText(m.dateTo), m.school !== 'both' && OWNERS[m.school].replace(' leadership', '')].filter(Boolean).join(' · '))}</div></div></div>`).join('')}
+      ${startE.map((e) => { const fl = evFlags(e, evs); return `<a class="item" href="#/event/${e.id}"><span style="font-size:20px">📅</span><div class="main"><div class="t">${esc(evTitle(e))}</div><div class="s"><span class="cons ${PRIO[evPrio(e)][1]}">${PRIO[evPrio(e)][0]}</span> · ${esc(OWNERS[evOwner(e)])}${e.dateTo && e.dateTo !== e.date ? ' · until ' + esc(dayText(e.dateTo)) : ''} · ${e.focalName ? 'focal ' + esc(e.focalName) : '<span style="color:var(--red)">no focal</span>'} · prep ${prepDone(e)}/${PREP.length} · ${postsFor(e).length} posts${fl.map(([t, c]) => ` · <span class="cons ${c}">${esc(t)}</span>`).join('')}</div></div><span class="chev">›</span></a>`; }).join('')}
+      ${o.p.map(postRow).join('')}</div>`; }).join('');
+  const next30 = realEvents().filter((e) => e.date && daysTo(e.date) >= 0 && daysTo(e.date) <= 30);
+  const warn = next30.flatMap((e) => evFlags(e).filter(([t]) => /Back-to-back|holiday|exams/.test(t)).map(([t]) => `${t2(e)}: ${t}`));
+  const v = show('Calendar', '#/', `
+    <div class="card"><div class="label">Next 30 days: ${next30.length} events · ${next30.filter((e) => evPrio(e) === 'high').length} high priority · ${next30.filter((e) => !e.focalName).length} without a focal · ${db.posts.filter((p) => p.date && daysTo(p.date) >= 0 && daysTo(p.date) <= 30).length} posts</div>${warn.length ? `<div class="hint" style="margin:6px 0 0">${[...new Set(warn)].slice(0, 5).map((w) => '⚠︎ ' + esc(w)).join('<br>')}</div>` : ''}</div>
+    <div class="seg">${[['', 'All'], ['primary', 'Primary'], ['middle', 'Middle'], ['posts', 'Posts']].map(([k, n]) => `<a href="#/calendar?m=${ym}${k ? '&f=' + k : ''}" class="${k === f ? 'on' : ''}">${n}</a>`).join('')}</div>
+    <div class="row" style="align-items:center;margin:10px 0 4px"><a class="btn" href="#/calendar?m=${addMonths(ym, -1)}${f ? '&f=' + f : ''}" style="flex:none;width:auto">‹</a><b style="flex:1;text-align:center;font-size:18px">${esc(monName(ym))}</b><a class="btn" href="#/calendar?m=${addMonths(ym, 1)}${f ? '&f=' + f : ''}" style="flex:none;width:auto">›</a></div>
+    <div class="cal">${['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d) => `<div class="cal-h">${d}</div>`).join('')}${cells}</div>
+    <div class="hint"><i class="dot high"></i> high <i class="dot medium"></i> medium <i class="dot low"></i> low priority <i class="dot post"></i> post · shaded: holiday or exams${sel ? ` · <a href="#/calendar?m=${ym}${f ? '&f=' + f : ''}">show the whole month</a>` : ''}</div>
+    ${ag || '<div class="hint" style="margin-top:12px">Nothing this month.</div>'}
+    <div class="row" style="margin-top:12px"><a class="btn" href="#/planner">Content planner</a><a class="btn" href="#/events">Events list</a></div>`);
+}
+
+// ================= content planner: ideas → planned → in production → ready → scheduled → posted =================
+// Columns follow the TBZ Content Calendar sheet (week, date, platform, format, pillar, idea, who, consent, caption, status, link).
+db.posts ||= [];
+const PILLARS = ['Two Languages, One Identity', 'Heritage in Practice', 'Global-Ready Minds', 'Reach & Return', 'Institutional & Achievement'];
+const PFORMATS = ['Reel', 'Carousel', 'Single post', 'Story', 'Live'];
+const PLATFORMS = ['Instagram feed', 'Instagram Story', 'Facebook', 'LinkedIn', 'YouTube', 'PUE Edunation', 'Website'];
+const PWHO = ['Students', 'Staff & teachers', 'Alumni', 'Parents', 'Partner', '—'];
+const PST = [['idea', 'Idea', ''], ['planned', 'Planned', ''], ['production', 'In production', 'warn'], ['ready', 'Ready', 'ok'], ['scheduled', 'Scheduled', 'ok'], ['posted', 'Posted', 'ok'], ['hold', 'On hold', 'bad']];
+const pstName = (k) => (PST.find((x) => x[0] === k) || PST[0])[1];
+const PROD = { Reel: ['Script / shot list', 'Filmed', 'Edited (music, subtitles EN/AR)', 'Cover image', 'Caption EN/AR', 'Consent checked', 'Approved'], Carousel: ['Photos or slides chosen', 'Slides designed', 'Caption EN/AR', 'Consent checked', 'Approved'], 'Single post': ['Photo or design', 'Caption EN/AR', 'Consent checked', 'Approved'], Story: ['Shots / frames', 'Text on screen', 'Consent checked'], Live: ['Run of show', 'Device and connection', 'Consent checked'] };
+const newPost = (o = {}) => ({ id: uid('po'), title: '', pillar: '', format: 'Carousel', platform: 'Instagram feed', date: '', time: '', status: 'idea', eventId: '', who: 'Students', consent: 'N/A', captionEN: '', captionAR: '', assets: '', notes: '', checks: {}, link: '', storyRef: null, created: Date.now(), ...o });
+const postById = (id) => db.posts.find((p) => p.id === id);
+const postsFor = (e) => db.posts.filter((p) => p.eventId === e.id);
+const pIdx = (s) => PST.findIndex((x) => x[0] === s);
+const postLate = (p) => p.date && pIdx(p.status) < pIdx('ready') && p.status !== 'hold' && daysTo(p.date) <= 3;
+function postRow(p) {
+  const ev = p.eventId ? getEvent(p.eventId) : null, st = PST[pIdx(p.status)] || PST[0], ch = PROD[p.format] || [], done = ch.filter((c) => p.checks[c]).length;
+  return `<a class="item" href="#/post/${p.id}"><span style="font-size:20px">${p.format === 'Reel' ? '🎬' : p.format === 'Story' ? '⏱' : p.format === 'Carousel' ? '🗂' : '🖼'}</span><div class="main"><div class="t">${esc(p.title || 'Untitled post')}</div><div class="s"><span class="cons ${st[2]}">${st[1]}</span> · ${esc([p.date ? dayText(p.date) + (p.time ? ' ' + p.time : '') : 'no date', p.format, p.platform, ev && t2(ev)].filter(Boolean).join(' · '))}${['planned', 'production'].includes(p.status) && ch.length ? ` · ${done}/${ch.length} made` : ''}${postLate(p) ? ' · <span style="color:var(--red)">not ready</span>' : ''}${p.who === 'Students' && p.consent === 'Pending' ? ' · <span style="color:var(--orange)">consent pending</span>' : ''}</div></div><span class="chev">›</span></a>`;
+}
+// A standard set of posts for an event: before, on the day, after.
+function planEventPosts(e) {
+  if (!e.date) return 0;
+  const t = t2(e), pil = /national|heritage|nafla|garangao|ghabga|eid|islamic|qur|arabic/i.test(t) ? 'Heritage in Practice' : /exhibition|stem|steam|pyp|science|math|book|spelling/i.test(t) ? 'Global-Ready Minds' : 'Institutional & Achievement';
+  const set = [[-5, 'Single post', 'Instagram feed', `Save the date: ${t}`, 'planned'], [0, 'Story', 'Instagram Story', `${t}: live stories on the day`, 'planned'], [1, 'Carousel', 'Instagram feed', `${t}: highlights`, 'planned'], [2, 'Reel', 'Instagram feed', `${t}: reel`, 'idea'], [3, 'Carousel', 'Facebook', `${t}: cross-post the best carousel`, 'idea']];
+  const pri = evPrio(e); let n = 0;
+  for (const [off, format, platform, title, status] of set) {
+    if (pri === 'low' && ['Reel', 'Single post'].includes(format) && platform !== 'Instagram Story' && off < 0) continue;
+    if (postsFor(e).some((p) => p.title === title)) continue;
+    db.posts.push(newPost({ title, format, platform, pillar: pil, date: addDays(e.date, off), eventId: e.id, status, who: 'Students', consent: 'Pending', time: format === 'Story' ? '' : '18:00' })); n++;
+  }
+  save(); return n;
+}
+function plannerView() {
+  const qs = new URLSearchParams(location.hash.split('?')[1] || ''), tab = qs.get('t') || 'soon', evId = qs.get('event') || '';
+  const ev = evId ? getEvent(evId) : null;
+  let xs = db.posts.filter((p) => !evId || p.eventId === evId);
+  const soon = xs.filter((p) => p.date && daysTo(p.date) >= -1 && daysTo(p.date) <= 14 && p.status !== 'posted').sort((a, b) => a.date.localeCompare(b.date));
+  const tabs = [['soon', `Next 2 weeks (${soon.length})`], ...PST.map(([k, n]) => [k, `${n} (${xs.filter((p) => p.status === k).length})`])];
+  const list = tab === 'soon' ? soon : xs.filter((p) => p.status === tab).sort((a, b) => (a.date || '9').localeCompare(b.date || '9'));
+  const late = xs.filter(postLate).length;
+  const upEv = realEvents().filter((e) => e.date && daysTo(e.date) >= 0 && daysTo(e.date) <= 45 && !postsFor(e).length);
+  const v = show(ev ? 'Posts: ' + t2(ev) : 'Content planner', ev ? '#/event/' + ev.id : '#/', `
+    <div class="card"><div class="label">${xs.filter((p) => p.status !== 'posted').length} in the pipeline · ${xs.filter((p) => p.status === 'ready' || p.status === 'scheduled').length} ready · ${late ? `<span style="color:var(--red)">${late} due within 3 days and not ready</span>` : 'nothing late'}</div>
+      <div class="hint" style="margin:4px 0 0">Idea → planned (date, format) → in production (checklist) → ready (content, caption, consent) → scheduled → posted.</div></div>
+    <div class="chips" style="margin:8px 0">${tabs.map(([k, n]) => `<a class="btn ${k === tab ? 'primary' : ''}" href="#/planner?t=${k}${evId ? '&event=' + evId : ''}" style="display:inline-block;width:auto;padding:5px 10px;font-size:14px;margin:2px">${esc(n)}</a>`).join('')}</div>
+    <div class="list">${list.map(postRow).join('') || '<div class="hint">Nothing here.</div>'}</div>
+    <div class="row" style="margin-top:10px"><button class="btn primary" id="addPost">+ Post idea</button>${ev ? '<button class="btn" id="planEv">Plan the standard posts</button>' : ''}</div>
+    ${!ev && upEv.length ? `<button class="btn" id="planAll" style="width:100%">Plan posts for the ${upEv.length} events in the next 45 days</button>` : ''}
+    <h3>Google Sheet (TBZ Content Calendar)</h3>
+    <div class="hint">Import the Idea Bank and Content Calendar tabs (download the sheet as .xlsx, or a tab as .csv), and export the plan in the sheet's columns to paste back.</div>
+    <div class="row"><label class="btn">Import from the sheet<input type="file" id="pImp" accept=".xlsx,.xls,.csv,.txt" hidden></label><button class="btn" id="pCopy">Copy rows for the sheet</button></div>
+    <button class="btn" id="pCsv" style="width:100%">Save as CSV</button>`);
+  $('#addPost', v).onclick = () => { const p = newPost({ eventId: evId, status: 'idea' }); db.posts.push(p); save(); go('#/post/' + p.id); };
+  if ($('#planEv', v)) $('#planEv', v).onclick = () => { const n = planEventPosts(ev); toast(n ? `${n} posts planned` : 'Already planned'); route(); };
+  if ($('#planAll', v)) $('#planAll', v).onclick = () => { let n = 0; for (const e of upEv) n += planEventPosts(e); toast(`${n} posts planned for ${upEv.length} events`); route(); };
+  const rows = () => { const ws = (d) => (d ? 'Week of ' + addDays(d, -new Date(d + 'T12:00').getDay()) : ''); return [['Week', 'Date', 'Platform', 'Format', 'Pillar', 'Idea / title', 'Who featured', 'Consent confirmed?', 'Caption / notes', 'Status', 'Posted link'], ...db.posts.filter((p) => !evId || p.eventId === evId).sort((a, b) => (a.date || '9').localeCompare(b.date || '9')).map((p) => [ws(p.date), p.date, p.platform, p.format, p.pillar, p.title, p.who, p.consent, [p.captionEN, p.notes].filter(Boolean).join(' | '), pstName(p.status), p.link])]; };
+  $('#pCopy', v).onclick = async () => toast((await copyText(rows().slice(1).map((r) => r.map((c) => String(c ?? '').replace(/[\t\n]/g, ' ')).join('\t')).join('\n'))) ? 'Copied: paste into the Content Calendar tab' : 'Could not copy');
+  $('#pCsv', v).onclick = () => shareFiles([new File(['﻿' + rows().map((r) => r.map((c) => (/[",\n]/.test(String(c ?? '')) ? `"${String(c).replace(/"/g, '""')}"` : c ?? '')).join(',')).join('\r\n')], `Content plan ${today()}.csv`, { type: 'text/csv' })]);
+  $('#pImp', v).onchange = async (e) => { const f = e.target.files[0]; if (!f) return; try { const n = await importContentSheet(f); toast(`Imported ${n} posts and ideas`, 4000); route(); } catch (err) { toast('Could not read it: ' + err.message); } e.target.value = ''; };
+}
+const SHEET_ST = { 'not started': 'planned', scripted: 'production', filming: 'production', posted: 'posted', 'on hold': 'hold', ready: 'ready', scheduled: 'scheduled' };
+async function importContentSheet(file) {
+  let tabs = [];
+  if (/\.(xlsx|xls)$/i.test(file.name)) { const X = await loadXLSX(); const wb = X.read(await file.arrayBuffer(), { type: 'array' }); tabs = wb.SheetNames.map((n) => X.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: false })); }
+  else tabs = [splitRows(await file.text())];
+  let n = 0;
+  for (const rows of tabs) {
+    const hi = rows.findIndex((r) => r.some((c) => /^idea( \/ title)?$/i.test(String(c ?? '').trim()))); if (hi < 0) continue;
+    const head = rows[hi].map((h) => String(h ?? '').trim().toLowerCase()), col = (...ns) => head.findIndex((h) => ns.includes(h));
+    const c = { idea: col('idea / title', 'idea'), date: col('date', 'target / posted date'), plat: col('platform'), fmt: col('format'), pil: col('pillar'), who: col('who featured', 'suggested “who”', 'suggested "who"'), cons: col('consent confirmed?'), cap: col('caption / notes', 'description'), st: col('status'), link: col('posted link', 'notes / link') };
+    const g = (r, k) => (c[k] >= 0 ? String(r[c[k]] ?? '').trim() : '');
+    const isBank = c.plat < 0;
+    for (const r of rows.slice(hi + 1)) {
+      const title = g(r, 'idea'); if (!title) continue;
+      let date = g(r, 'date'); const dm = date.match(/(\d{4})-(\d\d)-(\d\d)/) || date.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/); date = dm ? (dm[1].length === 4 ? dm[0] : `${dm[3]}-${dm[2].padStart(2, '0')}-${dm[1].padStart(2, '0')}`) : '';
+      if (db.posts.some((p) => p.title === title && (p.date || '') === date && p.platform === (g(r, 'plat') || p.platform))) continue;
+      const fmt = PFORMATS.find((x) => g(r, 'fmt').toLowerCase().startsWith(x.toLowerCase().split(' ')[0])) || 'Carousel';
+      const plat = PLATFORMS.find((x) => x.toLowerCase() === g(r, 'plat').toLowerCase()) || (isBank ? (fmt === 'Story' ? 'Instagram Story' : 'Instagram feed') : g(r, 'plat') || 'Instagram feed');
+      const st = SHEET_ST[g(r, 'st').toLowerCase()] || 'planned';
+      db.posts.push(newPost({ title, date, platform: plat, format: fmt, pillar: PILLARS.find((x) => x === g(r, 'pil')) || g(r, 'pil'), who: g(r, 'who') || '—', consent: g(r, 'cons') || 'N/A', notes: g(r, 'cap'), status: isBank && st === 'planned' && !date ? 'idea' : st, link: /^https?:/.test(g(r, 'link')) ? g(r, 'link') : '' })); n++;
+    }
+  }
+  if (!n && !tabs.length) throw new Error('no rows'); save(); return n;
+}
+function postView(id) {
+  const p = postById(id); if (!p) return location.replace('#/planner');
+  if (p.captionEN || p.captionAR) p.checks['Caption EN/AR'] = true; if (p.consent === 'Yes' || (p.consent === 'N/A' && !/student|parent/i.test(p.who))) p.checks['Consent checked'] = true; if (p.storyRef) p.checks['Slides designed'] = p.checks['Slides designed'] || false;
+  const ch = PROD[p.format] || [], i = pIdx(p.status), nx = PST[i + 1] && p.status !== 'hold' && p.status !== 'posted' ? PST[i + 1] : null;
+  const ev = p.eventId ? getEvent(p.eventId) : null, story = p.storyRef ? getEvent(p.storyRef.eventId)?.stories.find((s) => s.id === p.storyRef.storyId) : null;
+  const needConsent = /student|parent/i.test(p.who) && p.consent !== 'Yes';
+  const v = show('Post', ev ? '#/planner?event=' + ev.id : '#/planner', `
+    <div class="card"><div class="label"><span class="cons ${PST[i][2]}">${PST[i][1]}</span>${postLate(p) ? ' · <span style="color:var(--red)">due soon and not ready</span>' : ''}</div>
+      <div class="row" style="margin-top:6px">${nx ? `<button class="btn primary" id="next">Mark ${esc(nx[1].toLowerCase())}</button>` : ''}${i > 0 && p.status !== 'hold' ? '<button class="btn" id="back">Step back</button>' : ''}<button class="btn" id="hold">${p.status === 'hold' ? 'Resume' : 'On hold'}</button></div></div>
+    <div class="field"><div class="label">Idea / title</div><input type="text" data-k="title">
+      <div class="pair" style="margin-top:8px"><div><div class="label">Publish date</div><input type="date" data-k="date"></div><div><div class="label">Time</div><input type="text" data-k="time" placeholder="18:00"></div></div>
+      <div class="pair" style="margin-top:8px"><select data-k="format">${PFORMATS.map((x) => `<option>${x}</option>`).join('')}</select><select data-k="platform">${PLATFORMS.map((x) => `<option>${x}</option>`).join('')}</select></div>
+      <div class="label" style="margin-top:8px">Pillar</div><select data-k="pillar"><option value="">—</option>${PILLARS.map((x) => `<option>${x}</option>`).join('')}</select>
+      <div class="label" style="margin-top:8px">Event</div><select data-k="eventId"><option value="">No event</option>${realEvents().filter((e) => e.date).sort((a, b) => a.date.localeCompare(b.date)).map((e) => `<option value="${e.id}">${esc(e.date + ' · ' + t2(e))}</option>`).join('')}</select>
+      <div class="pair" style="margin-top:8px"><div><div class="label">Who is featured</div><select data-k="who">${PWHO.map((x) => `<option>${x}</option>`).join('')}</select></div><div><div class="label">Consent confirmed?</div><select data-k="consent">${['N/A', 'Pending', 'Yes', 'No'].map((x) => `<option>${x}</option>`).join('')}</select></div></div>
+      ${needConsent ? '<div class="hint" style="color:var(--orange)">Students or parents featured: confirm use-specific consent before it can be marked ready.</div>' : ''}</div>
+    ${ch.length ? `<h3>Production · ${ch.filter((c) => p.checks[c]).length}/${ch.length}</h3><div class="list">${ch.map((c) => `<label class="item check" style="margin:0"><input type="checkbox" data-ck="${esc(c)}" ${p.checks[c] ? 'checked' : ''}><span style="flex:1">${esc(c)}</span></label>`).join('')}</div>` : ''}
+    <div class="row" style="margin-top:8px">${story ? `<a class="btn primary" href="${storyHref(getEvent(p.storyRef.eventId), story)}">Open in the studio</a>` : `<button class="btn" id="studio">Make it in the studio</button>`}<button class="btn" id="ai">Captions with ChatGPT</button></div>
+    <div class="field"><div class="label">Caption (English)</div><textarea rows="4" data-k="captionEN"></textarea><div class="label" style="margin-top:8px">التعليق (عربي)</div><textarea rows="4" dir="rtl" data-k="captionAR"></textarea>
+      <div class="label" style="margin-top:8px">Paste ChatGPT's answer here</div><textarea rows="2" id="aiIn" placeholder='{"captionEN": "…", "captionAR": "…"}'></textarea>
+      <div class="label" style="margin-top:8px">Photos / video folder (Drive link)</div><input type="url" data-k="assets">
+      <div class="label" style="margin-top:8px">Notes / brief</div><textarea rows="3" data-k="notes"></textarea>
+      ${['scheduled', 'posted'].includes(p.status) ? '<div class="label" style="margin-top:8px">Posted link</div><input type="url" data-k="link">' : ''}</div>
+    <div class="row"><button class="btn" id="copyCap">Copy caption</button><button class="btn" id="dup">Duplicate</button></div>
+    <button class="btn danger" id="del" style="width:100%;margin-top:14px">Delete</button>`);
+  bind(v, p, (k) => { if (['format', 'who', 'consent', 'date'].includes(k)) route(); });
+  const setSt = (s) => { if (['ready', 'scheduled', 'posted'].includes(s) && /student|parent/i.test(p.who) && p.consent !== 'Yes') return toast('Confirm consent first'); if (s === 'ready' && !p.captionEN && !p.captionAR && p.format !== 'Story') return toast('Add the caption first'); if (['planned', 'scheduled'].includes(s) && !p.date) return toast('Set the publish date first');
+    if (s === 'posted' && !p.link) { const l = prompt('Link to the post (optional)', ''); if (l) p.link = l.trim(); }
+    p.status = s; p[s + 'At'] = Date.now(); save(); route(); };
+  if ($('#next', v)) $('#next', v).onclick = () => setSt(nx[0]);
+  if ($('#back', v)) $('#back', v).onclick = () => { p.status = PST[Math.max(0, i - 1)][0]; save(); route(); };
+  $('#hold', v).onclick = () => { p.status = p.status === 'hold' ? (p.date ? 'planned' : 'idea') : 'hold'; save(); route(); };
+  $$('[data-ck]', v).forEach((c) => (c.onchange = () => { p.checks[c.dataset.ck] = c.checked; if (c.checked && ['idea', 'planned'].includes(p.status)) p.status = 'production'; save(); route(); }));
+  if ($('#studio', v)) $('#studio', v).onclick = () => { const e = ev || quickEvent(); const type = p.format === 'Reel' ? 'reel' : p.format === 'Carousel' ? 'carousel' : p.format === 'Story' ? 'story' : 'post';
+    const before = e.stories.length; createPiece(e, type); const st = e.stories[before]; if (st) { st.label = p.title || st.label; p.storyRef = { eventId: e.id, storyId: st.id }; if (['idea', 'planned'].includes(p.status)) p.status = 'production'; save(); } };
+  $('#ai', v).onclick = () => openAI(`Write an Instagram caption for a school post at Tariq Bin Ziad School (Qatar Foundation), in English and in Arabic (natural, not a word-for-word translation). Warm, factual, no exaggeration, 40–80 words each, 3–5 hashtags at the end including #TBZ #QatarFoundation. Do not name students.
+Post: ${p.title}
+Format: ${p.format} on ${p.platform}${p.pillar ? '\nContent pillar: ' + p.pillar : ''}${ev ? `\nEvent: ${evTitle(ev)} on ${evWhen(ev)}. ${ev.description || ''}` : ''}${p.notes ? '\nNotes: ' + p.notes : ''}
+Answer only with JSON: {"captionEN": "...", "captionAR": "..."}`);
+  $('#aiIn', v).onchange = (e) => { try { const o = parseAnswer(e.target.value); if (o.captionEN) p.captionEN = o.captionEN; if (o.captionAR) p.captionAR = o.captionAR; save(); route(); toast('Captions added'); } catch { toast('Paste the JSON answer'); } };
+  $('#copyCap', v).onclick = async () => toast((await copyText([p.captionEN, p.captionAR].filter(Boolean).join('\n\n'))) ? 'Caption copied' : 'Could not copy');
+  $('#dup', v).onclick = () => { const c = newPost({ ...p, id: undefined, title: p.title + ' (copy)', status: 'idea', storyRef: null, link: '', checks: {} }); c.id = uid('po'); db.posts.push(c); save(); go('#/post/' + c.id); };
+  $('#del', v).onclick = () => { if (confirm('Delete this post?')) { db.posts = db.posts.filter((x) => x !== p); save(); go('#/planner'); } };
+}
+
 // ================= boot =================
 (async function boot() {
   [assets.disc, assets.discWhiteText, assets.white, assets.color] = await Promise.all([
@@ -4270,6 +4474,7 @@ function occasionView(id) {
     } catch { /* offline first run */ }
   }
   route();
+  loadYearCalendar();
   syncAll();
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncAll(); });
   window.addEventListener('online', () => { if (db.lists.some((l) => l.sourceUrl && l.error)) syncAll(true); flushCertQueue().catch(() => {}); flushEntityQueue().catch(() => {}); });

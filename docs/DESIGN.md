@@ -247,3 +247,20 @@ The existing designs (Kafu, Quran, Math Day, Appreciation, QF generic) are kept 
   - Each has a bilingual message template and gestures: message, card, flowers, gift (taken from corporate gifts stock), visit, and a public post.
   - Get well and condolence are private: no post option.
 - **Communicate.** Lists occasions within 7 days ahead or 21 days past that are not done, good-luck messages due within 7 days, and results not yet congratulated.
+
+## v1.14: calendar and content planner
+
+- **Built-in year calendar.** `docs/calendar-2026-27.json` is public data: titles, dates, owner, audience and priority only. It holds 40 events, including QND, and 31 term dates.
+  - `loadYearCalendar()` merges it once per `ver`. It adds missing events and fills empty fields, never overwriting edits.
+  - Internal details (VIP, SOW due date, calendar notes) still come only from the Drive import, which now also fills empty fields on existing events.
+- **Calendar (`#/calendar?m=YYYY-MM&f=primary|middle|posts&d=YYYY-MM-DD`).**
+  - A month grid with priority dots and post dots; holidays and exams are shaded.
+  - An agenda for the month or for the chosen day.
+  - A next-30-days summary.
+  - `evFlags` marks: back-to-back events (same owner, within 1 day), same-day events (PR coverage), busy weeks (3 or more events within 3 days), and events during exams or holidays.
+- **Content planner (`#/planner`, `#/post/:id`).** `db.posts` uses the columns of the TBZ Content Calendar sheet.
+  - Status flow: idea → planned → production → ready → scheduled → posted, plus on hold.
+  - A post cannot be marked ready without consent (when students or parents are featured) and a caption. A date is needed to plan or schedule.
+  - Each format has its own production checklist.
+  - Standard posts per event: save the date (−5 days), day-of stories, highlights (+1), reel (+2), Facebook cross-post (+3).
+  - Import the sheet as xlsx (Idea Bank and Content Calendar tabs) or csv. Export by copying tab-separated rows or as a CSV.
