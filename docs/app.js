@@ -4572,7 +4572,8 @@ const logClosed = (l) => ['Done', 'Closed', 'Past', 'Posted', 'Removed', 'Declin
 // ---------- Today: what to act on, from everything in the app ----------
 function actionables() {
   const out = [], add = (o) => out.push(o), soon = addDays(today(), 1);
-  for (const t of db.tasks.filter((x) => x.status !== 'done' && ((x.due && x.due <= soon) || x.urgent))) {
+  // Focal-person tasks are left out: the same ask is in "messages to send".
+  for (const t of db.tasks.filter((x) => x.status !== 'done' && !x.id.startsWith('tf_') && ((x.due && x.due <= soon) || x.urgent))) {
     const d = t.due ? daysTo(t.due) : 0;
     add({ icon: '✅', area: 'Task', title: t.title || 'Untitled task', sub: !t.due ? 'Urgent' : d < 0 ? `<span style="color:var(--red)">${-d} day${d === -1 ? '' : 's'} overdue</span>` : d === 0 ? 'Due today' : 'Due tomorrow', due: t.due, href: '#/task/' + t.id, w: d < 0 ? 100 : d === 0 ? 92 : 80, id: 'tk_' + t.id });
   }
