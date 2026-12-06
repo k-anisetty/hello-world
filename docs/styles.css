@@ -167,3 +167,8 @@ canvas.certprev { width: 100%; height: auto; border-radius: 8px; background: #ff
 .chips a { flex: 0 0 auto; background: var(--fill); color: var(--text); border-radius: 10px; padding: 8px 12px; font-size: 15px; text-decoration: none; white-space: nowrap; }
 .chips a.on { background: var(--tint); color: #fff; }
 #capBox textarea { min-height: 56px; }
+@media (min-width: 900px) {
+  body { max-width: 1040px; }
+  .tiles { grid-template-columns: repeat(3, 1fr); }
+  .tiles.small { grid-template-columns: repeat(4, 1fr); }
+}

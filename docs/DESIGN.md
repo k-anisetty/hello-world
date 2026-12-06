@@ -299,3 +299,12 @@ The existing designs (Kafu, Quran, Math Day, Appreciation, QF generic) are kept 
   - Today is rewritten at each sync.
   - The app sends only changed rows (`logSig`), 2.5 s after a capture, on boot and when back online. A feed older than v6 shows an upgrade hint.
   - CSV export is the fallback.
+
+## v1.16: laptop layout and handover
+
+- **Laptop.** Above 900 px wide, the page is up to 1040 px wide and tiles are in three columns (four for small tiles). The same app, link and features work on both.
+- **Handover (Settings → Move to another device).**
+  - `handoverData()` saves the whole `db` as `TBZ PR handover YYYY-MM-DD.json`. The phone's share sheet can save it to Drive.
+  - Loading the file on another device replaces that device's data. The in-memory `db` is swapped before saving, so no pending save can bring the old data back.
+  - Left out for privacy: people from the linked lists (they reload from the feed), parent emails from photo rosters (a device keeps its own), signatures and fonts (IndexedDB).
+  - Rule: carry on only on the device that loaded the file last.

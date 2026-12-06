@@ -15,6 +15,13 @@ if (db.prefs.noCopy) {
   let held = {}; try { held = JSON.parse(sessionStorage.getItem(LSP)) || {}; } catch { /* none */ }
   for (const l of db.lists) if (l.sourceUrl) { l.people = held[l.id] || []; if (!held[l.id]) l.synced = 0; }
 }
+// Everything needed to carry on on another device, minus what stays put for privacy.
+function handoverData() {
+  const d = JSON.parse(JSON.stringify(db));
+  d.lists = (d.lists || []).map((l) => (l.sourceUrl ? { ...l, people: [], pending: null, change: null, synced: 0 } : l));
+  for (const sh of d.shoots || []) for (const r of Object.values(sh.ro || {})) delete r.email;
+  return { app: 'tbz-portal', ver: APP_VERSION, at: Date.now(), db: d };
+}
 const save = () => {
   if (!db.prefs.noCopy) { localStorage.setItem(LS, JSON.stringify(db)); sessionStorage.removeItem(LSP); return; }
   const linked = db.lists.filter((l) => l.sourceUrl);
@@ -706,6 +713,10 @@ function settingsView() {
     <div class="hint">${db.events.length} events · ${db.looks.length} custom looks. Export events from each event's Details.</div>
     <label class="check"><input type="checkbox" id="noCopy" ${db.prefs.noCopy ? 'checked' : ''}> Don’t keep linked people lists on this phone</label>
     <div class="hint">On: names and consent are fetched from Drive each time you open the app and are gone when you close it. Nothing is stored on the phone, but the lists need a connection. Off: a copy is kept so they also work offline. People you add to an event are kept either way.</div>
+    <h3>Move to another device</h3>
+    <div class="hint">Your work is kept in this browser only. To continue on your laptop (or a new phone): save everything to a file here, put it in your Drive, then on the other device open the portal and load that file. It replaces what is there, so always continue on the device you loaded last.</div>
+    <div class="row"><button class="btn primary" id="hoSave">Save everything to a file</button><label class="btn">Load from a file<input type="file" id="hoLoad" accept=".json,application/json" hidden></label></div>
+    <div class="hint">Not in the file, for privacy: people from the linked lists (they reload from your Drive), parent emails from photo rosters (import the roster again there), signatures and the QF font files.${db.prefs.handoverAt ? ' Last saved here ' + fmtWhen(db.prefs.handoverAt) + '.' : ''}${db.prefs.loadedAt ? ' Loaded from a file ' + fmtWhen(db.prefs.loadedAt) + '.' : ''}</div>
     <h3>Linked folders &amp; sheets</h3>
     <div class="hint">Paste or pick a file from Drive: the links file (“TBZ PR portal links”) adds links to the hubs; a requests file (e.g. “QND 2026 requests”) adds requests to My work. They stay on this phone.</div>
     <textarea id="linksIn" rows="3" placeholder='{"events":[{"name":"…","url":"https://…"}]}'></textarea>
@@ -731,6 +742,18 @@ function settingsView() {
     db.prefs.noCopy = e.target.checked; save();
     toast(e.target.checked ? 'Linked lists are no longer stored on this phone' : 'A copy will be kept for offline use');
     if (!e.target.checked) await syncAll(true);
+  };
+  $('#hoSave', v).onclick = () => { db.prefs.handoverAt = Date.now(); save(); shareFiles([new File([JSON.stringify(handoverData())], `TBZ PR handover ${today()}.json`, { type: 'application/json' })]); };
+  $('#hoLoad', v).onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      const o = JSON.parse(await f.text()); if (o.app !== 'tbz-portal' || !o.db?.events) throw new Error('This is not a portal handover file');
+      if (!confirm(`Replace everything on this device with the file saved ${new Date(o.at).toLocaleString('en-GB')}?`)) return;
+      const keep = Object.fromEntries((db.shoots || []).map((x) => [x.id, x.ro || {}]));
+      const n = o.db; n.prefs = { ...n.prefs, loadedAt: Date.now() };
+      for (const sh of n.shoots || []) for (const [pid, r] of Object.entries(sh.ro || {})) if (keep[sh.id]?.[pid]?.email) r.email = keep[sh.id][pid].email;
+      for (const k of Object.keys(db)) delete db[k]; Object.assign(db, n); save(); toast('Loaded ✓'); setTimeout(() => { location.hash = '#/'; location.reload(); }, 600);
+    } catch (err) { toast('Could not load: ' + err.message, 5000); }
   };
   $('#reset', v).onclick = () => { if (confirm('Delete all events, looks and settings on this phone?')) { localStorage.removeItem(LS); location.hash = '#/'; location.reload(); } };
 }
@@ -3600,6 +3623,7 @@ function importRequests(o) {
 
 // ---------- version history: one line per update, newest first. Add an entry with every release. ----------
 const VERSIONS = [
+  { v: '1.16', date: '2026-12-06', notes: ['Laptop: a wider layout with three columns on big screens', 'Move to another device (Settings): save everything to a file, load it on your laptop or another phone and carry on'] },
   { v: '1.15', date: '2026-12-06', notes: ['Home is simpler: one box for whatever is on your mind, a Today list of what to act on, and six areas (My work, Calendar & events, Content & publications, Relations & community, Procurement & stock, School services). Each screen now lives in one area only, and Back takes you to it', 'Capture: type or dictate; the app suggests what it is (task, request, event, post idea, opportunity, occasion, a win to cheer, or just a note) and files it in the right place with one tap. Several lines can be saved at once, or sorted with ChatGPT', 'Capture log: everything you noted and what became of it (open, done, closed, posted…); notes can be turned into a task or request later. Kept in a Google Sheet in your Drive (feed v6), with a Today tab of actionables'] },
   { v: '1.14', date: '2026-12-06', notes: ['Calendar: the 40 events of 2026–27 and the term dates (breaks, exams, PD days) are now built in, no import needed; month view with priorities, posts, holidays and exams; flags for back-to-back events, busy weeks and events during exams or breaks', 'Event priority (high, medium, low) and clash warnings on each event', 'Content planner: idea → planned → in production (checklist per format) → ready → scheduled → posted, with consent checks, captions in English and Arabic (with ChatGPT), make it in the studio, and the standard posts for each event (save the date, day-of stories, highlights, reel, cross-post)', 'Content planner follows the TBZ Content Calendar sheet: import the Idea Bank and calendar tabs, copy rows or a CSV back into the sheet'] },
   { v: '1.13', date: '2026-12-06', notes: ['Community: a register of students, staff, parents and alumni with talents and successes beyond school (athletes, artists, competitors, public figures), with permission to celebrate publicly', 'Achievements and competitions: good-luck messages before, congratulations after, a post or newsletter entry (only with permission and media consent) and a certificate', 'Occasions: weddings, new babies, family graduations, Hajj, new joiners, farewells, get-well and condolences, with a bilingual message and gestures (card, flowers, gift from stock, visit)', 'Communicate lists the messages to send'] },
