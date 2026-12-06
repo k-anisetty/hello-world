@@ -264,3 +264,38 @@ The existing designs (Kafu, Quran, Math Day, Appreciation, QF generic) are kept 
   - Each format has its own production checklist.
   - Standard posts per event: save the date (−5 days), day-of stories, highlights (+1), reel (+2), Facebook cross-post (+3).
   - Import the sheet as xlsx (Idea Bank and Content Calendar tabs) or csv. Export by copying tab-separated rows or as a CSV.
+
+## v1.15: one capture box, Today, and six areas
+
+**Why.** By v1.14 the home page had 15 tiles, and several screens could be reached from two or three places: Communicate (a card and a tile), Projects, Calendar, the planner and photos. Capture lived three levels down in Tasks. The new structure gives each screen one home area, and one place to put anything in.
+
+- **Home** has the capture box, then Today (top 5, `#/today` for all), then six areas, the capture log and settings.
+- **Areas.** Each screen belongs to one area, and Back returns to it. Links in context stay (for example an event's prep pack opens its posts in the planner).
+  - My work (`#/track`): requests with me and waiting, tasks, the capture log.
+  - Calendar & events (`#/hub/events`): calendar, events, approval, purchases for events, food, imprest.
+  - Content & publications (`#/hub/content`): planner, studio, stories inbox, Edunation, design review, projects.
+  - Relations & community (`#/relations`): entities, opportunities, media, community (talents and occasions), Communicate.
+  - Procurement & stock (`#/hub/procurement`).
+  - School services (`#/hub/services`): photography, certificates, people lists, media consent.
+- **Capture.** The same box appears on home, in Tasks and in the log (`capBoxHtml`, `wireCapBox`).
+  - `capKinds(text)` scores keyword rules and suggests one of: task, request (with `capReqType`), event, post, engage, occasion (with `capOccType`), talent or note. Text with no match defaults to a note.
+  - `capDate` reads today, tomorrow, weekdays, "next week", "in 3 days", "15 Dec" and d/m dates.
+  - `capWho` takes the first name that is not a common word. `capTitle` strips filler words.
+  - One tap creates the item with `capSave` and adds a `db.log` entry `{id, at, text, kind, title, due, ref:[kind,id], href}`. The confirmation offers Open and Undo.
+  - Several lines can be saved one item per line. Messy dictation can go to ChatGPT (`capPrompt`, which asks for no student full names). The answer is pasted back as `{items:[{kind,…}]}`.
+- **Capture log (`#/log`).** Filter by kind and open items. `logStatus` reads the status live from the item it created. A note can be turned into a task, request, event, post or opportunity later, or ticked off.
+- **Today.** `actionables()` is ranked by weight and covers:
+  - overdue, today, tomorrow or urgent tasks;
+  - requests at my step (higher weight when past the PUE lead time);
+  - nudges due;
+  - messages to send (one row for Communicate);
+  - posts not ready within 3 days;
+  - events within 14 days with prep missing;
+  - late project milestones;
+  - new staff stories and opportunities not yet routed;
+  - notes from the last 14 days.
+- **Sheet (feed v6, `action: 'log'`).** The script creates "TBZ PR – Capture log" in the user's Drive, with a Log tab and a Today tab.
+  - Log rows are upserted by ID.
+  - Today is rewritten at each sync.
+  - The app sends only changed rows (`logSig`), 2.5 s after a capture, on boot and when back online. A feed older than v6 shows an upgrade hint.
+  - CSV export is the fallback.

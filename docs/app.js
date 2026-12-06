@@ -383,6 +383,8 @@ const ROUTES = [
   [/^#\/shoot\/(\w+)\/c\/([^/]+)$/, shootClassView],
   [/^#\/shoot\/(\w+)\/desk$/, deskView],
   [/^#\/comms$/, commsView],
+  [/^#\/today$/, todayView],
+  [/^#\/log(?:\?.*)?$/, logView],
   [/^#\/calendar(?:\?.*)?$/, calendarView],
   [/^#\/planner(?:\?.*)?$/, plannerView],
   [/^#\/post\/(\w+)$/, postView],
@@ -403,28 +405,35 @@ window.addEventListener('hashchange', route);
 // ================= screens =================
 function homeView() {
   syncFocalTasks();
-  show('TBZ PR Portal', null, `
+  const sub = {
+    work: (() => { const o = (db.requests || []).filter((r) => !r.closed); const me = o.filter((r) => reqWho(r) === 'me').length; const t = db.tasks.filter((x) => x.status !== 'done').length; return `${t} tasks · ${me} requests with me · ${o.length - me} waiting`; })(),
+    events: (() => { const n = realEvents().filter((e) => e.date && daysTo(e.date) >= 0).sort((a, b) => a.date.localeCompare(b.date))[0]; const w = realEvents().filter((e) => e.date && daysTo(e.date) >= 0 && daysTo(e.date) <= 7).length; return n ? `Next: ${esc(t2(n))} in ${daysTo(n.date)} d${w ? ' · ' + w + ' this week' : ''}` : 'Calendar, events, approvals, food'; })(),
+    content: (() => { const late = db.posts.filter(postLate).length, wk = db.posts.filter((p) => p.date && daysTo(p.date) >= 0 && daysTo(p.date) <= 7 && p.status !== 'posted').length, ns = db.subs.filter((x) => x.status === 'new').length; return `${wk} posts this week${late ? ' · ' + late + ' not ready' : ''}${ns ? ' · ' + ns + ' new stories' : ''} · projects`; })(),
+    rel: (() => { const o = (db.engagements || []).filter((g) => !['done', 'declined'].includes(g.status)).length; return `${o} opportunities · ${db.talents.length} talents · ${db.occasions.filter((x) => x.status !== 'done').length} occasions`; })(),
+    proc: `${db.requests.filter((r) => !r.closed && ['procurement', 'imprest', 'food'].includes(r.type)).length} open · ${db.stock.length} stock items`,
+    serv: 'Photos, certificates, people & consent',
+  };
+  const v = show('TBZ PR Portal', null, `
     <div class="hero"><img src="icons/icon-192.png" alt="" style="border-radius:12px"><div><h1>PR Portal</h1><div class="hint">Tariq Bin Ziad School</div></div>${verBadge()}</div>
     ${whatsNew()}
-    ${commsCard()}
+    ${capBoxHtml()}
+    ${todayHtml()}
     ${offlineNote()}
+    <h3>Areas</h3>
     <div class="tiles">
-      <a class="tile" href="#/track"><span class="ic">⏳</span><b>My work</b><span>${(() => { const o = (db.requests || []).filter((r) => !r.closed); const me = o.filter((r) => reqWho(r) === 'me').length; const due = o.filter((r) => reqWho(r) !== 'me' && nextNudge(r)?.overdue).length; const s = (db.subs || []).filter((x) => x.status === 'new').length; return o.length || s ? `${me} with me · ${o.length - me} waiting${due ? ' · ' + due + ' to nudge' : ''}${s ? ' · ' + s + ' new stories' : ''}` : 'Requests, follow-ups, tasks'; })()}</span></a>
-      <a class="tile" href="#/calendar"><span class="ic">🗓</span><b>Calendar</b><span>${(() => { const n = realEvents().filter((e) => e.date && daysTo(e.date) >= 0).sort((a, b) => a.date.localeCompare(b.date))[0]; const w = realEvents().filter((e) => e.date && daysTo(e.date) >= 0 && daysTo(e.date) <= 7).length; return n ? `Next: ${esc(t2(n))} in ${daysTo(n.date)} d${w ? ' · ' + w + ' this week' : ''}` : 'Events, term dates, posts'; })()}</span></a>
-      <a class="tile" href="#/planner"><span class="ic">🗒</span><b>Content planner</b><span>${(() => { const late = db.posts.filter(postLate).length, wk = db.posts.filter((p) => p.date && daysTo(p.date) >= 0 && daysTo(p.date) <= 7 && p.status !== 'posted').length; return db.posts.length ? `${wk} this week${late ? ' · ' + late + ' not ready' : ''}` : 'Ideas, production, scheduled posts'; })()}</span></a>
-      <a class="tile" href="#/hub/events"><span class="ic">📅</span><b>Events</b><span>Stories, approvals, food, imprest</span></a>
-      <a class="tile" href="#/hub/content"><span class="ic">📰</span><b>Content &amp; publications</b><span>Social, stories inbox, Edunation</span></a>
-      <a class="tile" href="#/hub/procurement"><span class="ic">🛒</span><b>Procurement &amp; stock</b><span>PRF, PUE process, warehouse</span></a>
-      <a class="tile" href="#/relations"><span class="ic">🏛</span><b>Partnerships &amp; media</b><span>${(() => { const r = db.entities?.rows || []; const o = (db.engagements || []).filter((g) => !['done', 'declined'].includes(g.status)).length; return r.length ? `${r.filter((e) => (e.status || 'Not contacted') === 'Not contacted').length} to reach · ${o} open` : `Entities, media, donors · ${o} open`; })()}</span></a>
-      <a class="tile" href="#/certs"><span class="ic">🎖</span><b>Certificates</b><span>${(() => { const n = (db.certs?.campaigns || []).reduce((a, c) => a + (c.issued || []).length, 0); return n ? n + ' issued' : 'Appreciation, Kafu, Akhlaquna…'; })()}</span></a>
-      <a class="tile" href="#/people"><span class="ic">👥</span><b>People &amp; consent</b><span>${consentLists().length ? (() => { const s = consentStats(consentStudents()); return `${s.public} of ${s.total} cleared · ${s.pending} no reply`; })() : db.lists.length ? db.lists.reduce((n, l) => n + l.people.length, 0) + ' people · ' + listsAge() : 'Staff and students'}</span></a>
-      <a class="tile" href="#/photos"><span class="ic">📷</span><b>Official school photography</b><span>${(() => { const sh = (db.shoots || [])[db.shoots.length - 1]; if (!sh) return 'Photo days, absentees, parent notices'; const g = shootGroups(); let d = 0, t = 0, a = 0; for (const k of Object.keys(sh.classes)) { const c = classCount(sh, k, g); d += c.done; t += c.total; a += c.absent + c.retake; } return `${esc(sh.name || 'Photo day')}: ${d}/${t}${a ? ' · ' + a + ' to make up' : ''}`; })()}</span></a>
-      <a class="tile" href="#/projects"><span class="ic">🗂</span><b>Projects</b><span>${db.projects.length ? (() => { const l = db.projects.reduce((n, p) => n + msLate(p), 0); return `${db.projects.length} projects${l ? ' · ' + l + ' milestones late' : ''}`; })() : 'Yearbook, annual report, newsletters…'}</span></a>
-      <a class="tile" href="#/community"><span class="ic">🌟</span><b>Community</b><span>${db.talents.length || db.occasions.length ? `${db.talents.length} talents · ${db.occasions.filter((o) => o.status !== 'done').length} occasions open` : 'Talents to cheer, occasions to mark'}</span></a>
-      <a class="tile" href="#/comms"><span class="ic">📣</span><b>Communicate</b><span>${commsItems().length} pending</span></a>
-      <a class="tile" href="#/settings"><span class="ic">⚙︎</span><b>Settings</b><span>Font, handle, data</span></a>
+      <a class="tile" href="#/track"><span class="ic">⏳</span><b>My work</b><span>${sub.work}</span></a>
+      <a class="tile" href="#/hub/events"><span class="ic">📅</span><b>Calendar &amp; events</b><span>${sub.events}</span></a>
+      <a class="tile" href="#/hub/content"><span class="ic">📰</span><b>Content &amp; publications</b><span>${sub.content}</span></a>
+      <a class="tile" href="#/relations"><span class="ic">🤝</span><b>Relations &amp; community</b><span>${sub.rel}</span></a>
+      <a class="tile" href="#/hub/procurement"><span class="ic">🛒</span><b>Procurement &amp; stock</b><span>${sub.proc}</span></a>
+      <a class="tile" href="#/hub/services"><span class="ic">🏫</span><b>School services</b><span>${sub.serv}</span></a>
+    </div>
+    <div class="list" style="margin-top:14px">
+      <a class="item" href="#/log"><span style="font-size:20px">🧾</span><div class="main"><div class="t">Capture log</div><div class="s">${db.log.length} captured · ${db.log.filter((l) => !logClosed(l)).length} still open${db.prefs.logUrl ? ' · in your Drive' : ''}</div></div><span class="chev">›</span></a>
+      <a class="item" href="#/settings"><span style="font-size:20px">⚙︎</span><div class="main"><div class="t">Settings</div><div class="s">Font, handle, people lists, data</div></div><span class="chev">›</span></a>
     </div>`);
-  wireOfflineNote($('#view'));
+  wireCapBox(v);
+  wireOfflineNote(v);
   if ($('#seenVer')) $('#seenVer').onclick = () => { db.prefs.seenVersion = APP_VERSION; save(); $('#whatsNew').remove(); };
 }
 
@@ -450,7 +459,7 @@ function socialView() {
   const latest = [...evs].sort((a, b) => (b.opened || b.created) - (a.opened || a.created))[0];
   const q = db.events.find((e) => e.quick);
   const drafts = q ? [...q.stories].reverse().slice(0, 8) : [];
-  const v = show('Social content', '#/', `
+  const v = show('Social content', '#/hub/content', `
     <h3>Create</h3>
     <div class="tiles" id="create">
       <button class="tile" data-t="story"><span class="ic">⬚</span><b>Story</b><span>9:16, 24 h</span></button>
@@ -830,16 +839,8 @@ function tasksView() {
   const support = {};
   for (const t of db.tasks.filter((x) => x.forOthers)) { const k = t.requestedBy || 'Someone'; (support[k] ||= { open: 0, done: 0 }); support[k][t.status === 'done' ? 'done' : 'open']++; }
   const doneToday = db.tasks.filter((t) => t.status === 'done' && t.doneAt && new Date(t.doneAt).toISOString().slice(0, 10) === today());
-  const v = show('Tasks & notes', '#/', `
-    <div class="field">
-      <div class="label">Capture</div>
-      <textarea id="cap" rows="3" placeholder="Tap the 🎤 on the keyboard and speak: who, what, by when…"></textarea>
-      <div class="row" style="margin-bottom:0"><button class="btn" id="capTask">Add as one task</button><button class="btn primary" id="capSort">Sort with ChatGPT</button></div>
-    </div>
-    ${db.inbox.length ? `<div class="verify"><div class="label">${db.inbox.length} note${db.inbox.length > 1 ? 's' : ''} waiting to be sorted</div>
-      ${db.inbox.map((n) => `<div class="hint" style="margin:4px 0">• ${esc(n.text)}</div>`).join('')}
-      <textarea id="ans" rows="3" placeholder="Paste ChatGPT's answer here"></textarea>
-      <div class="row" style="margin-bottom:0"><button class="btn primary" id="ansGo">Make tasks</button><button class="btn" id="reSort">Copy again</button><button class="btn ghost" id="clr">Clear</button></div></div>` : ''}
+  const v = show('Tasks & notes', '#/track', `
+    ${capBoxHtml()}
     <h3>Today · ${open.length} open${doneToday.length ? ` · ${doneToday.length} done today` : ''}</h3>
     <div class="seg" id="method"><button data-v="eisenhower">Eisenhower</button><button data-v="135">1-3-5</button><button data-v="due">By date</button></div>
     <div style="margin-top:12px">${body}</div>
@@ -848,26 +849,7 @@ function tasksView() {
     ${db.tasks.some((t) => t.status === 'done') ? '<a class="btn ghost" href="#/tasks/done" style="width:100%">Done tasks</a>' : ''}`);
   $$('#method button', v).forEach((b) => { b.classList.toggle('on', b.dataset.v === m); b.onclick = () => { db.prefs.method = b.dataset.v; save(); route(); }; });
   bindTaskRows(v);
-  $('#capTask', v).onclick = () => { const t = $('#cap', v).value.trim(); if (!t) return; const task = newTask({ title: t.split('\n')[0].slice(0, 120), notes: t }); db.tasks.push(task); save(); go('#/task/' + task.id); };
-  $('#capSort', v).onclick = () => {
-    const t = $('#cap', v).value.trim(); if (!t && !db.inbox.length) return toast('Say or type something first');
-    if (t) db.inbox.push({ id: uid('n'), text: t, at: Date.now() });
-    save(); openAI(sortPrompt(db.inbox.map((n) => n.text).join('\n---\n')), 'chatgpt'); route();
-  };
-  $('#reSort', v)?.addEventListener('click', () => openAI(sortPrompt(db.inbox.map((n) => n.text).join('\n---\n')), 'chatgpt'));
-  $('#clr', v)?.addEventListener('click', () => { if (confirm('Delete the waiting notes?')) { db.inbox = []; save(); route(); } });
-  $('#ansGo', v)?.addEventListener('click', () => {
-    try {
-      const o = parseAnswer($('#ans', v).value); const list = o.tasks || o.stories || [];
-      for (const p of list) {
-        const g = db.engagements.find((x) => x.title && p.engagement && x.title.toLowerCase() === String(p.engagement).toLowerCase());
-        db.tasks.push(newTask({ title: p.title || '', notes: p.notes || '', engagementId: g?.id || '', requestedBy: p.requestedBy || '', forOthers: !!p.forOthers, source: p.source || 'note',
-          urgent: !!p.urgent, important: p.important !== false, due: /^\d{4}-\d{2}-\d{2}$/.test(p.due || '') ? p.due : '', size: ['big', 'medium', 'small'].includes(p.size) ? p.size : 'medium',
-          emailTo: p.emailTo || '', draftSubject: p.draftSubject || '', draftBody: p.draftBody || '' }));
-      }
-      db.inbox = []; save(); toast(`${list.length} tasks added`); route();
-    } catch (e) { toast('Could not read that: ' + e.message, 5000); }
-  });
+  wireCapBox(v);
   $('#newTask', v).onclick = () => { const t = newTask(); db.tasks.push(t); save(); go('#/task/' + t.id); };
 }
 
@@ -1260,7 +1242,7 @@ function wireOfflineNote(root) {
 }
 
 function peopleView() {
-  const v = show('People lists', '#/', `
+  const v = show('People lists', '#/hub/services', `
     ${offlineNote()}
     <div class="hint">Staff and student lists, kept on this phone so they work without Wi-Fi. Pick people from them when you film.</div>
     <div class="list">${db.lists.map((l) => {
@@ -1514,7 +1496,7 @@ function consentView() {
   const classes = new Map();
   rows.forEach((r) => { const k = classKey(r.p); if (!classes.has(k)) classes.set(k, []); classes.get(k).push(r); });
   const keys = [...classes.keys()].sort((a, b) => gradeSort(a.split('_')[0], b.split('_')[0]) || a.localeCompare(b));
-  const v = show('Media consent', '#/', `
+  const v = show('Media consent', '#/hub/services', `
     ${offlineNote(lists)}
     <div class="card"><div class="label">All students</div>${consentBar(all)}
       <div class="hint" style="margin:6px 0 0"><b>${all.public}</b> can appear in public posts · <b>${all.school + all.class}</b> limited · <b>${all.none}</b> declined · <b>${all.pending + all.unknown}</b> no reply</div>
@@ -2258,7 +2240,7 @@ async function flushCertQueue() {
 
 function certsView() {
   const camps = [...db.certs.campaigns].sort((a, b) => b.created - a.created);
-  const v = show('Certificates', '#/', `
+  const v = show('Certificates', '#/hub/services', `
     <div class="hint">Every certificate uses the same locked design: <b>School</b> (TBZ) or <b>Official</b> (QF standard). Pick a kind to start.</div>
     <div class="tiles small">${Object.entries(CERT_TYPES).map(([k, t]) => `<button class="tile" data-t="${k}"><b>${esc(t.label)}</b><span>${t.frame === 'official' ? 'Official (QF)' : 'School (TBZ)'}</span></button>`).join('')}</div>
     ${db.certs.queue.length ? `<div class="verify offline"><div class="label">${db.certs.queue.length} certificate(s) not in the register yet</div><div class="hint" style="margin:4px 0 0">${esc(db.certs.lastLogError || 'They are sent when the app is online and the feed is linked.')}</div><button class="btn" id="flush" style="margin-top:8px">Send now</button></div>` : ''}
@@ -2593,12 +2575,13 @@ function saveEntity(e) {
 function relationsView() {
   const rows = db.entities.rows, open = db.engagements.filter((g) => !['done', 'declined'].includes(g.status)).length;
   const est = rows.filter((e) => ['Relationship established', 'Active partner'].includes(e.status)).length;
-  show('External relations', '#/', `
+  show('Relations & community', '#/', `
     <div class="tiles">
       <a class="tile" href="#/entities"><span class="ic">🏛</span><b>Entities register</b><span>${rows.length ? `${est} of ${rows.length} with a relationship` : 'Who to reach'}</span></a>
       <a class="tile" href="#/engage"><span class="ic">🤝</span><b>Opportunities</b><span>${open} open</span></a>
       <a class="tile" href="#/entities?c=Media"><span class="ic">📰</span><b>Media contacts</b><span>${rows.filter((e) => /^Media/.test(e.category)).length} outlets</span></a>
-      <a class="tile" href="#/certs"><span class="ic">🎖</span><b>Thank a partner</b><span>Official certificate</span></a>
+      <a class="tile" href="#/community"><span class="ic">🌟</span><b>Community</b><span>${db.talents.length} talents · ${db.occasions.filter((o) => o.status !== 'done').length} occasions open</span></a>
+      <a class="tile" href="#/comms"><span class="ic">📣</span><b>Communicate</b><span>${commsItems().length} messages to send</span></a>
     </div>
     <div class="hint">The register is a Google Sheet in your Drive, so it can be shared with the team. The app keeps a copy for when there’s no connection.</div>`);
   syncEntities().then((did) => { if (did && location.hash === '#/relations') route(); });
@@ -2860,7 +2843,8 @@ function trackView() {
     <div id="body" style="margin-top:12px"></div>
     <h3>Start</h3>
     <div class="tiles small">${Object.entries(REQ_TYPES).map(([k, t]) => `<a class="tile" href="#/newreq?type=${k}"><span class="ic">${t.icon}</span><b>${esc(t.label)}</b></a>`).join('')}</div>
-    <div class="list" style="margin-top:12px"><a class="item" href="#/tasks"><div class="main"><div class="t">Tasks &amp; notes</div><div class="s">Capture by voice, sort with ChatGPT</div></div><span class="chev">›</span></a>
+    <div class="list" style="margin-top:12px"><a class="item" href="#/tasks"><div class="main"><div class="t">All tasks</div><div class="s">${db.tasks.filter((t) => t.status !== 'done').length} open · Eisenhower, 1-3-5 or by date</div></div><span class="chev">›</span></a>
+      <a class="item" href="#/log"><div class="main"><div class="t">Capture log</div><div class="s">Everything you noted, and what became of it</div></div><span class="chev">›</span></a>
       <a class="item" href="#/roles"><div class="main"><div class="t">Who's who</div><div class="s">Default people for each role, for reminders</div></div><span class="chev">›</span></a></div>`);
   const render = () => {
     $$('#tab button', v).forEach((b) => b.classList.toggle('on', b.dataset.v === tab));
@@ -3164,15 +3148,13 @@ function edunationView() {
 
 // ---------- hubs: big sections on the home page ----------
 const HUBS = {
-  events: { title: 'Events', parent: '#/', tiles: () => [
+  events: { title: 'Calendar & events', parent: '#/', tiles: () => [
     ['#/calendar', '🗓', 'Calendar', 'Events, term dates, posts, clashes'],
     ['#/events', '📅', 'Events', `${realEvents().length} events · stories, speakers`],
     ['#/newreq?type=approval', '✅', 'Event approval', 'PUE / NCC'],
     ['#/newreq?type=procurement', '🛒', 'Buy for an event', 'Printables, activations, media'],
     ['#/newreq?type=food', '🍽', 'Food & hospitality', 'Request form, caterer'],
     ['#/newreq?type=imprest', '💵', 'Cash imprest', 'Petty cash for the day'],
-    ['#/certs', '🎖', 'Certificates', 'For winners and participants'],
-    ['#/photos', '📷', 'School photos', 'Photo days, absentees, parent notices'],
   ], links: ['Events calendar', 'Events folder (this year)', 'PUE events & NCC approval', 'Food services price lists'] },
   content: { title: 'Content & publications', parent: '#/', tiles: () => [
     ['#/planner', '🗒', 'Content planner', `${db.posts.filter((p) => p.status !== 'posted').length} in the pipeline`],
@@ -3180,8 +3162,7 @@ const HUBS = {
     ['#/inbox', '📥', 'Stories inbox', `${db.subs.filter((s) => s.status === 'new').length} new from staff`],
     ['#/edunation', '📰', 'PUE Edunation', `${db.subs.filter((s) => s.status === 'approved' && s.outlets.edunation && !s.sent.edunation).length} ready to send`],
     ['#/newreq?type=design', '🎨', 'Design or branding review', 'Brief → draft → approval'],
-    ['#/consent', '📷', 'Media consent', 'Before anything goes out'],
-    ['#/projects', '🗂', 'Projects', 'Yearbook, annual report, newsletters'],
+    ['#/projects', '🗂', 'Projects', `${db.projects.length ? db.projects.length + ' projects' : 'Yearbook, annual report, newsletters'}`],
   ], links: ['Social media plan', 'School newsletter', 'Yearbook project', 'Annual report', 'Website', 'Brand guidelines'] },
   procurement: { title: 'Procurement & stock', parent: '#/', tiles: () => [
     ['#/newreq?type=procurement', '🛒', 'New purchase request', 'PRF, SOW, PUE process'],
@@ -3192,6 +3173,12 @@ const HUBS = {
     ['#/entities?c=Supplier', '🏭', 'Suppliers', 'In the entities register'],
   ], links: ['Procurement folder', 'Procurement requests (this year)', 'PRF template', 'PUE procurement procedure'] },
 };
+HUBS.services = { title: 'School services', parent: '#/', tiles: () => [
+  ['#/photos', '📷', 'Official school photography', (() => { const sh = (db.shoots || [])[db.shoots.length - 1]; if (!sh) return 'Photo days, absentees, parent notices'; const g = shootGroups(); let d = 0, t = 0; for (const k of Object.keys(sh.classes)) { const c = classCount(sh, k, g); d += c.done; t += c.total; } return `${esc(sh.name || 'Photo day')}: ${d}/${t}`; })()],
+  ['#/certs', '🎖', 'Certificates', (() => { const n = (db.certs?.campaigns || []).reduce((a, c) => a + (c.issued || []).length, 0); return n ? n + ' issued' : 'Appreciation, Kafu, Akhlaquna…'; })()],
+  ['#/people', '👥', 'People lists', db.lists.length ? db.lists.reduce((n, l) => n + l.people.length, 0) + ' people · ' + listsAge() : 'Staff and students'],
+  ['#/consent', '✅', 'Media consent', consentLists().length ? (() => { const c = consentStats(consentStudents()); return `${c.public} of ${c.total} cleared · ${c.pending} no reply`; })() : 'Before anything goes out'],
+], links: ['Photography folder', 'Certificates folder', 'Consent tracker'] };
 function hubView(key, sub) {
   const H = HUBS[key]; if (!H) return location.replace('#/');
   const links = db.prefs.links[key] ||= [];
@@ -3613,6 +3600,7 @@ function importRequests(o) {
 
 // ---------- version history: one line per update, newest first. Add an entry with every release. ----------
 const VERSIONS = [
+  { v: '1.15', date: '2026-12-06', notes: ['Home is simpler: one box for whatever is on your mind, a Today list of what to act on, and six areas (My work, Calendar & events, Content & publications, Relations & community, Procurement & stock, School services). Each screen now lives in one area only, and Back takes you to it', 'Capture: type or dictate; the app suggests what it is (task, request, event, post idea, opportunity, occasion, a win to cheer, or just a note) and files it in the right place with one tap. Several lines can be saved at once, or sorted with ChatGPT', 'Capture log: everything you noted and what became of it (open, done, closed, posted…); notes can be turned into a task or request later. Kept in a Google Sheet in your Drive (feed v6), with a Today tab of actionables'] },
   { v: '1.14', date: '2026-12-06', notes: ['Calendar: the 40 events of 2026–27 and the term dates (breaks, exams, PD days) are now built in, no import needed; month view with priorities, posts, holidays and exams; flags for back-to-back events, busy weeks and events during exams or breaks', 'Event priority (high, medium, low) and clash warnings on each event', 'Content planner: idea → planned → in production (checklist per format) → ready → scheduled → posted, with consent checks, captions in English and Arabic (with ChatGPT), make it in the studio, and the standard posts for each event (save the date, day-of stories, highlights, reel, cross-post)', 'Content planner follows the TBZ Content Calendar sheet: import the Idea Bank and calendar tabs, copy rows or a CSV back into the sheet'] },
   { v: '1.13', date: '2026-12-06', notes: ['Community: a register of students, staff, parents and alumni with talents and successes beyond school (athletes, artists, competitors, public figures), with permission to celebrate publicly', 'Achievements and competitions: good-luck messages before, congratulations after, a post or newsletter entry (only with permission and media consent) and a certificate', 'Occasions: weddings, new babies, family graduations, Hajj, new joiners, farewells, get-well and condolences, with a bilingual message and gestures (card, flowers, gift from stock, visit)', 'Communicate lists the messages to send'] },
   { v: '1.12', date: '2026-12-06', notes: ['Communicate on the home page: focal persons to ask for, focals to brief, points to clarify, photos to collect and entries to ask for, each with the people and a drafted email', 'Year events from the calendars: owner (Primary or Middle leadership), focal person, and a prep pack per event (PRF & SOW, approval, food, media coverage, social posts); a task when an event in the next 60 days has no focal', 'Official school photography: import the company roster (student ID, sitting ID, parent email, status), photos-ready and collect-at-reception notices, reminders for packs not collected, a reception desk with signature, and a collection log', 'Projects: Annual Report 2026–27, Yearbook 2026–27, Primary monthly letter, Middle newsletter, photography and video, social media, alumni and legacy, partnerships, corporate gifts, PR store, with requirements, milestones and entry counts', 'Stock by category: corporate gifts (who received what) and PR store (prices and sales)', 'PRF: the Director’s approval can be an email (or DocuSign)'] },
@@ -3687,7 +3675,7 @@ function absentText(s, k, p) {
 async function shareText(t, label) { if (navigator.share) { try { await navigator.share({ text: t }); return; } catch (e) { if (e.name === 'AbortError') return; } } toast((await copyText(t)) ? label + ' copied' : 'Could not copy'); }
 
 function photosView() {
-  const v = show('School photos', '#/', `
+  const v = show('School photos', '#/hub/services', `
     <div class="hint">Photo days with the photography company: who is photographed, who was absent, and what parents were told. Names come from the people lists.</div>
     <div class="list">${db.shoots.map((s) => { const g = shootGroups(); let t = 0, d = 0, a = 0; for (const k of Object.keys(s.classes)) { const c = classCount(s, k, g); t += c.total; d += c.done; a += c.absent + c.retake; } return `<a class="item" href="#/shoot/${s.id}"><span style="font-size:22px">📷</span><div class="main"><div class="t">${esc(s.name || 'Photo day')}</div><div class="s">${esc([s.company, `${d} of ${t} done`, a && a + ' to make up'].filter(Boolean).join(' · '))}</div></div><span class="chev">›</span></a>`; }).join('') || '<div class="hint">No photo days yet.</div>'}</div>
     <button class="btn primary big" id="newShoot" style="width:100%;margin-top:10px">+ New photo day</button>
@@ -4081,7 +4069,7 @@ const msLate = (p) => p.ms.filter((m) => !m.done && m.due < today()).length;
 const msNext = (p) => p.ms.filter((m) => !m.done).sort((a, b) => a.due.localeCompare(b.due))[0];
 function projectsView() {
   const missing = PROJ_TPL.filter((t) => !db.projects.some((p) => p.key === t.key));
-  const v = show('Projects', '#/', `
+  const v = show('Projects', '#/hub/content', `
     <div class="hint">The year’s strategic projects with their requirements and milestones. Entries from staff (stories inbox) feed the newsletters, the yearbook and the annual report.</div>
     <div class="list">${db.projects.map((p) => { const n = msNext(p), late = msLate(p); return `<a class="item" href="#/project/${p.id}"><span style="font-size:22px">${p.icon || '🗂'}</span><div class="main"><div class="t">${esc(p.name)}</div><div class="s">${esc(p.owner)}${late ? ` · <span style="color:var(--red)">${late} late</span>` : ''}${n ? ' · next: ' + esc(n.text) + ' (' + fmtDay(new Date(n.due + 'T12:00').getTime()) + ')' : ' · all milestones done'}</div></div><span class="chev">›</span></a>`; }).join('') || '<div class="hint">No projects yet.</div>'}</div>
     ${missing.length ? `<button class="btn primary big" id="addStd" style="width:100%;margin-top:10px">Add the standard 2026–27 projects (${missing.length})</button><div class="hint">${missing.map((t) => esc(t.name)).join(' · ')}</div>` : ''}
@@ -4183,7 +4171,7 @@ function communityView(tab = 'talents') {
   const pend = communityItems().length;
   const tals = db.talents.filter((t) => !area || t.area === area).sort((a, b) => TAL_LEVELS.indexOf(b.level) - TAL_LEVELS.indexOf(a.level) || a.name.localeCompare(b.name));
   const occ = db.occasions.slice().sort((a, b) => (a.status === 'done') - (b.status === 'done') || (b.date || '').localeCompare(a.date || ''));
-  const v = show('Community', '#/', `
+  const v = show('Community', '#/relations', `
     <div class="hint">Talents and achievements to cheer, and personal occasions to mark with a message or a gesture. Kept on this phone only. ${pend ? `<a href="#/comms">${pend} to send in Communicate ›</a>` : ''}</div>
     <div class="seg"><a href="#/community/talents" class="${tab === 'talents' ? 'on' : ''}">Talents (${db.talents.length})</a><a href="#/community/occasions" class="${tab === 'occasions' ? 'on' : ''}">Occasions (${db.occasions.filter((o) => o.status !== 'done').length})</a></div>
     ${tab === 'talents' ? `
@@ -4319,7 +4307,7 @@ function calendarView() {
       ${o.p.map(postRow).join('')}</div>`; }).join('');
   const next30 = realEvents().filter((e) => e.date && daysTo(e.date) >= 0 && daysTo(e.date) <= 30);
   const warn = next30.flatMap((e) => evFlags(e).filter(([t]) => /Back-to-back|holiday|exams/.test(t)).map(([t]) => `${t2(e)}: ${t}`));
-  const v = show('Calendar', '#/', `
+  const v = show('Calendar', '#/hub/events', `
     <div class="card"><div class="label">Next 30 days: ${next30.length} events · ${next30.filter((e) => evPrio(e) === 'high').length} high priority · ${next30.filter((e) => !e.focalName).length} without a focal · ${db.posts.filter((p) => p.date && daysTo(p.date) >= 0 && daysTo(p.date) <= 30).length} posts</div>${warn.length ? `<div class="hint" style="margin:6px 0 0">${[...new Set(warn)].slice(0, 5).map((w) => '⚠︎ ' + esc(w)).join('<br>')}</div>` : ''}</div>
     <div class="seg">${[['', 'All'], ['primary', 'Primary'], ['middle', 'Middle'], ['posts', 'Posts']].map(([k, n]) => `<a href="#/calendar?m=${ym}${k ? '&f=' + k : ''}" class="${k === f ? 'on' : ''}">${n}</a>`).join('')}</div>
     <div class="row" style="align-items:center;margin:10px 0 4px"><a class="btn" href="#/calendar?m=${addMonths(ym, -1)}${f ? '&f=' + f : ''}" style="flex:none;width:auto">‹</a><b style="flex:1;text-align:center;font-size:18px">${esc(monName(ym))}</b><a class="btn" href="#/calendar?m=${addMonths(ym, 1)}${f ? '&f=' + f : ''}" style="flex:none;width:auto">›</a></div>
@@ -4370,7 +4358,7 @@ function plannerView() {
   const list = tab === 'soon' ? soon : xs.filter((p) => p.status === tab).sort((a, b) => (a.date || '9').localeCompare(b.date || '9'));
   const late = xs.filter(postLate).length;
   const upEv = realEvents().filter((e) => e.date && daysTo(e.date) >= 0 && daysTo(e.date) <= 45 && !postsFor(e).length);
-  const v = show(ev ? 'Posts: ' + t2(ev) : 'Content planner', ev ? '#/event/' + ev.id : '#/', `
+  const v = show(ev ? 'Posts: ' + t2(ev) : 'Content planner', ev ? '#/event/' + ev.id : '#/hub/content', `
     <div class="card"><div class="label">${xs.filter((p) => p.status !== 'posted').length} in the pipeline · ${xs.filter((p) => p.status === 'ready' || p.status === 'scheduled').length} ready · ${late ? `<span style="color:var(--red)">${late} due within 3 days and not ready</span>` : 'nothing late'}</div>
       <div class="hint" style="margin:4px 0 0">Idea → planned (date, format) → in production (checklist) → ready (content, caption, consent) → scheduled → posted.</div></div>
     <div class="chips" style="margin:8px 0">${tabs.map(([k, n]) => `<a class="btn ${k === tab ? 'primary' : ''}" href="#/planner?t=${k}${evId ? '&event=' + evId : ''}" style="display:inline-block;width:auto;padding:5px 10px;font-size:14px;margin:2px">${esc(n)}</a>`).join('')}</div>
@@ -4458,6 +4446,284 @@ Answer only with JSON: {"captionEN": "...", "captionAR": "..."}`);
   $('#del', v).onclick = () => { if (confirm('Delete this post?')) { db.posts = db.posts.filter((x) => x !== p); save(); go('#/planner'); } };
 }
 
+// ================= Capture: one box for whatever is on your mind =================
+// You type or dictate; the app suggests where it belongs (task, request, event, post idea, opportunity,
+// occasion, a win to cheer, or just a note); one tap files it in the right place and adds a line to the
+// capture log. The log is kept in a Google Sheet in your Drive (feed v6), with a "Today" tab of actionables.
+db.log ||= [];
+const CAP = {
+  task: ['✅', 'Task', 'Something I have to do'],
+  request: ['🛒', 'Request', 'Purchase, approval, food, design'],
+  event: ['📅', 'Event', 'Something happening on a date'],
+  post: ['🗒', 'Post idea', 'Goes to the content planner'],
+  engage: ['🤝', 'Opportunity', 'Partner, media, an invitation'],
+  occasion: ['💐', 'Occasion', 'Wedding, baby, get well, condolence…'],
+  talent: ['🏆', 'Win to cheer', 'A student or staff success'],
+  note: ['📝', 'Just a note', 'Keep it in the log, no action'],
+};
+const CAP_RULES = [
+  ['request', /\b(buy|order|purchas\w*|quotations?|quotes?|prf|sow|suppliers?|vendors?|printing|print|banners?|roll-?ups?|backdrops?|merch\w*|giveaways?|invoices?|imprest|petty cash)\b/i, 3],
+  ['request', /\b(approval|approve|ncc|permit|catering|caterer|food|lunch|breakfast|coffee|snacks?|hospitality|artwork)\b/i, 2],
+  ['post', /\b(post|reels?|stor(y|ies)|instagram|insta|carousel|caption|tiktok|linkedin|facebook|tweet|social media|publish|content idea)\b/i, 3],
+  ['event', /\b(event|ceremony|assembly|visit|fair|workshop|conference|tournament|celebration|open day|exhibition|launch|parade|gala|festival|sports day|national day|graduation ceremony)\b/i, 2],
+  ['engage', /\b(partner\w*|sponsor\w*|mou|embassy|ministry|journalist|newspaper|press|interview|media request|invited us|invitation|opportunity|collaborat\w*)\b/i, 2],
+  ['occasion', /\b(married|wedding|got engaged|baby|newborn|gave birth|graduated|graduating|condolences?|passed away|died|funeral|sick|hospital\w*|surgery|get well|promoted|promotion|hajj|umrah|farewell|retir\w*|leaving us|new joiner|joined us)\b/i, 3],
+  ['talent', /\b(won|wins|winner|champions?|championship|medals?|olympi\w*|selected for|representing|national team|trophy|first place|1st place|gold|silver|bronze|scholarship|qualified)\b/i, 3],
+  ['task', /\b(send|call|email|e-mail|ask|remind|follow[- ]?up|check|prepare|draft|book|confirm|update|share|reply|meet|schedule|review|fix|submit|collect|need to|have to|must|don'?t forget|remember to|to ?do)\b/i, 2],
+];
+function capKinds(text) {
+  const sc = {};
+  for (const [k, re, w] of CAP_RULES) { const m = String(text).match(new RegExp(re.source, 'gi')); if (m) sc[k] = (sc[k] || 0) + w * Math.min(m.length, 2); }
+  if (sc.talent && sc.occasion && /\b(won|winner|medal|champion)/i.test(text)) sc.talent += 2;
+  if (sc.event && !capDate(text)) sc.event -= 1;
+  const ranked = Object.keys(sc).filter((k) => sc[k] > 0).sort((a, b) => sc[b] - sc[a]);
+  for (const k of ranked.length ? ['task', 'note'] : ['note', 'task']) if (!ranked.includes(k)) ranked.push(k);
+  return ranked.concat(Object.keys(CAP).filter((k) => !ranked.includes(k)));
+}
+const capReqType = (s) => (/\b(imprest|petty cash)\b/i.test(s) ? 'imprest' : /\b(approval|approve|ncc|permit)\b/i.test(s) ? 'approval' : /\b(food|cater\w*|lunch|breakfast|coffee|snacks?|hospitality)\b/i.test(s) ? 'food' : /\b(design|artwork|logo|branding)\b/i.test(s) && !/\b(buy|order|purchas)/i.test(s) ? 'design' : /\b(buy|order|purchas\w*|quot\w*|prf|print\w*|banners?|roll-?ups?|backdrops?|merch\w*|giveaways?|suppliers?)\b/i.test(s) ? 'procurement' : 'general');
+const capOccType = (s) => (/married|wedding|engaged/i.test(s) ? 'wedding' : /baby|newborn|birth/i.test(s) ? 'newborn' : /condolence|passed away|died|funeral/i.test(s) ? 'condolence' : /sick|hospital|surgery|get well/i.test(s) ? 'getwell' : /graduat/i.test(s) ? 'graduation' : /promot/i.test(s) ? 'promotion' : /hajj|umrah/i.test(s) ? 'hajj' : /farewell|retir|leaving/i.test(s) ? 'farewell' : /joiner|joined|welcome/i.test(s) ? 'welcome' : 'other');
+const MONS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+function capDate(s) {
+  const t = String(s).toLowerCase(), d0 = today(), wd0 = new Date(d0 + 'T12:00').getDay();
+  const ymd = (y, m, d) => { if (m < 1 || m > 12 || d < 1 || d > 31) return ''; let iso = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`; if (!y.toString().length || daysTo(iso) < -60) iso = `${+y + 1}${iso.slice(4)}`; return iso; };
+  const Y = +d0.slice(0, 4); let m;
+  if ((m = t.match(/\b(\d{4})-(\d{2})-(\d{2})\b/))) return m[0];
+  if (/\bday after tomorrow\b/.test(t)) return addDays(d0, 2);
+  if (/\btomorrow\b/.test(t)) return addDays(d0, 1);
+  if (/\b(today|tonight|asap|this morning|this afternoon)\b/.test(t)) return d0;
+  if ((m = t.match(/\bin (\d+) days?\b/))) return addDays(d0, +m[1]);
+  if ((m = t.match(/\bin (\d+) weeks?\b/))) return addDays(d0, 7 * m[1]);
+  if (/\b(end of (the|this) week|this week)\b/.test(t)) return addDays(d0, (4 - wd0 + 7) % 7); // Thursday: last school day
+  if (/\bnext week\b/.test(t)) return addDays(d0, ((0 - wd0 + 7) % 7) || 7); // next Sunday
+  if ((m = t.match(/\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?(?:\s+(\d{4}))?\b/))) return ymd(m[3] || Y, MONS.indexOf(m[2]) + 1, +m[1]);
+  if ((m = t.match(/\b(jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b/))) return ymd(Y, MONS.indexOf(m[1]) + 1, +m[2]);
+  if ((m = t.match(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/))) return ymd(m[3] ? (m[3].length === 2 ? 2000 + +m[3] : +m[3]) : Y, +m[2], +m[1]); // day/month, as in Qatar
+  if ((m = t.match(/\b(next\s+)?(sun|mon|tue|wed|thu|fri|sat)(?:day|sday|nesday|rsday|urday)?\b/))) {
+    const wd = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'].indexOf(m[2]); let ahead = (wd - wd0 + 7) % 7 || 7; if (m[1] && ahead < 7) ahead += 0;
+    return addDays(d0, ahead);
+  }
+  return '';
+}
+const CAP_STOP = new Set('I We Our The This That Please Ok Okay So And But For From With To Ask Call Email Tell Remind Send Order Buy Need Remember Don\'t Grade Year School Primary Middle Secondary Qatar Doha TBZ PUE QF NCC PRF SOW Instagram Facebook TikTok LinkedIn Reel Story Post Today Tomorrow Monday Tuesday Wednesday Thursday Friday Saturday Sunday January February March April May June July August September October November December Jan Feb Mar Apr Jun Jul Aug Sep Oct Nov Dec Mr Ms Mrs Dr Miss Day Week Sports National Family Event Arabic English Student Students Staff Teacher Teachers Parent Parents He She His Her They Their It'.split(' '));
+function capWho(s) {
+  const re = /\b(?:(Mr|Ms|Mrs|Dr|Miss|Ustadh|Ustadha)\.?\s+)?([A-Z][a-z'’-]+(?:\s+(?:Al|al|bin|bint|Bin|Bint|El|el)?-?\s?[A-Z][a-z'’-]+)?)/g;
+  let m; while ((m = re.exec(s))) { const first = m[2].split(/\s+/)[0]; if (m[1] || !CAP_STOP.has(first)) return (m[1] ? m[1] + ' ' : '') + m[2]; }
+  return '';
+}
+function capTitle(s) {
+  let t = String(s).trim().split(/\n|(?<=[.!?])\s+/)[0] || '';
+  t = t.replace(/^(ok(ay)?|so|um+|uh+|please|pls)[,\s]+/i, '').replace(/^(i|we) (need|have|must|should|want|got) to\s+/i, '').replace(/^(need|have|remember|don'?t forget) to\s+/i, '').replace(/^(remind me to|note( that)?:?|idea:?|todo:?)\s*/i, '');
+  t = t.charAt(0).toUpperCase() + t.slice(1);
+  return t.length > 90 ? t.slice(0, 88).replace(/\s+\S*$/, '') + '…' : t;
+}
+const CAP_URGENT = /\b(urgent|urgently|asap|immediately|right away|today)\b/i;
+// File the text where it belongs and add it to the log. o: { title, due, task: {...extra task fields} }
+function capSave(text, kind, o = {}) {
+  text = String(text || '').trim(); if (!text) return null;
+  const title = o.title || capTitle(text), due = o.due ?? capDate(text), who = o.who ?? capWho(text);
+  let ref = null, href = '';
+  if (kind === 'task') {
+    const t = newTask({ title, notes: text === title ? '' : text, due, urgent: CAP_URGENT.test(text), source: 'capture',
+      forOthers: /\b(asked me|wants me|for (mr|ms|mrs|dr)\b)/i.test(text), requestedBy: /\b(asked me|wants me|from|for)\b/i.test(text) ? who : '', ...(o.task || {}) });
+    db.tasks.push(t); ref = ['task', t.id]; href = '#/task/' + t.id;
+  } else if (kind === 'request') {
+    const r = newRequest(o.type || capReqType(text), { title, notes: text, needBy: due }); reqLog(r, 'Captured: ' + text.slice(0, 300)); db.requests.push(r); ref = ['request', r.id]; href = '#/req/' + r.id;
+  } else if (kind === 'event') {
+    const e = newEvent({ titleEN: title, date: due, description: text, owner: /\bmiddle\b/i.test(text) ? 'middle' : /\bprimary\b/i.test(text) ? 'primary' : '' }); db.events.push(e); ref = ['event', e.id]; href = '#/event/' + e.id;
+  } else if (kind === 'post') {
+    const p = newPost({ title, date: due, status: due ? 'planned' : 'idea', notes: text, format: /\b(reels?|video)\b/i.test(text) ? 'Reel' : /\bstor(y|ies)\b/i.test(text) ? 'Story' : /\bcarousel\b/i.test(text) ? 'Carousel' : 'Single post', platform: /\bstor(y|ies)\b/i.test(text) ? 'Instagram Story' : /linkedin/i.test(text) ? 'LinkedIn' : /facebook/i.test(text) ? 'Facebook' : 'Instagram feed' });
+    db.posts.push(p); ref = ['post', p.id]; href = '#/post/' + p.id;
+  } else if (kind === 'engage') {
+    const g = newEngagement({ title, description: text, due, org: o.org || '' }); g.log.push({ at: Date.now(), text: 'Captured' }); db.engagements.push(g); ref = ['engage', g.id]; href = '#/engage/' + g.id;
+  } else if (kind === 'occasion') {
+    const c = newOcc({ name: who, type: capOccType(text), date: due || today(), notes: text, who: /\b(student|grade|class)\b/i.test(text) ? 'student' : /\b(parent|mother|father)\b/i.test(text) ? 'parent' : 'staff' }); db.occasions.push(c); ref = ['occasion', c.id]; href = '#/occasion/' + c.id;
+  } else if (kind === 'talent') {
+    const up = /\b(will|going to|selected|upcoming|next|qualified|representing)\b/i.test(text);
+    const tl = newTalent({ name: who, who: /\b(teacher|staff|colleague|mr|ms|mrs|dr)\b/i.test(text) ? 'staff' : 'student', detail: title, notes: text });
+    tl.wins.push({ id: uid('w'), title, date: due || (up ? '' : today()), level: /olympi|world|international/i.test(text) ? 'International' : /national|qatar/i.test(text) ? 'National' : 'School', status: up ? 'upcoming' : 'result', result: '' });
+    db.talents.push(tl); ref = ['talent', tl.id]; href = '#/talent/' + tl.id;
+  }
+  const l = { id: uid('lg'), at: Date.now(), text, kind, title, due: due || '', ref, href, sent: '', done: false };
+  db.log.unshift(l); save(); flushLogSoon();
+  return l;
+}
+const capWhere = (l) => (l.href ? `<a href="${l.href}">Open ›</a>` : '');
+
+// A note can be turned into something else later.
+function capConvert(l, kind) {
+  const n = capSave(l.text, kind, { title: l.title }); if (!n) return;
+  db.log = db.log.filter((x) => x.id !== n.id); Object.assign(l, { kind, ref: n.ref, href: n.href, sent: '' }); save(); flushLogSoon(); return l;
+}
+
+// What became of each captured line: read live from the item it created.
+function logStatus(l) {
+  const [k, id] = l.ref || [];
+  if (k === 'task') { const t = db.tasks.find((x) => x.id === id); return !t ? 'Removed' : t.status === 'done' ? 'Done' : isOverdue(t) ? 'Overdue' : 'Open'; }
+  if (k === 'request') { const r = db.requests.find((x) => x.id === id); return !r ? 'Removed' : r.closed ? 'Closed' : reqStage(r)[1]; }
+  if (k === 'event') { const e = getEvent(id); return !e ? 'Removed' : e.date && daysTo(e.date) < 0 ? 'Past' : 'Upcoming'; }
+  if (k === 'post') { const p = db.posts.find((x) => x.id === id); return !p ? 'Removed' : (PST.find((s) => s[0] === p.status) || PST[0])[1]; }
+  if (k === 'engage') { const g = engById(id); return !g ? 'Removed' : statusName(g.status); }
+  if (k === 'occasion') { const c = db.occasions.find((x) => x.id === id); return !c ? 'Removed' : c.status === 'done' ? 'Done' : 'Open'; }
+  if (k === 'talent') return db.talents.some((x) => x.id === id) ? 'In the register' : 'Removed';
+  return l.done ? 'Done' : 'Noted';
+}
+const logClosed = (l) => ['Done', 'Closed', 'Past', 'Posted', 'Removed', 'Declined'].includes(logStatus(l));
+
+// ---------- Today: what to act on, from everything in the app ----------
+function actionables() {
+  const out = [], add = (o) => out.push(o), soon = addDays(today(), 1);
+  for (const t of db.tasks.filter((x) => x.status !== 'done' && ((x.due && x.due <= soon) || x.urgent))) {
+    const d = t.due ? daysTo(t.due) : 0;
+    add({ icon: '✅', area: 'Task', title: t.title || 'Untitled task', sub: !t.due ? 'Urgent' : d < 0 ? `<span style="color:var(--red)">${-d} day${d === -1 ? '' : 's'} overdue</span>` : d === 0 ? 'Due today' : 'Due tomorrow', due: t.due, href: '#/task/' + t.id, w: d < 0 ? 100 : d === 0 ? 92 : 80, id: 'tk_' + t.id });
+  }
+  for (const r of db.requests.filter((x) => !x.closed)) {
+    if (reqWho(r) === 'me') { const lt = r.type === 'procurement' && r.stage <= 1 ? leadTime(r) : null; add({ icon: reqType(r).icon, area: 'Request', title: r.title || reqType(r).label, sub: `Your step: ${esc(reqStage(r)[1])}${lt?.late ? ' · <span style="color:var(--red)">past the PUE lead time</span>' : ''}`, due: r.needBy, href: '#/req/' + r.id, w: lt?.late ? 90 : 70, id: 'rq_' + r.id }); continue; }
+    const nn = nextNudge(r); if (nn?.overdue && !nn.done) add({ icon: '🔔', area: 'Follow-up', title: `Nudge: ${r.title || reqType(r).label}`, sub: `${esc(reqPerson(r).name || roleName(reqWho(r)))} · ${esc(LADDER[nn.step][1])}`, href: '#/req/' + r.id, w: 74, id: 'nd_' + r.id });
+  }
+  const cm = commsItems(); if (cm.length) add({ icon: '📣', area: 'Communicate', title: `${cm.length} message${cm.length > 1 ? 's' : ''} to send`, sub: cm.slice(0, 2).map((x) => esc(x.title)).join(' · '), href: '#/comms', w: 76, id: 'comms' });
+  for (const p of db.posts.filter(postLate)) { const d = daysTo(p.date); add({ icon: '🗒', area: 'Content', title: p.title || 'Post', sub: `${esc((PST.find((s) => s[0] === p.status) || PST[0])[1])} · ${d < 0 ? `<span style="color:var(--red)">was due ${-d} d ago</span>` : d === 0 ? 'goes out today' : 'goes out in ' + d + ' d'}`, due: p.date, href: '#/post/' + p.id, w: 88 - d, id: 'po_' + p.id }); }
+  for (const e of realEvents().filter((x) => x.date && daysTo(x.date) >= 0 && daysTo(x.date) <= 14)) {
+    const d = daysTo(e.date), pd = prepDone(e); if (pd >= PREP.length) continue;
+    add({ icon: '📅', area: 'Event', title: t2(e), sub: `${d === 0 ? 'Today' : 'in ' + d + ' d'} · prep ${pd}/${PREP.length}`, due: e.date, href: '#/event/' + e.id, w: 82 - d, id: 'ev_' + e.id });
+  }
+  for (const p of db.projects || []) for (const m of p.ms.filter((x) => !x.done && x.due && daysTo(x.due) < 0 && !x.ask)) add({ icon: '🗂', area: 'Project', title: m.text, sub: `${esc(p.name)} · <span style="color:var(--red)">${-daysTo(m.due)} d late</span>`, due: m.due, href: '#/project/' + p.id, w: 66, id: 'ms_' + m.id });
+  const ns = db.subs.filter((s) => s.status === 'new').length; if (ns) add({ icon: '📥', area: 'Content', title: `${ns} new stor${ns > 1 ? 'ies' : 'y'} from staff to review`, sub: 'Stories inbox', href: '#/inbox', w: 62, id: 'subs' });
+  const ne = db.engagements.filter((g) => g.status === 'new').length; if (ne) add({ icon: '🤝', area: 'Relations', title: `${ne} opportunit${ne > 1 ? 'ies' : 'y'} not routed yet`, sub: 'Send to leadership or pick a focal', href: '#/engage', w: 60, id: 'eng' });
+  const nt = db.log.filter((l) => l.kind === 'note' && !l.done && Date.now() - l.at < 14 * 86400000).length; if (nt) add({ icon: '📝', area: 'Notes', title: `${nt} note${nt > 1 ? 's' : ''} to look at`, sub: 'Make each a task, or tick it off', href: '#/log?k=note', w: 40, id: 'notes' });
+  return out.sort((a, b) => b.w - a.w);
+}
+const actRow = (a) => `<a class="item" href="${a.href}"><span style="font-size:22px">${a.icon}</span><div class="main"><div class="t">${esc(a.title)}</div><div class="s">${esc(a.area)} · ${a.sub}</div></div><span class="chev">›</span></a>`;
+function todayHtml() {
+  const xs = actionables();
+  return `<h3>Today${xs.length ? ' · ' + xs.length + ' to act on' : ''}</h3>
+    <div class="list">${xs.slice(0, 5).map(actRow).join('') || '<div class="hint" style="padding:10px 4px">Nothing due. Capture what comes up above.</div>'}
+    ${xs.length > 5 ? `<a class="item" href="#/today"><div class="main"><div class="t">See all ${xs.length}</div></div><span class="chev">›</span></a>` : ''}</div>`;
+}
+function todayView() {
+  const xs = actionables(), areas = [...new Set(xs.map((a) => a.area))];
+  show('Today', '#/', `${areas.map((ar) => `<h3>${esc(ar)}</h3><div class="list">${xs.filter((a) => a.area === ar).map(actRow).join('')}</div>`).join('') || '<div class="hint">Nothing due.</div>'}
+    <div class="hint">The same list is written to the “Today” tab of your capture log sheet each time the app syncs.</div>`);
+}
+
+// ---------- the capture box (home, and Tasks) ----------
+function capBoxHtml() {
+  return `<div class="card" id="capBox"><div class="label">What’s on your mind?</div>
+    <textarea id="capIn" rows="2" placeholder="Type, or tap 🎤 on the keyboard. e.g. “Order 300 flags for National Day by Thursday”"></textarea>
+    <div id="capOut"></div>
+    ${db.inbox.length ? `<div class="verify" style="margin-top:8px"><div class="label">${db.inbox.length} note${db.inbox.length > 1 ? 's' : ''} sent to ChatGPT</div>
+      <textarea id="capAns" rows="2" placeholder="Paste ChatGPT’s answer here"></textarea>
+      <div class="row" style="margin-bottom:0"><button class="btn primary" id="capAnsGo">File them</button><button class="btn" id="capRe">Copy again</button><button class="btn ghost" id="capClr">Clear</button></div></div>` : ''}
+  </div>`;
+}
+function capPrompt(text) {
+  const engs = db.engagements.filter((g) => !['done', 'declined'].includes(g.status)).map((g) => `- ${g.title}`).join('\n');
+  return `I am the communications/PR focal of a school in Qatar (school week Sunday–Thursday). Sort my notes below into separate items. Today is ${today()}.
+${engs ? 'My open engagements:\n' + engs + '\n' : ''}
+Notes (spoken, may be messy):
+"""
+${text}
+"""
+
+For each item pick ONE kind:
+- "task": something I must do
+- "request": a purchase, an event approval, food/hospitality, a design or print review, petty cash
+- "event": something happening on a date that the school runs or attends
+- "post": an idea for a social media post
+- "engage": an external partner, media, sponsor or invitation to follow up
+- "occasion": a personal occasion of a colleague or family (wedding, new baby, graduation, get well, condolence, farewell)
+- "talent": a student's or colleague's success or competition to cheer
+- "note": information only, no action
+Use first names only, and do not include any student's full name.
+For tasks: "forOthers": true and "requestedBy" if someone asked me; "urgent" for a near deadline; size "big" (half a day+), "medium" (an hour) or "small" (minutes); if it needs a message, a short polite draft in the language the person expects.
+Reply with ONLY one JSON code block:
+{"items":[{"kind":"task","title":"","notes":"","due":"YYYY-MM-DD or empty","requestedBy":"","forOthers":false,"urgent":false,"size":"medium","emailTo":"","draftSubject":"","draftBody":""}]}`;
+}
+let capLast = null;
+function wireCapBox(root, after = () => route()) {
+  const inp = $('#capIn', root), out = $('#capOut', root);
+  let kinds = [];
+  const lines = () => inp.value.split(/\n+/).map((s) => s.replace(/^\s*[-•*\d.)]+\s*/, '').trim()).filter((s) => s.length > 2);
+  const render = () => {
+    const t = inp.value.trim();
+    if (!t) { const last = capLast && Date.now() - capLast.at < 120000 ? capLast : null;
+    out.innerHTML = last ? `<div class="hint" style="margin:6px 0 0">✓ Saved as ${esc(CAP[last.kind][1].toLowerCase())}: ${esc(last.title)} · ${capWhere(last)} · <a href="#" id="capUndo">Undo</a></div>` : ''; wireUndo(); return; }
+    kinds = capKinds(t); const d = capDate(t), k = kinds[0], ls = lines();
+    const extra = k === 'request' ? ' · ' + REQ_TYPES[capReqType(t)].label : k === 'occasion' ? ' · ' + OCC[capOccType(t)][1] : '';
+    out.innerHTML = `<div class="hint" style="margin:6px 0">Looks like <b>${CAP[k][0]} ${esc(CAP[k][1])}${esc(extra)}</b>${d ? ' · ' + esc(dayText(d)) : ''}</div>
+      <div class="row" style="margin-bottom:6px"><button class="btn primary" data-ck="${k}">Save as ${esc(CAP[k][1].toLowerCase())}</button></div>
+      <div class="chips">${kinds.slice(1).map((x) => `<button class="chip" data-ck="${x}">${CAP[x][0]} ${esc(CAP[x][1])}</button>`).join('')}</div>
+      <div class="row" style="margin:8px 0 0">${ls.length > 1 ? `<button class="btn" id="capEach">Save each line (${ls.length})</button>` : ''}<button class="btn" id="capAI">Sort with ChatGPT</button></div>`;
+    $$('[data-ck]', out).forEach((b) => (b.onclick = () => { capLast = capSave(t, b.dataset.ck); inp.value = ''; render(); after(capLast); }));
+    if ($('#capEach', out)) $('#capEach', out).onclick = () => { const ss = ls.map((s) => capSave(s, capKinds(s)[0])); inp.value = ''; capLast = null; toast(`${ss.length} saved: ${Object.entries(ss.reduce((a, l) => ((a[CAP[l.kind][1]] = (a[CAP[l.kind][1]] || 0) + 1), a), {})).map(([k2, n]) => n + ' ' + k2.toLowerCase()).join(', ')}`, 4000); render(); after(); };
+    $('#capAI', out).onclick = () => { db.inbox.push({ id: uid('n'), text: t, at: Date.now() }); inp.value = ''; save(); openAI(capPrompt(db.inbox.map((n) => n.text).join('\n---\n')), 'chatgpt'); after(); };
+  };
+  const wireUndo = () => { const u = $('#capUndo', out); if (u) u.onclick = (ev) => { ev.preventDefault(); capUndo(capLast); capLast = null; render(); after(); }; };
+  inp.oninput = render; render();
+  $('#capAnsGo', root)?.addEventListener('click', () => {
+    try {
+      const o = parseAnswer($('#capAns', root).value); const list = o.items || o.tasks || [];
+      for (const p of list) {
+        const kind = CAP[p.kind] ? p.kind : 'task', due = /^\d{4}-\d{2}-\d{2}$/.test(p.due || '') ? p.due : '';
+        const g = kind === 'task' && db.engagements.find((x) => x.title && p.engagement && x.title.toLowerCase() === String(p.engagement).toLowerCase());
+        capSave([p.title, p.notes].filter(Boolean).join('\n'), kind, { title: p.title || '', due, who: p.requestedBy || '', task: { engagementId: g?.id || '', requestedBy: p.requestedBy || '', forOthers: !!p.forOthers, urgent: !!p.urgent, size: ['big', 'medium', 'small'].includes(p.size) ? p.size : 'medium', emailTo: p.emailTo || '', draftSubject: p.draftSubject || '', draftBody: p.draftBody || '', source: p.source || 'capture' } });
+      }
+      db.inbox = []; save(); toast(`${list.length} filed`); after();
+    } catch (e) { toast('Could not read that: ' + e.message, 5000); }
+  });
+  $('#capRe', root)?.addEventListener('click', () => openAI(capPrompt(db.inbox.map((n) => n.text).join('\n---\n')), 'chatgpt'));
+  $('#capClr', root)?.addEventListener('click', () => { if (confirm('Delete the notes waiting for ChatGPT?')) { db.inbox = []; save(); after(); } });
+}
+function capUndo(l) {
+  if (!l) return; const [k, id] = l.ref || [];
+  const drop = { task: 'tasks', request: 'requests', event: 'events', post: 'posts', engage: 'engagements', occasion: 'occasions', talent: 'talents' }[k];
+  if (drop) db[drop] = db[drop].filter((x) => x.id !== id);
+  if (l.sent) { l.kind = 'note'; l.ref = null; l.href = ''; l.done = true; l.title = '(undone) ' + l.title; } else db.log = db.log.filter((x) => x.id !== l.id);
+  save(); flushLogSoon(); toast('Undone');
+}
+
+// ---------- the capture log ----------
+function logView() {
+  const qs = new URLSearchParams(location.hash.split('?')[1] || ''); const k = qs.get('k') || '', open = qs.get('o') === '1';
+  const xs = db.log.filter((l) => (!k || l.kind === k) && (!open || !logClosed(l)));
+  const byDay = {}; for (const l of xs) (byDay[new Date(l.at).toISOString().slice(0, 10)] ||= []).push(l);
+  const err = db.prefs.logErr, waiting = db.log.filter((l) => l.sent !== logSig(l)).length;
+  const v = show('Capture log', '#/', `
+    ${capBoxHtml()}
+    <div class="card"><div class="label">Sheet in your Drive</div><div class="hint" style="margin:4px 0 0">${!feedBase() ? 'Link the people feed (Settings → People lists) to keep this log in a Google Sheet.' : err ? `<span style="color:var(--red)">${esc(/Unknown action/.test(err) ? 'Your feed script is older than v6. Update it (setup doc) to keep the log in a sheet.' : err)}</span>` : db.prefs.logUrl ? `<a href="${esc(db.prefs.logUrl)}" target="_blank">Open the capture log sheet</a> · ${waiting ? waiting + ' change(s) waiting' : 'up to date'}` : 'Created on the first sync.'}</div>
+      <div class="row" style="margin:8px 0 0">${feedBase() ? '<button class="btn" id="sync">Sync now</button>' : ''}<button class="btn" id="csv">CSV</button></div></div>
+    <div class="chips" id="kf"><a class="chip ${!k ? 'on' : ''}" href="#/log${open ? '?o=1' : ''}">All</a>${Object.entries(CAP).map(([x, c]) => `<a class="chip ${k === x ? 'on' : ''}" href="#/log?k=${x}${open ? '&o=1' : ''}">${c[0]} ${esc(c[1])}</a>`).join('')}</div>
+    <label class="hint" style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" id="open" ${open ? 'checked' : ''}> Only what is still open</label>
+    ${Object.entries(byDay).map(([d, ls]) => `<h3>${esc(dayText(d))}</h3><div class="list">${ls.map((l) => `<div class="item"><span style="font-size:20px">${CAP[l.kind]?.[0] || '•'}</span>
+      <div class="main"><div class="t">${esc(l.title)}</div><div class="s">${esc(CAP[l.kind]?.[1] || '')} · ${esc(logStatus(l))}${l.due ? ' · ' + esc(l.due) : ''}${l.text !== l.title ? ' · ' + esc(l.text.slice(0, 80)) : ''}</div>
+      ${l.kind === 'note' && !l.done ? `<div class="chips" style="margin-top:4px">${['task', 'request', 'event', 'post', 'engage'].map((x) => `<button class="chip" data-cv="${l.id}" data-k="${x}">→ ${esc(CAP[x][1])}</button>`).join('')}<button class="chip" data-nd="${l.id}">✓ Done</button></div>` : ''}</div>
+      ${l.href ? `<a class="chev" href="${l.href}">›</a>` : ''}</div>`).join('')}</div>`).join('') || '<div class="hint">Nothing captured yet.</div>'}`);
+  wireCapBox(v);
+  $('#open', v).onchange = (e) => go(`#/log?${k ? 'k=' + k + '&' : ''}${e.target.checked ? 'o=1' : ''}`);
+  $$('[data-cv]', v).forEach((b) => (b.onclick = () => { const l = db.log.find((x) => x.id === b.dataset.cv); capConvert(l, b.dataset.k); toast('Filed as ' + CAP[b.dataset.k][1].toLowerCase()); route(); }));
+  $$('[data-nd]', v).forEach((b) => (b.onclick = () => { const l = db.log.find((x) => x.id === b.dataset.nd); l.done = true; save(); flushLogSoon(); route(); }));
+  if ($('#sync', v)) $('#sync', v).onclick = async () => { await flushLog(true); toast(db.prefs.logErr ? 'Not synced: ' + db.prefs.logErr : 'Sheet updated ✓', 4000); route(); };
+  $('#csv', v).onclick = () => { const qq = (c) => (/[",\n]/.test(String(c ?? '')) ? `"${String(c).replace(/"/g, '""')}"` : String(c ?? '')); const rows = db.log.map(logRow); shareFiles([new File(['﻿' + [LOG_COLS.map((c) => c[1]), ...rows.map((r) => LOG_COLS.map((c) => r[c[0]]))].map((r) => r.map(qq).join(',')).join('\r\n')], `TBZ PR capture log ${today()}.csv`, { type: 'text/csv' })]); };
+}
+
+// ---------- sync with the sheet (feed v6: action "log") ----------
+const LOG_COLS = [['id', 'ID'], ['logged', 'Logged'], ['type', 'Type'], ['title', 'Title'], ['text', 'What I noted'], ['due', 'Due'], ['status', 'Status'], ['link', 'Open in the app']];
+const logSig = (l) => [l.kind, l.title, l.due, logStatus(l)].join('|');
+const appLink = (h) => (h ? location.origin + location.pathname + h : '');
+const logRow = (l) => { const d = new Date(l.at); return { id: l.id, logged: `${d.toISOString().slice(0, 10)} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`, type: CAP[l.kind]?.[1] || l.kind, title: l.title, text: l.text, due: l.due || '', status: logStatus(l), link: appLink(l.href) }; };
+let logTimer = 0;
+function flushLogSoon() { clearTimeout(logTimer); logTimer = setTimeout(() => flushLog().catch(() => {}), 2500); }
+async function flushLog(force = false) {
+  if (!feedBase() || !navigator.onLine) return;
+  const ch = db.log.filter((l) => l.sent !== logSig(l)).slice(0, 300);
+  const today_ = actionables().slice(0, 60).map((a) => ({ area: a.area, what: a.title, detail: String(a.sub).replace(/<[^>]+>/g, ''), due: a.due || '', link: appLink(a.href) }));
+  const tsig = JSON.stringify(today_);
+  if (!ch.length && !force && tsig === db.prefs.logTodaySig && Date.now() - (db.prefs.logAt || 0) < 3 * 3600000) return;
+  try {
+    const j = await feedPost({ action: 'log', rows: ch.map(logRow), today: today_ });
+    ch.forEach((l) => (l.sent = logSig(l))); db.prefs.logUrl = j.url || db.prefs.logUrl; db.prefs.logErr = ''; db.prefs.logTodaySig = tsig; db.prefs.logAt = Date.now(); save();
+  } catch (e) { db.prefs.logErr = whyFailed(e); save(); }
+}
+
 // ================= boot =================
 (async function boot() {
   [assets.disc, assets.discWhiteText, assets.white, assets.color] = await Promise.all([
@@ -4477,8 +4743,8 @@ Answer only with JSON: {"captionEN": "...", "captionAR": "..."}`);
   loadYearCalendar();
   syncAll();
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncAll(); });
-  window.addEventListener('online', () => { if (db.lists.some((l) => l.sourceUrl && l.error)) syncAll(true); flushCertQueue().catch(() => {}); flushEntityQueue().catch(() => {}); });
-  flushCertQueue().catch(() => {}); flushEntityQueue().catch(() => {});
+  window.addEventListener('online', () => { if (db.lists.some((l) => l.sourceUrl && l.error)) syncAll(true); flushCertQueue().catch(() => {}); flushEntityQueue().catch(() => {}); flushLog().catch(() => {}); });
+  flushCertQueue().catch(() => {}); flushEntityQueue().catch(() => {}); flushLog().catch(() => {});
   document.fonts.addEventListener?.('loadingdone', () => { thumbCache.clear(); cur?.draw(); });
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
