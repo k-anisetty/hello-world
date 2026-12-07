@@ -269,12 +269,15 @@ Reply with ONLY one JSON code block:
 {"titleEN":"","titleAR":"","textEN":"","textAR":"","captionEN":"","captionAR":"","hashtags":""}
 (Fill titleEN/titleAR only for cover or card layouts; textEN/textAR for caption, quote and card.)`;
 }
-function openAI(prompt, which = 'chatgpt') {
+const AI_APPS = { gemini: ['Gemini', 'https://gemini.google.com/app'], copilot: ['Copilot', 'https://m365.cloud.microsoft/chat'], chatgpt: ['ChatGPT', 'https://chatgpt.com/'] };
+const aiApp = () => (AI_APPS[db.prefs.aiApp] ? db.prefs.aiApp : 'gemini');
+const aiName = () => AI_APPS[aiApp()][0];
+function openAI(prompt) {
   copyText(prompt);
-  const base = which === 'claude' ? 'https://claude.ai/new' : 'https://chatgpt.com/';
-  const url = prompt.length < 3500 ? `${base}?q=${encodeURIComponent(prompt)}` : base;
+  const [name, base] = AI_APPS[aiApp()];
+  const url = aiApp() === 'chatgpt' && prompt.length < 3500 ? `${base}?q=${encodeURIComponent(prompt)}` : base;
   window.open(url, '_blank');
-  toast('Prompt copied. If the chat box is empty, paste it there.', 4000);
+  toast(aiApp() === 'chatgpt' ? 'Prompt copied. If the chat box is empty, paste it there.' : `Prompt copied. In ${name}, long-press the message box → Paste → send.`, 4500);
 }
 function parseAnswer(text) {
   const t = String(text || '').replace(/[“”]/g, '"');
@@ -393,6 +396,7 @@ const ROUTES = [
   [/^#\/shoot\/(\w+)\/desk$/, deskView],
   [/^#\/comms$/, commsView],
   [/^#\/today$/, todayView],
+  [/^#\/in(?:\?.*)?$/, mailView],
   [/^#\/sorter(?:\?.*)?$/, sorterView],
   [/^#\/triage(?:\/(\w+))?$/, triageView],
   [/^#\/sort\/(\w+)$/, sortView],
@@ -441,6 +445,7 @@ function homeView() {
       <a class="tile" href="#/hub/services"><span class="ic">🏫</span><b>School services</b><span>${sub.serv}</span></a>
     </div>
     <div class="list" style="margin-top:14px">
+      <a class="item" href="#/in"><span style="font-size:20px">📥</span><div class="main"><div class="t">Inbox</div><div class="s">${mailNew().length ? `<b>${mailNew().length} to sort</b> · ` : ''}Gmail, Outlook, Teams, Drive and what you share</div></div><span class="chev">›</span></a>
       <a class="item" href="#/triage"><span style="font-size:20px">📸</span><div class="main"><div class="t">Photo triage</div><div class="s">${(() => { const t = triPending(); return t.length ? `${t.length} set${t.length > 1 ? 's' : ''} waiting · ${t.reduce((n, b) => n + b.items.length, 0)} photos` : 'Bring in today’s photos → Drive → content'; })()}</div></div><span class="chev">›</span></a>
       <a class="item" href="#/log"><span style="font-size:20px">🧾</span><div class="main"><div class="t">Capture log</div><div class="s">${db.log.length} captured · ${db.log.filter((l) => !logClosed(l)).length} still open${db.prefs.logUrl ? ' · in your Drive' : ''}</div></div><span class="chev">›</span></a>
       <a class="item" href="#/settings"><span style="font-size:20px">⚙︎</span><div class="main"><div class="t">Settings</div><div class="s">Font, handle, people lists, data</div></div><span class="chev">›</span></a>
@@ -715,9 +720,10 @@ function settingsView() {
     <div class="hint">${db.events.length} events · ${db.looks.length} custom looks. Export events from each event's Details.</div>
     <label class="check"><input type="checkbox" id="noCopy" ${db.prefs.noCopy ? 'checked' : ''}> Don’t keep linked people lists on this phone</label>
     <div class="hint">On: names and consent are fetched from Drive each time you open the app and are gone when you close it. Nothing is stored on the phone, but the lists need a connection. Off: a copy is kept so they also work offline. People you add to an event are kept either way.</div>
-    <h3>ChatGPT</h3>
-    <div class="hint">Without a key, “✨” buttons open ChatGPT with the prompt and you tap “Paste the answer” when you come back. With an OpenAI API key (from platform.openai.com, paid by use, usually cents a day), the text comes straight back into the app, no copy and paste. The key stays on this device only.</div>
-    <div class="pair"><input type="password" id="aiKey" placeholder="OpenAI API key (optional)" value="${esc(db.prefs.aiKey || '')}" autocomplete="off"><input type="text" id="aiModel" placeholder="Model" value="${esc(db.prefs.aiModel || 'gpt-4o-mini')}"></div>
+    <h3>AI assistant</h3>
+    <div class="seg" id="aiApp">${Object.entries(AI_APPS).map(([k, [n]]) => `<button data-v="${k}" class="${aiApp() === k ? 'on' : ''}">${n}</button>`).join('')}</div>
+    <div class="hint">“✨” buttons copy the prompt and open the assistant; you tap “Paste the answer” when you come back. Use <b>Gemini</b> (school Google account) or <b>Copilot</b> (QF account) for school work: both are approved. ChatGPT is not approved for school data.</div>
+    ${aiApp() === 'chatgpt' ? `<div class="hint">Optional, personal use only: an OpenAI API key makes the answer come straight back. It stays on this device.</div><div class="pair"><input type="password" id="aiKey" placeholder="OpenAI API key (optional)" value="${esc(db.prefs.aiKey || '')}" autocomplete="off"><input type="text" id="aiModel" placeholder="Model" value="${esc(db.prefs.aiModel || 'gpt-4o-mini')}"></div>` : ''}
     <h3>Drive folders for photos</h3>
     <div class="hint">Where photo batches are uploaded. Each batch gets its own folder inside, named like 2026.11.07_TBZP_Event name. Empty: a folder “TBZ PR – Event photos” is made in your Drive.</div>
     <div class="pair"><input type="url" id="mpP" placeholder="Primary photos folder (Drive link)" value="${esc(db.prefs.mediaParent?.Primary || '')}"><input type="url" id="mpM" placeholder="Middle photos folder (Drive link)" value="${esc(db.prefs.mediaParent?.Middle || '')}"></div>
@@ -752,8 +758,9 @@ function settingsView() {
     if (!e.target.checked) await syncAll(true);
   };
   [['#mpP', 'Primary'], ['#mpM', 'Middle']].forEach(([sel, k]) => ($(sel, v).onchange = (e) => { db.prefs.mediaParent ||= {}; db.prefs.mediaParent[k] = e.target.value.trim(); save(); toast('Saved'); }));
-  $('#aiKey', v).onchange = (e) => { db.prefs.aiKey = e.target.value.trim(); save(); toast(db.prefs.aiKey ? 'Key saved on this device' : 'Key removed'); };
-  $('#aiModel', v).onchange = (e) => { db.prefs.aiModel = e.target.value.trim() || 'gpt-4o-mini'; save(); };
+  $$('#aiApp button', v).forEach((b) => (b.onclick = () => { db.prefs.aiApp = b.dataset.v; save(); route(); }));
+  if ($('#aiKey', v)) $('#aiKey', v).onchange = (e) => { db.prefs.aiKey = e.target.value.trim(); save(); toast(db.prefs.aiKey ? 'Key saved on this device' : 'Key removed'); };
+  if ($('#aiModel', v)) $('#aiModel', v).onchange = (e) => { db.prefs.aiModel = e.target.value.trim() || 'gpt-4o-mini'; save(); };
   $('#hoSave', v).onclick = () => { db.prefs.handoverAt = Date.now(); save(); shareFiles([new File([JSON.stringify(handoverData())], `TBZ PR handover ${today()}.json`, { type: 'application/json' })]); };
   $('#hoLoad', v).onchange = async (e) => {
     const f = e.target.files[0]; if (!f) return;
@@ -924,7 +931,7 @@ function taskView(id) {
       <datalist id="to">${people.flatMap((p) => [p.email, p.phone]).filter(Boolean).map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
       <input type="text" data-k="draftSubject" placeholder="Subject" style="margin-top:8px">
       <textarea class="prose" data-k="draftBody" rows="6" placeholder="Message" style="margin-top:8px"></textarea>
-      <div class="row"><button class="btn" id="aiDraft">Draft with ChatGPT</button><a class="btn primary" id="send">Open in Mail</a></div>
+      <div class="row"><button class="btn" id="aiDraft">Draft with ${aiName()}</button><a class="btn primary" id="send">Open in Mail</a></div>
       <textarea id="aiAns" rows="3" placeholder="Paste the draft answer here" hidden></textarea>
       <button class="btn" id="aiUse" hidden style="width:100%">Use this draft</button>
     </div>
@@ -988,7 +995,7 @@ function engageView(id) {
     <div class="field">
       <div class="seg" id="route"><button data-v="primary">Primary</button><button data-v="middle">Middle</button><button data-v="both">Both</button></div>
       ${lead ? '' : '<div class="hint" style="margin:8px 0 0">Add the leadership emails in Settings to fill the “To”.</div>'}
-      <div class="row" style="margin-bottom:0"><button class="btn" id="routeAI">Draft with ChatGPT</button><a class="btn primary" id="routeSend" href="${mailHref(lead || '', 'Nomination needed: ' + (g.title || ''), '')}">Email leadership</a></div>
+      <div class="row" style="margin-bottom:0"><button class="btn" id="routeAI">Draft with ${aiName()}</button><a class="btn primary" id="routeSend" href="${mailHref(lead || '', 'Nomination needed: ' + (g.title || ''), '')}">Email leadership</a></div>
       <textarea id="routeAns" rows="3" placeholder="Paste the draft here" hidden></textarea>
     </div>
 
@@ -996,7 +1003,7 @@ function engageView(id) {
     <div id="foc">${g.focals.map((c) => contactCard(c, 'focals')).join('')}</div>
     <div class="row"><button class="btn primary" id="focList">+ From people lists</button><button class="btn" id="addFoc">+ Type one</button></div>
     <div id="picker"></div>
-    ${g.focals.length ? `<div class="row"><a class="btn" id="mailFocals" href="${mailHref(g.focals.map((f) => f.email).filter(Boolean).join(','), 'Update: ' + (g.title || ''), '')}">Email all focals</a><button class="btn" id="updAI">Draft update with ChatGPT</button></div>
+    ${g.focals.length ? `<div class="row"><a class="btn" id="mailFocals" href="${mailHref(g.focals.map((f) => f.email).filter(Boolean).join(','), 'Update: ' + (g.title || ''), '')}">Email all focals</a><button class="btn" id="updAI">Draft update with ${aiName()}</button></div>
       <textarea id="updAns" rows="3" placeholder="Paste the draft here" hidden></textarea>` : ''}
 
     <h3>Tasks${support.length ? ` · support given: ${support.filter((t) => t.status === 'done').length} done, ${support.filter((t) => t.status !== 'done').length} open` : ''}</h3>
@@ -2369,11 +2376,11 @@ function certView(id) {
     <div id="addBox"></div>
     <div class="list" id="recs"></div>
 
-    <details class="more"><summary>Personalise reasons with ChatGPT</summary><div class="in">
+    <details class="more"><summary>Personalise reasons with ${aiName()}</summary><div class="in">
       <div class="hint" style="margin:0 0 8px">Add “what they did” to each person (tap a name), then copy the prompt. Names are not sent unless you tick the box.</div>
       <label class="check"><input type="checkbox" id="withNames"> Include first names (helps Arabic grammar)</label>
-      <button class="btn" id="aiGo" style="width:100%">Open ChatGPT with the prompt</button>
-      <textarea id="aiAns" rows="4" placeholder="Paste ChatGPT’s answer here" style="margin-top:8px"></textarea>
+      <button class="btn" id="aiGo" style="width:100%">Open ${aiName()} with the prompt</button>
+      <textarea id="aiAns" rows="4" placeholder="Paste ${aiName()}’s answer here" style="margin-top:8px"></textarea>
       <button class="btn" id="aiUse" style="width:100%;margin-top:6px">Use the answer</button></div></details>
 
     <h3>Make</h3>
@@ -2415,7 +2422,7 @@ function certView(id) {
         <input type="text" data-f="lineEN" placeholder="Class, role or organisation" value="${esc(r.lineEN)}"><input type="text" dir="rtl" data-f="lineAR" placeholder="الصف أو الصفة أو الجهة" value="${esc(r.lineAR)}">
         <input type="text" data-f="positionEN" placeholder="Place (optional)" value="${esc(r.positionEN || '')}"><input type="text" dir="rtl" data-f="positionAR" placeholder="المركز" value="${esc(r.positionAR || '')}">
         <textarea rows="2" data-f="reasonEN" placeholder="Own reason (else the general one)">${esc(r.reasonEN || '')}</textarea><textarea rows="2" dir="rtl" data-f="reasonAR" placeholder="سبب خاص">${esc(r.reasonAR || '')}</textarea></div>
-        <input type="text" data-f="note" placeholder="What they did (for ChatGPT, not printed)" value="${esc(r.note || '')}" style="margin-top:6px">
+        <input type="text" data-f="note" placeholder="What they did (for ${aiName()}, not printed)" value="${esc(r.note || '')}" style="margin-top:6px">
         <div class="row" style="margin-top:6px"><button class="btn" data-one>PDF for this person</button><button class="btn danger" data-rm>Remove</button></div></div></div></div>`).join('') || '<div class="hint">Nobody yet.</div>';
     $$('#recs .rec', v).forEach((row) => {
       const r = c.recipients.find((x) => x.id === row.dataset.id);
@@ -3134,8 +3141,8 @@ function subView(id) {
       <div class="label" style="margin-top:8px">Photos / video</div><input type="url" data-k="media" placeholder="Drive folder link where you saved them"><input type="text" data-k="mediaNote" placeholder="e.g. 6 photos in WhatsApp; consent checked" style="margin-top:6px">
       <div class="hint" style="margin:6px 0 0">Check media consent for every child shown before it goes out (People → Media consent).</div></div>
     <h3>Use it for</h3><div class="chips" id="out">${OUTLETS.map(([k, n]) => `<button data-o="${k}">${n}${s.sent[k] ? ' ✓' : ''}</button>`).join('')}</div>
-    <div class="row" style="margin-top:10px"><button class="btn" id="ai">Polish &amp; translate (ChatGPT)</button><button class="btn" id="copy">Copy text</button></div>
-    <textarea id="aiAns" rows="3" placeholder="Paste ChatGPT's answer here" style="margin-top:8px"></textarea><button class="btn" id="aiUse" style="width:100%;margin-top:6px">Use the answer</button>
+    <div class="row" style="margin-top:10px"><button class="btn" id="ai">Polish &amp; translate (${aiName()})</button><button class="btn" id="copy">Copy text</button></div>
+    <textarea id="aiAns" rows="3" placeholder="Paste ${aiName()}'s answer here" style="margin-top:8px"></textarea><button class="btn" id="aiUse" style="width:100%;margin-top:6px">Use the answer</button>
     ${s.raw ? `<details class="more"><summary>Original message</summary><div class="in"><pre class="mail">${esc(s.raw)}</pre></div></details>` : ''}
     <button class="btn danger" id="del" style="width:100%;margin-top:18px">Delete</button>`);
   bind(v, s);
@@ -3385,16 +3392,16 @@ const ctxIcon = { paste: '📋', file: '📄', mail: '✉️', drive: '🗂' };
 function ctxHtml(r) {
   const k = r.context ||= [];
   return `<details class="more" id="ctxBox" ${k.length ? '' : 'open'}><summary>Information for this request (${k.length})</summary><div class="in">
-    <div class="hint" style="margin-top:0">Bring in emails, quotes, old PRFs or SOWs, notes. Keep what's relevant, then let ChatGPT fill the request. Stays on this phone.</div>
+    <div class="hint" style="margin-top:0">Bring in emails, quotes, old PRFs or SOWs, notes. Keep what's relevant, then let ${aiName()} fill the request. Stays on this phone.</div>
     <div class="list" id="ctxList">${k.map((c, i) => `<div class="item"><span>${ctxIcon[c.src] || '•'}</span><div class="main"><div class="t">${esc(c.title)}</div><div class="s">${esc([c.who, c.date, (c.text || '').length + ' characters'].filter(Boolean).join(' · '))}</div></div>${c.url ? `<a href="${esc(c.url)}" target="_blank">Open</a>` : ''}<button class="btn" data-cx="${i}" style="padding:4px 10px">✕</button></div>`).join('') || '<div class="hint">Nothing yet.</div>'}</div>
     <div class="row" style="margin-top:8px"><button class="btn" id="ctxPasteBtn">Paste text</button><label class="btn">From a file<input type="file" id="ctxFile" accept=".docx,.xlsx,.xls,.csv,.txt,.eml,.md,.pdf,.doc" multiple hidden></label><button class="btn" id="ctxSearchBtn">Search email &amp; Drive</button></div>
     <div id="ctxPaste" hidden><textarea id="ctxPasteT" rows="5" placeholder="Paste an email, WhatsApp message, quote or notes"></textarea><button class="btn" id="ctxPasteGo" style="width:100%;margin-top:6px">Keep this</button></div>
     <div id="ctxSearch" hidden><div class="pair"><input type="text" id="ctxQ" value="${esc(r.title || '')}" placeholder="What to look for"><select id="ctxWhere"><option value="mail,drive">Email and Drive</option><option value="mail">Email only</option><option value="drive">Drive only</option></select></div>
       <button class="btn" id="ctxGo" style="width:100%;margin-top:6px">Search</button><div id="ctxRes"></div></div>
     <h3 style="margin-top:14px">Fill the request</h3>
-    <div class="hint" style="margin-top:0">ChatGPT sees the request and what you kept above. Remove personal details you don't want to share first.</div>
-    <button class="btn primary" id="ctxFill" style="width:100%">Copy prompt &amp; open ChatGPT</button>
-    <textarea id="ctxAns" rows="3" placeholder="Paste ChatGPT's answer here" style="margin-top:8px"></textarea><button class="btn" id="ctxReview" style="width:100%;margin-top:6px">Review the answer</button>
+    <div class="hint" style="margin-top:0">${aiName()} sees the request and what you kept above. Remove personal details you don't want to share first.</div>
+    <button class="btn primary" id="ctxFill" style="width:100%">Copy prompt &amp; open ${aiName()}</button>
+    <textarea id="ctxAns" rows="3" placeholder="Paste ${aiName()}'s answer here" style="margin-top:8px"></textarea><button class="btn" id="ctxReview" style="width:100%;margin-top:6px">Review the answer</button>
     <div id="ctxProp"></div></div></details>`;
 }
 function ctxKeep(r, c) { (r.context ||= []).push({ id: uid('x'), at: Date.now(), ...c, text: String(c.text || '').slice(0, CTX_MAX) }); reqLog(r, 'Kept: ' + c.title); save(); }
@@ -3629,6 +3636,7 @@ function importRequests(o) {
 
 // ---------- version history: one line per update, newest first. Add an entry with every release. ----------
 const VERSIONS = [
+  { v: '1.21', date: '2026-12-07', notes: ['Inbox (home → 📥 Inbox): new emails from your work Gmail, including Outlook mail forwarded to it, Teams and Drive notifications, plus anything you send from the iPhone “Send to TBZ” shortcut (WhatsApp messages, call transcripts, links). Each one: the app suggests task, request, event, review… and files it with one tap, or Later, or done. Unclear subjects become a quick “Review” task for today', 'AI: Gemini is now the default (Copilot or ChatGPT in Settings → AI assistant). ChatGPT is not approved for school data', 'Needs the Google script v9'] },
   { v: '1.20', date: '2026-12-07', notes: ['Photo triage (home → 📸 Photo triage): bring in the day’s photos, the app splits them into sets by the time they were taken, and walks you through each set: one event? → Primary or Middle → name → upload to Drive (folder like 2026.12.07_TBZP_Science fair) → checked in Drive → make content? → posted, scheduled (date optional) or later', 'When every file is confirmed in Drive it says “safe to delete”, and Mark in Photos runs a shortcut that puts exactly that set in the album “✅ Uploaded – safe to delete”, for you to delete from. The app never deletes anything', 'Needs the Google script v8 (it checks file names and sizes in Drive)'] },
   { v: '1.19', date: '2026-12-07', notes: ['Forward from WhatsApp: a “Send to TBZ PR” shortcut in the Share menu saves the photos to the PR Inbox – Athar or – Inspired album (set-up steps in the Photo sorter)', 'Batches know Athar (Primary) and Inspired (Middle); paste the teacher’s message in one tap', 'Upload a batch to Drive in a folder named like 2026.11.07_TBZP_Event name, all or only the picks (feed v7); set your Primary and Middle photo folders in Settings'] },
   { v: '1.18', date: '2026-12-07', notes: ['Photo sorter (Content & publications, and “Photos received” in each event): add the photos and videos you received on WhatsApp, from parents or Instagram; they are grouped by how they look, duplicates hidden, the sharpest of each group starred. All on this phone: nothing is uploaded', 'Pick for a carousel (up to 20), stories, posts or reels by tapping, or ✨ Auto-pick; then Make: the pieces appear in the event with the photos already in, and the WhatsApp message ready for ✨ to write the text', 'Save the picks to Photos in one go'] },
@@ -4452,9 +4460,9 @@ function postView(id) {
       <div class="pair" style="margin-top:8px"><div><div class="label">Who is featured</div><select data-k="who">${PWHO.map((x) => `<option>${x}</option>`).join('')}</select></div><div><div class="label">Consent confirmed?</div><select data-k="consent">${['N/A', 'Pending', 'Yes', 'No'].map((x) => `<option>${x}</option>`).join('')}</select></div></div>
       ${needConsent ? '<div class="hint" style="color:var(--orange)">Students or parents featured: confirm use-specific consent before it can be marked ready.</div>' : ''}</div>
     ${ch.length ? `<h3>Production · ${ch.filter((c) => p.checks[c]).length}/${ch.length}</h3><div class="list">${ch.map((c) => `<label class="item check" style="margin:0"><input type="checkbox" data-ck="${esc(c)}" ${p.checks[c] ? 'checked' : ''}><span style="flex:1">${esc(c)}</span></label>`).join('')}</div>` : ''}
-    <div class="row" style="margin-top:8px">${story ? `<a class="btn primary" href="${storyHref(getEvent(p.storyRef.eventId), story)}">Open in the studio</a>` : `<button class="btn" id="studio">Make it in the studio</button>`}<button class="btn" id="ai">Captions with ChatGPT</button></div>
+    <div class="row" style="margin-top:8px">${story ? `<a class="btn primary" href="${storyHref(getEvent(p.storyRef.eventId), story)}">Open in the studio</a>` : `<button class="btn" id="studio">Make it in the studio</button>`}<button class="btn" id="ai">Captions with ${aiName()}</button></div>
     <div class="field"><div class="label">Caption (English)</div><textarea rows="4" data-k="captionEN"></textarea><div class="label" style="margin-top:8px">التعليق (عربي)</div><textarea rows="4" dir="rtl" data-k="captionAR"></textarea>
-      <div class="label" style="margin-top:8px">Paste ChatGPT's answer here</div><textarea rows="2" id="aiIn" placeholder='{"captionEN": "…", "captionAR": "…"}'></textarea>
+      <div class="label" style="margin-top:8px">Paste ${aiName()}'s answer here</div><textarea rows="2" id="aiIn" placeholder='{"captionEN": "…", "captionAR": "…"}'></textarea>
       <div class="label" style="margin-top:8px">Photos / video folder (Drive link)</div><input type="url" data-k="assets">
       <div class="label" style="margin-top:8px">Notes / brief</div><textarea rows="3" data-k="notes"></textarea>
       ${['scheduled', 'posted'].includes(p.status) ? '<div class="label" style="margin-top:8px">Posted link</div><input type="url" data-k="link">' : ''}</div>
@@ -4622,6 +4630,7 @@ function actionables() {
     add({ icon: '📅', area: 'Event', title: t2(e), sub: `${d === 0 ? 'Today' : 'in ' + d + ' d'} · prep ${pd}/${PREP.length}`, due: e.date, href: '#/event/' + e.id, w: 82 - d, id: 'ev_' + e.id });
   }
   for (const p of db.projects || []) for (const m of p.ms.filter((x) => !x.done && x.due && daysTo(x.due) < 0 && !x.ask)) add({ icon: '🗂', area: 'Project', title: m.text, sub: `${esc(p.name)} · <span style="color:var(--red)">${-daysTo(m.due)} d late</span>`, due: m.due, href: '#/project/' + p.id, w: 66, id: 'ms_' + m.id });
+  const mn = mailNew(); if (mn.length) add({ icon: '📥', area: 'Inbox', title: `${mn.length} to sort`, sub: mn.slice(0, 2).map((m) => esc((m.subject || '').slice(0, 40))).join(' · '), href: '#/in', w: 72, id: 'mail' });
   const tp = triPending(); if (tp.length) add({ icon: '📸', area: 'Photos', title: `${tp.length} photo set${tp.length > 1 ? 's' : ''} to triage`, sub: `${tp.reduce((n, b) => n + b.items.length, 0)} photos · next: ${esc(TRI_LABEL[tp[0].tri.step])}`, href: '#/triage', w: 64, id: 'tri' });
   const ns = db.subs.filter((s) => s.status === 'new').length; if (ns) add({ icon: '📥', area: 'Content', title: `${ns} new stor${ns > 1 ? 'ies' : 'y'} from staff to review`, sub: 'Stories inbox', href: '#/inbox', w: 62, id: 'subs' });
   const ne = db.engagements.filter((g) => g.status === 'new').length; if (ne) add({ icon: '🤝', area: 'Relations', title: `${ne} opportunit${ne > 1 ? 'ies' : 'y'} not routed yet`, sub: 'Send to leadership or pick a focal', href: '#/engage', w: 60, id: 'eng' });
@@ -4647,8 +4656,8 @@ function capBoxHtml() {
     <textarea id="capIn" rows="2" placeholder="Type, or tap 🎤 and speak. e.g. “Order 300 flags for National Day by Thursday”"></textarea>
     ${micHtml('capIn')}
     <div id="capOut"></div>
-    ${db.inbox.length ? `<div class="verify" style="margin-top:8px"><div class="label">${db.inbox.length} note${db.inbox.length > 1 ? 's' : ''} sent to ChatGPT</div>
-      <textarea id="capAns" rows="2" placeholder="Paste ChatGPT’s answer here"></textarea>
+    ${db.inbox.length ? `<div class="verify" style="margin-top:8px"><div class="label">${db.inbox.length} note${db.inbox.length > 1 ? 's' : ''} sent to ${aiName()}</div>
+      <textarea id="capAns" rows="2" placeholder="Paste ${aiName()}’s answer here"></textarea>
       <div class="row" style="margin-bottom:0"><button class="btn primary" id="capAnsGo">File them</button><button class="btn" id="capRe">Copy again</button><button class="btn ghost" id="capClr">Clear</button></div></div>` : ''}
   </div>`;
 }
@@ -4689,7 +4698,7 @@ function wireCapBox(root, after = () => route()) {
     out.innerHTML = `<div class="hint" style="margin:6px 0">Looks like <b>${CAP[k][0]} ${esc(CAP[k][1])}${esc(extra)}</b>${d ? ' · ' + esc(dayText(d)) : ''}</div>
       <div class="row" style="margin-bottom:6px"><button class="btn primary" data-ck="${k}">Save as ${esc(CAP[k][1].toLowerCase())}</button></div>
       <div class="chips">${kinds.slice(1).map((x) => `<button class="chip" data-ck="${x}">${CAP[x][0]} ${esc(CAP[x][1])}</button>`).join('')}</div>
-      <div class="row" style="margin:8px 0 0">${ls.length > 1 ? `<button class="btn" id="capEach">Save each line (${ls.length})</button>` : ''}<button class="btn" id="capAI">Sort with ChatGPT</button></div>`;
+      <div class="row" style="margin:8px 0 0">${ls.length > 1 ? `<button class="btn" id="capEach">Save each line (${ls.length})</button>` : ''}<button class="btn" id="capAI">Sort with ${aiName()}</button></div>`;
     $$('[data-ck]', out).forEach((b) => (b.onclick = () => { capLast = capSave(t, b.dataset.ck); inp.value = ''; render(); after(capLast); }));
     if ($('#capEach', out)) $('#capEach', out).onclick = () => { const ss = ls.map((s) => capSave(s, capKinds(s)[0])); inp.value = ''; capLast = null; toast(`${ss.length} saved: ${Object.entries(ss.reduce((a, l) => ((a[CAP[l.kind][1]] = (a[CAP[l.kind][1]] || 0) + 1), a), {})).map(([k2, n]) => n + ' ' + k2.toLowerCase()).join(', ')}`, 4000); render(); after(); };
     $('#capAI', out).onclick = () => { db.inbox.push({ id: uid('n'), text: t, at: Date.now() }); inp.value = ''; save(); openAI(capPrompt(db.inbox.map((n) => n.text).join('\n---\n')), 'chatgpt'); after(); };
@@ -4708,7 +4717,7 @@ function wireCapBox(root, after = () => route()) {
     } catch (e) { toast('Could not read that: ' + e.message, 5000); }
   });
   $('#capRe', root)?.addEventListener('click', () => openAI(capPrompt(db.inbox.map((n) => n.text).join('\n---\n')), 'chatgpt'));
-  $('#capClr', root)?.addEventListener('click', () => { if (confirm('Delete the notes waiting for ChatGPT?')) { db.inbox = []; save(); after(); } });
+  $('#capClr', root)?.addEventListener('click', () => { if (confirm('Delete the notes waiting for the AI answer?')) { db.inbox = []; save(); after(); } });
 }
 function capUndo(l) {
   if (!l) return; const [k, id] = l.ref || [];
@@ -4788,7 +4797,7 @@ function wireMic(root) {
 
 // Direct answer with an OpenAI API key (optional, Settings → ChatGPT).
 async function askAI(prompt) {
-  const key = db.prefs.aiKey; if (!key) return null;
+  const key = db.prefs.aiKey; if (!key || aiApp() !== 'chatgpt') return null;
   const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 90000);
   try {
     const r = await fetch('https://api.openai.com/v1/chat/completions', { method: 'POST', signal: ctl.signal,
@@ -4811,8 +4820,8 @@ function aiCardHtml(o) {
     ${o.extra || ''}
     <button class="btn primary big" data-go style="margin-top:10px">✨ ${o.go}</button>
     <div data-back ${o.obj?.aiWaitAt && Date.now() - o.obj.aiWaitAt < 3600000 ? '' : 'hidden'} style="margin-top:8px">
-      <div class="hint" style="margin:0 0 6px">In ChatGPT, tap <b>Copy</b> under the answer, come back here and tap Paste.</div>
-      <div class="row" style="margin:0"><button class="btn primary" data-paste>📋 Paste the answer</button><button class="btn" data-again>Open ChatGPT again</button></div>
+      <div class="hint" style="margin:0 0 6px">In ${aiName()}, tap <b>Copy</b> under the answer, come back here and tap Paste.</div>
+      <div class="row" style="margin:0"><button class="btn primary" data-paste>📋 Paste the answer</button><button class="btn" data-again>Open ${aiName()} again</button></div>
       <textarea data-ans rows="2" placeholder="…or long-press here and Paste" style="margin-top:6px"></textarea>
     </div></div>`;
 }
@@ -4833,10 +4842,10 @@ function wireAI(root, o, makePrompt, apply) {
     if (!text && !o.optional) { inp.focus(); return toast('Say or type what it is about first'); }
     if (micOn) micOn.rec.stop();
     const prompt = makePrompt(text, count);
-    if (db.prefs.aiKey) {
+    if (db.prefs.aiKey && aiApp() === 'chatgpt') {
       const btn = $('[data-go]', box), label = btn.textContent; btn.disabled = true; btn.textContent = '✨ Writing…';
       try { const a = await askAI(prompt); btn.disabled = false; btn.textContent = label; if (use(a)) return; }
-      catch (e) { btn.disabled = false; btn.textContent = label; toast('Direct ChatGPT failed (' + e.message + '). Opening ChatGPT instead.', 5000); }
+      catch (e) { btn.disabled = false; btn.textContent = label; toast('Direct ChatGPT failed (' + e.message + '). Opening it instead.', 5000); }
     }
     if (o.obj) { o.obj.aiWaitAt = Date.now(); save(); }
     back.hidden = false; openAI(prompt, 'chatgpt');
@@ -5506,6 +5515,111 @@ function triCheckHtml(B) {
     ${c.missing.length ? `<div class="hint" style="margin:4px 0 0;color:var(--red)">Not in Drive yet: ${c.missing.length}. Tap Upload the rest.</div>` : ''}</div>`;
 }
 
+// ================= Universal inbox =================
+// One list for what arrives: work Gmail (with Outlook mail forwarded into it, Teams and Drive
+// notifications) and whatever you send from the iPhone "Send to TBZ" shortcut. Feed v9 reads it;
+// nothing is changed in Gmail. Each item is turned into a task, request, event, … with one tap,
+// kept for later, or marked done. Unclear ones become a quick "review" task.
+db.mail ||= [];
+const MSRC = { Gmail: ['✉️', 'Gmail'], Microsoft: ['📨', 'Outlook'], Teams: ['💬', 'Teams'], Drive: ['📄', 'Drive'], Calendar: ['📅', 'Calendar'], Shared: ['📲', 'Shared'] };
+const mailNew = () => db.mail.filter((m) => m.st === 'new');
+let mailBusy = null;
+async function pullInbox(force = false) {
+  if (!feedBase() || mailBusy) return mailBusy;
+  if (!force && Date.now() - (db.prefs.mailAt || 0) < 10 * 60000) return;
+  mailBusy = (async () => {
+    try {
+      const j = await feedPost({ action: 'inbox', since: db.prefs.mailSince || Date.now() - 3 * 864e5 }, 90000);
+      const have = new Set(db.mail.map((m) => m.id)); let n = 0;
+      for (const it of j.items || []) if (!have.has(it.id)) { db.mail.push({ ...it, st: 'new', got: Date.now() }); n++; }
+      db.mail.sort((a, b) => b.at - a.at);
+      if (db.mail.length > 800) db.mail = db.mail.filter((m, i) => i < 800 || m.st === 'new' || m.st === 'later');
+      db.prefs.mailSince = (j.now || Date.now()) - 2 * 60000; db.prefs.mailAt = Date.now(); delete db.prefs.mailErr; save();
+      return n;
+    } catch (e) { db.prefs.mailErr = /Unknown action/.test(e.message) ? 'Update your Google script to v9 (setup doc) to fill the inbox.' : whyFailed(e); db.prefs.mailAt = Date.now(); save(); return 0; }
+    finally { mailBusy = null; }
+  })();
+  return mailBusy;
+}
+// What it probably is. "review" when the subject alone does not say.
+function mailKind(m) {
+  const s = `${m.subject || ''} ${m.snip || ''}`;
+  if (m.src === 'Calendar' || m.invite) return 'event';
+  if (/no-?reply|newsletter|notifications?@|mailer-daemon|digest/i.test(m.from || '') && !['Teams', 'Drive', 'Shared'].includes(m.src)) return 'fyi';
+  if (/\b(thank(s| you)|well done|congratulations)\b/i.test(m.subject || '') && !/\?/.test(s)) return 'fyi';
+  const k = capKinds(s)[0];
+  const vague = (m.subject || '').replace(/^(re|fw|fwd)\s*:\s*/gi, '').trim();
+  if (m.src !== 'Shared' && (vague.length < 14 || /^(hi|hello|dear|update|info(rmation)?|request|query|question|meeting|follow[- ]?up|reminder|urgent|important|fyi|attached|documents?|photos?|files?)\b\W*$/i.test(vague)) && !capDate(s)) return 'review';
+  return k === 'note' ? (m.src === 'Shared' ? 'note' : 'review') : k;
+}
+const MKIND = { ...Object.fromEntries(Object.entries(CAP).map(([k, v]) => [k, [v[0], v[1]]])), review: ['🔎', 'Review'], fyi: ['👁', 'FYI'] };
+function mailFile(m, kind) {
+  const subj = (m.subject || '').replace(/^(re|fw|fwd)\s*:\s*/gi, '').trim() || '(no subject)';
+  const body = `${subj}\n${m.text || m.snip || ''}\n— ${MSRC[m.src]?.[1] || m.src} from ${m.from || ''}${m.link ? '\n' + m.link : ''}`;
+  if (kind === 'fyi') { m.st = 'done'; save(); return null; }
+  const l = kind === 'review'
+    ? capSave(body, 'task', { title: `Review: ${subj}`.slice(0, 90), due: today() })
+    : capSave(body, kind, { title: subj.slice(0, 90), due: capDate(`${subj} ${m.snip || ''}`) });
+  if (l) { m.st = 'filed'; m.ref = l.id; m.kind = kind === 'review' ? 'task' : kind; m.href = l.href; save(); }
+  return l;
+}
+
+function mailView() {
+  const qs = new URLSearchParams(location.hash.split('?')[1] || ''); const tab = qs.get('t') || 'new', src = qs.get('s') || '';
+  const xs = db.mail.filter((m) => (tab === 'new' ? m.st === 'new' : tab === 'later' ? m.st === 'later' : ['done', 'filed'].includes(m.st)) && (!src || m.src === src));
+  const cnt = (t) => db.mail.filter((m) => (t === 'new' ? m.st === 'new' : t === 'later' ? m.st === 'later' : ['done', 'filed'].includes(m.st))).length;
+  const fyi = tab === 'new' ? xs.filter((m) => mailKind(m) === 'fyi') : [];
+  const url = (o) => '#/in?' + new URLSearchParams({ t: tab, ...(src ? { s: src } : {}), ...o }).toString();
+  const v = show('Inbox', '#/', `
+    ${db.prefs.mailErr ? `<div class="verify"><div class="hint" style="margin:0">${esc(db.prefs.mailErr)}</div></div>` : ''}
+    <div class="seg">${[['new', 'To sort'], ['later', 'Later'], ['done', 'Done']].map(([k, n]) => `<a class="${tab === k ? 'on' : ''}" href="${url({ t: k })}" style="text-align:center;text-decoration:none;color:inherit;padding:8px 0;flex:1">${n} ${cnt(k)}</a>`).join('')}</div>
+    <div class="chips" style="margin-top:8px"><a href="${url({ s: '' })}" class="${src ? '' : 'on'}">All</a>${Object.entries(MSRC).filter(([k]) => db.mail.some((m) => m.src === k)).map(([k, [ic, n]]) => `<a href="${url({ s: k })}" class="${src === k ? 'on' : ''}">${ic} ${n}</a>`).join('')}</div>
+    <div class="row" style="margin-top:8px"><button class="btn" id="pull">↻ Check now</button>${fyi.length > 1 ? `<button class="btn" id="fyiAll">👁 ${fyi.length} FYI → done</button>` : ''}</div>
+    <div class="hint" id="pullT">${db.prefs.mailAt ? 'Checked ' + agoText(db.prefs.mailAt) : feedBase() ? 'Not checked yet' : 'Link the people feed first (Settings → People lists).'}</div>
+    <div id="mlist">${xs.slice(0, 60).map(mailCard).join('') || `<div class="hint" style="padding:12px 4px">${tab === 'new' ? 'Nothing to sort. ✓' : 'Nothing here.'}</div>`}</div>
+    ${xs.length > 60 ? `<div class="hint">Showing 60 of ${xs.length}.</div>` : ''}
+    <details class="more"><summary>Set up “Send to TBZ” on the iPhone (once)</summary><div class="in hint" style="margin:0">${shareSetupHtml()}</div></details>`);
+  $$('[data-cp]', v).forEach((b) => (b.onclick = () => { copyText(b.dataset.cp); toast('Copied. Paste it into the shortcut.'); }));
+  $('#pull', v).onclick = async () => { $('#pullT', v).textContent = 'Checking…'; const n = await pullInbox(true); toast(db.prefs.mailErr ? db.prefs.mailErr : n ? `${n} new` : 'Nothing new', 3500); route(); };
+  $('#fyiAll', v)?.addEventListener('click', () => { fyi.forEach((m) => (m.st = 'done')); save(); toast(`${fyi.length} marked done`); route(); });
+  $$('[data-m]', v).forEach((card) => {
+    const m = db.mail.find((x) => x.id === card.dataset.m); if (!m) return;
+    $$('[data-k]', card).forEach((b) => (b.onclick = () => { const l = mailFile(m, b.dataset.k); toast(l ? `Saved as ${MKIND[b.dataset.k][1].toLowerCase()} ✓` : 'Done ✓', 2500); route(); }));
+    $('[data-more]', card)?.addEventListener('click', (e) => { e.target.hidden = true; $('.mk', card).hidden = false; });
+    $('[data-later]', card)?.addEventListener('click', () => { m.st = 'later'; save(); route(); });
+    $('[data-back2]', card)?.addEventListener('click', () => { m.st = 'new'; save(); route(); });
+    $('[data-copy]', card)?.addEventListener('click', () => { copyText(m.text || `${m.subject}\n${m.snip}`); toast('Copied'); });
+  });
+  pullInbox().then((n) => { if (n && location.hash.startsWith('#/in')) route(); });
+}
+function mailCard(m) {
+  const k = mailKind(m), alts = ['task', 'review', 'request', 'event', 'post', 'engage', 'occasion', 'talent', 'note', 'fyi'].filter((x) => x !== k);
+  const d = new Date(m.at), when = localDay(m.at) === localDay(Date.now()) ? hm(m.at) : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  const filed = m.st === 'filed' ? `<a href="${m.href || '#/log'}">${MKIND[m.kind]?.[0] || ''} Saved as ${esc(MKIND[m.kind]?.[1]?.toLowerCase() || m.kind)} ›</a>` : '';
+  return `<div class="card" data-m="${esc(m.id)}" style="padding:12px 14px">
+    <div class="hint" style="margin:0">${MSRC[m.src]?.[0] || '•'} ${esc(MSRC[m.src]?.[1] || m.src)} · ${esc((m.from || '').replace(/<[^>]*>/, '').trim() || '—')} · ${when}</div>
+    <div class="label" style="margin:4px 0 2px">${esc(m.subject || '(no subject)')}</div>
+    ${m.snip ? `<div class="hint" style="margin:0 0 6px">${esc(m.snip.slice(0, 220))}${m.snip.length > 220 ? '…' : ''}</div>` : ''}
+    ${m.st === 'new' || m.st === 'later' ? `
+    <div class="row" style="margin:0"><button class="btn primary" data-k="${k}">${MKIND[k][0]} ${MKIND[k][1]}</button><button class="btn" data-more>Other…</button>${m.st === 'new' ? '<button class="btn ghost" data-later>Later</button>' : ''}${m.link ? `<a class="btn ghost" href="${esc(m.link)}" target="_blank">Open ↗</a>` : '<button class="btn ghost" data-copy>Copy</button>'}</div>
+    <div class="mk chips" hidden style="margin-top:6px">${alts.map((x) => `<button data-k="${x}">${MKIND[x][0]} ${MKIND[x][1]}</button>`).join('')}</div>`
+    : `<div class="row" style="margin:0">${filed || '<span class="hint" style="margin:0">Done</span>'}<button class="btn ghost" data-back2>Back to sort</button>${m.link ? `<a class="btn ghost" href="${esc(m.link)}" target="_blank">Open ↗</a>` : ''}</div>`}
+  </div>`;
+}
+const agoText = (t) => { const s = (Date.now() - t) / 1000; return s < 90 ? 'just now' : s < 5400 ? Math.round(s / 60) + ' min ago' : s < 86400 * 1.5 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' days ago'; };
+function shareSetupHtml() {
+  const u = feedBase(); if (!u) return 'Link the people feed first (Settings → People lists).';
+  const key = u.searchParams.get('key') || ''; const base = new URL(u.href); base.search = '';
+  return `Lets you send anything to this inbox from any app: a WhatsApp message, a Teams message, a call transcript, a link.<br>
+    <b>1.</b> Shortcuts app → + → name it <b>Send to TBZ</b>. Tap ⓘ → turn on <b>Show in Share Sheet</b>; accept <b>Text</b>, <b>URLs</b> and <b>Rich Text</b>.<br>
+    <b>2.</b> Add <b>If</b>: Shortcut Input <b>has any value</b> → inside add <b>Get Text from Input</b>. Under <b>Otherwise</b> add <b>Get Clipboard</b>. (So it also works on something you copied.)<br>
+    <b>3.</b> After End If add <b>Get Contents of URL</b>. URL: <button class="btn ghost" data-cp="${esc(base.href)}" style="padding:2px 8px">copy the address</button>. Method: <b>POST</b>. Request Body: <b>JSON</b>, with three text fields:
+      <b>key</b> = <button class="btn ghost" data-cp="${esc(key)}" style="padding:2px 8px">copy the key</button>, <b>action</b> = <code>share</code>, <b>text</b> = the If Result.<br>
+    <b>4.</b> Add <b>Show Notification</b>: “Sent to the TBZ inbox”. Done.<br>
+    <b>Use:</b> in WhatsApp press a message → Share (or Copy) → Send to TBZ. Voice note: press it → Transcribe, copy the text, run Send to TBZ. Calls: after an iPhone call recording, open its transcript in Notes → Share → Send to TBZ. Tip: Settings → Accessibility → Touch → Back Tap → Double Tap → Send to TBZ, to send whatever you just copied.<br>
+    The address and key let anyone who has both add to your inbox. Keep them in the shortcut only.`;
+}
+
 // ================= boot =================
 (async function boot() {
   [assets.disc, assets.discWhiteText, assets.white, assets.color] = await Promise.all([
@@ -5524,9 +5638,9 @@ function triCheckHtml(B) {
   route();
   loadYearCalendar();
   syncAll();
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncAll(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { syncAll(); pullInbox().then((n) => { if (n && /^(#\/(in|today)?)?(\?.*)?$/.test(location.hash)) route(); }).catch(() => {}); } });
   window.addEventListener('online', () => { if (db.lists.some((l) => l.sourceUrl && l.error)) syncAll(true); flushCertQueue().catch(() => {}); flushEntityQueue().catch(() => {}); flushLog().catch(() => {}); });
-  flushCertQueue().catch(() => {}); flushEntityQueue().catch(() => {}); flushLog().catch(() => {});
+  flushCertQueue().catch(() => {}); flushEntityQueue().catch(() => {}); flushLog().catch(() => {}); pullInbox().catch(() => {});
   document.fonts.addEventListener?.('loadingdone', () => { thumbCache.clear(); cur?.draw(); });
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

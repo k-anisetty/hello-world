@@ -383,3 +383,22 @@ The existing designs (Kafu, Quran, Math Day, Appreciation, QF generic) are kept 
     - The app never deletes photos from the phone.
   - **Done:** frees the app's own copies (`triFree`). Originals used by pieces are kept; with "Later", all are kept.
 - **Feed v8:** `listFolder` returns `{ name, url, files: [{ name, size }] }`, and `upload` also returns `size`.
+
+## v1.21: universal inbox and the approved AI assistants
+
+- **Feed v9, `inbox`:** Gmail search `after:<since> -in:spam -in:trash -in:sent -in:chats -category:promotions -category:social`, at most 150 threads, at most 14 days back. Read only: nothing is marked or moved. Each message becomes `{ id, thread, at, src, from, subject, snip (400 chars, quoted lines and signatures removed), link, unread, invite }`.
+  - **Outlook mail** comes through the user's Outlook rule ("Forward to" the work Gmail, so a single Gmail filter can stop it going to Spam). `parseForward` reads the original From / Sent / To / Cc / Subject block. "Sent:" marks it as Outlook (`src: 'Microsoft'`), and the real sender and subject replace "FW:".
+  - **Teams:** the sender mentions teams.microsoft. **Drive:** comments-noreply or drive-shares. **Calendar:** invitation subjects.
+- **Feed v9, `share`:** text from the iPhone shortcut "Send to TBZ" is stored in the Google Sheet "TBZ PR – Shared inbox" and returned by `inbox` with `src: 'Shared'`.
+  - The shortcut takes the Shortcut Input, or else the clipboard, and POSTs JSON `{ key, action: 'share', text }` to the feed URL.
+  - The app shows the URL and key with copy buttons, inside the set-up steps only.
+- **App (`#/in`):** `db.mail`, at most 800 items. Each item is `new`, `later`, `filed` or `done`.
+  - **Checking:** `pullInbox` runs on start and when the app comes back to the screen (at most every 10 minutes), or on "Check now". It asks only for mail since the last check, minus 2 minutes, and skips ids it already has.
+  - **Suggested kind** (`mailKind`):
+    - Calendar or invitation → event.
+    - No-reply, newsletter or thank-you mail → FYI. "👁 N FYI → done" clears these in one tap.
+    - A vague subject with no date → Review. This makes a task "Review: <subject>" due today, with the Gmail link.
+    - Otherwise the capture rules (`capKinds`).
+  - **Filing** uses `capSave`, so everything is in the capture log with its status.
+  - The Today list shows "N to sort", and home has an Inbox row.
+- **AI** (`AI_APPS`): Gemini (default) and Copilot are the approved assistants; ChatGPT is not approved for school data. `openAI` copies the prompt and opens the chosen assistant. Every "ChatGPT" label in the UI now shows the chosen one. The OpenAI key and direct answers only apply when ChatGPT is chosen.
