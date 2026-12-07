@@ -187,3 +187,4 @@ canvas.certprev { width: 100%; height: auto; border-radius: 8px; background: #ff
 .mthumb .mp.story { background: #af52de; } .mthumb .mp.post { background: #34c759; } .mthumb .mp.reel { background: #ff9500; }
 .dropzone { border: 2px dashed var(--sep); border-radius: 12px; padding: 10px; margin: 10px 0; }
 .dropzone.over { border-color: var(--tint); background: var(--tint-bg); }
+.verify.ok { border-left-color: var(--green, #34c759); }

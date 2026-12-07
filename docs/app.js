@@ -394,6 +394,7 @@ const ROUTES = [
   [/^#\/comms$/, commsView],
   [/^#\/today$/, todayView],
   [/^#\/sorter(?:\?.*)?$/, sorterView],
+  [/^#\/triage(?:\/(\w+))?$/, triageView],
   [/^#\/sort\/(\w+)$/, sortView],
   [/^#\/log(?:\?.*)?$/, logView],
   [/^#\/calendar(?:\?.*)?$/, calendarView],
@@ -440,6 +441,7 @@ function homeView() {
       <a class="tile" href="#/hub/services"><span class="ic">🏫</span><b>School services</b><span>${sub.serv}</span></a>
     </div>
     <div class="list" style="margin-top:14px">
+      <a class="item" href="#/triage"><span style="font-size:20px">📸</span><div class="main"><div class="t">Photo triage</div><div class="s">${(() => { const t = triPending(); return t.length ? `${t.length} set${t.length > 1 ? 's' : ''} waiting · ${t.reduce((n, b) => n + b.items.length, 0)} photos` : 'Bring in today’s photos → Drive → content'; })()}</div></div><span class="chev">›</span></a>
       <a class="item" href="#/log"><span style="font-size:20px">🧾</span><div class="main"><div class="t">Capture log</div><div class="s">${db.log.length} captured · ${db.log.filter((l) => !logClosed(l)).length} still open${db.prefs.logUrl ? ' · in your Drive' : ''}</div></div><span class="chev">›</span></a>
       <a class="item" href="#/settings"><span style="font-size:20px">⚙︎</span><div class="main"><div class="t">Settings</div><div class="s">Font, handle, people lists, data</div></div><span class="chev">›</span></a>
     </div>`);
@@ -3627,6 +3629,7 @@ function importRequests(o) {
 
 // ---------- version history: one line per update, newest first. Add an entry with every release. ----------
 const VERSIONS = [
+  { v: '1.20', date: '2026-12-07', notes: ['Photo triage (home → 📸 Photo triage): bring in the day’s photos, the app splits them into sets by the time they were taken, and walks you through each set: one event? → Primary or Middle → name → upload to Drive (folder like 2026.12.07_TBZP_Science fair) → checked in Drive → make content? → posted, scheduled (date optional) or later', 'When every file is confirmed in Drive it says “safe to delete”, and Mark in Photos runs a shortcut that puts exactly that set in the album “✅ Uploaded – safe to delete”, for you to delete from. The app never deletes anything', 'Needs the Google script v8 (it checks file names and sizes in Drive)'] },
   { v: '1.19', date: '2026-12-07', notes: ['Forward from WhatsApp: a “Send to TBZ PR” shortcut in the Share menu saves the photos to the PR Inbox – Athar or – Inspired album (set-up steps in the Photo sorter)', 'Batches know Athar (Primary) and Inspired (Middle); paste the teacher’s message in one tap', 'Upload a batch to Drive in a folder named like 2026.11.07_TBZP_Event name, all or only the picks (feed v7); set your Primary and Middle photo folders in Settings'] },
   { v: '1.18', date: '2026-12-07', notes: ['Photo sorter (Content & publications, and “Photos received” in each event): add the photos and videos you received on WhatsApp, from parents or Instagram; they are grouped by how they look, duplicates hidden, the sharpest of each group starred. All on this phone: nothing is uploaded', 'Pick for a carousel (up to 20), stories, posts or reels by tapping, or ✨ Auto-pick; then Make: the pieces appear in the event with the photos already in, and the WhatsApp message ready for ✨ to write the text', 'Save the picks to Photos in one go'] },
   { v: '1.17', date: '2026-12-07', notes: ['Stories by voice: in an event, “Describe it → stories”: say what happens (or happened), pick how many (1, 3, 5, 8, 10, 15) and, if you like, one part to focus on; the stories come back with Arabic and English text, caption and what to film', 'In each story: “Say what happened” at the top writes the text for that story; in a carousel, “Say what it is about” writes all the slides (3, 5, 7 or 10)', 'Without an event: Social posts → “Describe it → several pieces”', '🎤 Speak English / تحدّث بالعربية buttons where the phone allows it (the keyboard microphone always works)', 'One tap “Paste the answer” after ChatGPT, no long-press; or add an OpenAI key in Settings and the text comes straight back'] },
@@ -4619,6 +4622,7 @@ function actionables() {
     add({ icon: '📅', area: 'Event', title: t2(e), sub: `${d === 0 ? 'Today' : 'in ' + d + ' d'} · prep ${pd}/${PREP.length}`, due: e.date, href: '#/event/' + e.id, w: 82 - d, id: 'ev_' + e.id });
   }
   for (const p of db.projects || []) for (const m of p.ms.filter((x) => !x.done && x.due && daysTo(x.due) < 0 && !x.ask)) add({ icon: '🗂', area: 'Project', title: m.text, sub: `${esc(p.name)} · <span style="color:var(--red)">${-daysTo(m.due)} d late</span>`, due: m.due, href: '#/project/' + p.id, w: 66, id: 'ms_' + m.id });
+  const tp = triPending(); if (tp.length) add({ icon: '📸', area: 'Photos', title: `${tp.length} photo set${tp.length > 1 ? 's' : ''} to triage`, sub: `${tp.reduce((n, b) => n + b.items.length, 0)} photos · next: ${esc(TRI_LABEL[tp[0].tri.step])}`, href: '#/triage', w: 64, id: 'tri' });
   const ns = db.subs.filter((s) => s.status === 'new').length; if (ns) add({ icon: '📥', area: 'Content', title: `${ns} new stor${ns > 1 ? 'ies' : 'y'} from staff to review`, sub: 'Stories inbox', href: '#/inbox', w: 62, id: 'subs' });
   const ne = db.engagements.filter((g) => g.status === 'new').length; if (ne) add({ icon: '🤝', area: 'Relations', title: `${ne} opportunit${ne > 1 ? 'ies' : 'y'} not routed yet`, sub: 'Send to leadership or pick a focal', href: '#/engage', w: 60, id: 'eng' });
   const nt = db.log.filter((l) => l.kind === 'note' && !l.done && Date.now() - l.at < 14 * 86400000).length; if (nt) add({ icon: '📝', area: 'Notes', title: `${nt} note${nt > 1 ? 's' : ''} to look at`, sub: 'Make each a task, or tick it off', href: '#/log?k=note', w: 40, id: 'notes' });
@@ -4913,7 +4917,7 @@ function applyCarousel(st, o) {
 // You then nominate pictures for a carousel (up to 20), stories, posts and reels, and make them.
 db.batches ||= [];
 const PICKS = { carousel: ['🖼', 'Carousel', 'C', 20], story: ['⬚', 'Stories', 'S', 0], post: ['▢', 'Posts', 'P', 0], reel: ['▶︎', 'Reels', 'R', 0], skip: ['✕', 'Skip', '✕', 0] };
-const SOURCES_M = ['Athar (Primary teachers)', 'Inspired (Middle teachers)', 'Parents', 'Instagram', 'Staff (other)', 'Other'];
+const SOURCES_M = ['Athar (Primary teachers)', 'Inspired (Middle teachers)', 'Parents', 'Instagram', 'Staff (other)', 'My camera', 'Other'];
 const GROUP_T = { tight: 0.22, normal: 0.3, loose: 0.4 };
 const newBatch = (o = {}) => ({ id: uid('mb'), name: '', eventId: '', school: '', source: SOURCES_M[0], note: '', items: [], tight: 'normal', created: Date.now(), ...o });
 const isVideoFile = (f) => (f.type || '').startsWith('video/') || /\.(mov|mp4|m4v|3gp)$/i.test(f.name || '');
@@ -5120,7 +5124,7 @@ function sortView(id) {
 // ---------- upload a batch to Drive (feed v7), in a folder named like 2026.11.07_TBZP_Event name ----------
 db.prefs.mediaParent ||= {};
 function driveName(B) {
-  const ev = B.eventId && getEvent(B.eventId), d = (ev?.date || new Date(B.created).toISOString().slice(0, 10)).replace(/-/g, '.');
+  const ev = B.eventId && getEvent(B.eventId), d = (ev?.date || localDay(B.created)).replace(/-/g, '.');
   return `${d}_${schoolCode(B.school || (ev && evOwner(ev) === 'middle' ? 'Middle' : ev && evOwner(ev) === 'primary' ? 'Primary' : ''))}_${(ev ? t2(ev) : B.name || 'Photos').replace(/[\/:*?"<>|]/g, '-').trim()}`;
 }
 const blobB64 = (b) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = () => rej(r.error); r.readAsDataURL(b); });
@@ -5185,6 +5189,322 @@ function makeSheet(B) {
   }));
 }
 async function deleteBatch(B) { await mediaDel(B.items.flatMap((i) => ['or_' + i.id, 'th_' + i.id])); db.batches = db.batches.filter((x) => x !== B); save(); }
+
+// ================= Daily photo triage =================
+// Every day: bring in the new photos from the phone, the app splits them into sets by the time they
+// were taken, and walks you through each set: one event? → Primary/Middle → name → upload to Drive →
+// check Drive → make content? → posted/scheduled? → "safe to delete" and Mark in Photos (a shortcut
+// puts exactly that time window into the album "✅ Uploaded – safe to delete"; you delete from there).
+// Photos are read on this device only; they leave it only for your own Drive.
+const TRI = ['check', 'school', 'name', 'upload', 'content', 'write', 'post', 'mark', 'done'];
+const TRI_ALBUM = '✅ Uploaded – safe to delete', TRI_SHORTCUT = 'TBZ Mark uploaded';
+const p2 = (n) => String(n).padStart(2, '0');
+const localStamp = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`; };
+const localDay = (ms) => localStamp(ms).slice(0, 10);
+const hm = (ms) => localStamp(ms).slice(11, 16);
+
+// When the photo was taken: EXIF DateTimeOriginal (JPEG), or the movie header (MOV/MP4). 0 if unknown.
+async function takenAt(file) {
+  try {
+    const v = new DataView(await file.slice(0, 262144).arrayBuffer());
+    if (v.byteLength > 4 && v.getUint16(0) === 0xffd8) {
+      let o = 2;
+      while (o + 10 < v.byteLength) {
+        const m = v.getUint16(o), len = v.getUint16(o + 2);
+        if (m === 0xffe1 && v.getUint32(o + 4) === 0x45786966) return exifTaken(v, o + 10);
+        if ((m & 0xff00) !== 0xff00 || m === 0xffda) break;
+        o += 2 + len;
+      }
+      return 0;
+    }
+    if (isVideoFile(file)) return await movieTaken(file);
+  } catch { /* unreadable: fall back */ }
+  return 0;
+}
+function exifTaken(v, t) {
+  const le = v.getUint16(t) === 0x4949, u16 = (x) => v.getUint16(t + x, le), u32 = (x) => v.getUint32(t + x, le);
+  const ifd = (off) => { const n = u16(off), out = {}; for (let i = 0; i < n; i++) { const e = off + 2 + i * 12; out[u16(e)] = u32(e + 8); } return out; };
+  const str = (off) => { let s = ''; for (let i = 0; i < 19; i++) s += String.fromCharCode(v.getUint8(t + off + i)); return s; };
+  const i0 = ifd(u32(4)); let dt = i0[0x0132] ? str(i0[0x0132]) : '';
+  if (i0[0x8769]) { const ex = ifd(i0[0x8769]); if (ex[0x9003]) dt = str(ex[0x9003]); }
+  const m = dt.match(/^(\d{4}):(\d\d):(\d\d) (\d\d):(\d\d):(\d\d)/);
+  return m ? new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime() : 0;
+}
+async function movieTaken(file) {
+  for (const [a, b] of [[0, 262144], [Math.max(0, file.size - 4194304), file.size]]) {
+    const u = new Uint8Array(await file.slice(a, b).arrayBuffer());
+    for (let i = 4; i < u.length - 24; i++) if (u[i] === 0x6d && u[i + 1] === 0x76 && u[i + 2] === 0x68 && u[i + 3] === 0x64) {
+      const dv = new DataView(u.buffer, u.byteOffset + i + 4), ver = dv.getUint8(0);
+      const s = ver === 1 ? Number(dv.getBigUint64(4)) : dv.getUint32(4);
+      return s > 2082844800 ? (s - 2082844800) * 1000 : 0; // seconds since 1904 → ms since 1970
+    }
+  }
+  return 0;
+}
+
+const triPending = () => db.batches.filter((b) => b.tri && !['done', 'skipped'].includes(b.tri.step)).sort((a, b) => a.created - b.created);
+const triRange = (B) => { const ts = B.items.map((i) => i.t).filter(Boolean); return { from: Math.min(...ts), to: Math.max(...ts) }; };
+const triCounts = (B) => { const v = B.items.filter((i) => i.kind === 'video').length, p = B.items.length - v; return [p ? `${p} photo${p > 1 ? 's' : ''}` : '', v ? `${v} video${v > 1 ? 's' : ''}` : ''].filter(Boolean).join(', '); };
+function triHead(B) {
+  const r = triRange(B), g = B.items.filter((i) => i.tg).length;
+  return `<div class="label">${esc(dayText(localDay(r.from)))} · ${hm(r.from)}${hm(r.to) !== hm(r.from) ? '–' + hm(r.to) : ''}</div>
+    <div class="hint" style="margin:2px 0 8px">${triCounts(B)}${B.name ? ' · ' + esc(B.name) : ''}${B.school ? ' · ' + esc(B.school) : ''}${g ? ` · <span style="color:var(--orange)">${g} without a time taken</span>` : ''}</div>`;
+}
+
+// Bring photos in: read on the device, skip ones already triaged, split by time into sets.
+async function triImport(files, prog) {
+  files = [...files].filter((f) => /^(image|video)\//.test(f.type) || /\.(jpe?g|png|heic|webp|mov|mp4|m4v)$/i.test(f.name));
+  db.triSeen ||= []; const seen = new Set(db.triSeen), got = []; let again = 0, failed = 0, n = 0;
+  for (const f of files) {
+    prog(++n, files.length);
+    let t = await takenAt(f), tg = false;
+    if (!t) { t = f.lastModified || Date.now(); tg = true; }
+    const sig = `${f.size}|${t}`; if (seen.has(sig)) { again++; continue; }
+    const it = { id: uid('m'), kind: isVideoFile(f) ? 'video' : 'image', name: f.name, size: f.size, pick: '', at: Date.now(), t, tg, sig };
+    try {
+      const ft = await mediaFeatures(f); Object.assign(it, { w: ft.w, h: ft.h, dur: ft.dur || 0, hash: ft.hash || '', hist: ft.hist || null, sharp: ft.sharp || 0, bright: ft.bright || 128, g16: ft.g16 || null });
+      await mediaPut('or_' + it.id, f); if (ft.thumb) await mediaPut('th_' + it.id, ft.thumb);
+      if (!ft.w && it.kind === 'image') { failed++; await mediaDel(['or_' + it.id]); continue; }
+      got.push(it); seen.add(sig); db.triSeen.push(sig);
+    } catch (e) { failed++; if (/quota|space/i.test(e?.message || '')) { toast('This device is out of space. Finish a set first to free it.', 5000); break; } }
+  }
+  db.triSeen = db.triSeen.slice(-6000);
+  got.sort((a, b) => a.t - b.t);
+  const gap = (db.prefs.triGap || 30) * 60000, sets = [];
+  for (const it of got) { const s = sets[sets.length - 1], last = s?.[s.length - 1]; if (!s || it.t - last.t > gap || localDay(it.t) !== localDay(last.t)) sets.push([it]); else s.push(it); }
+  for (const xs of sets) { const B = newBatch({ source: 'My camera', items: xs, created: xs[0].t, tri: { step: 'check' } }); sortBatch(B); db.batches.push(B); }
+  save();
+  return { added: got.length, sets: sets.length, again, failed };
+}
+
+async function triFree(B) {
+  const ev = B.eventId && getEvent(B.eventId), keep = new Set();
+  if (ev && B.tri.content !== 'no') for (const s of ev.stories) { if (s.mediaRef) keep.add(s.mediaRef); for (const sl of s.slides || []) if (sl.mediaRef) keep.add(sl.mediaRef); }
+  if (B.tri.content === 'later') B.items.forEach((i) => keep.add(i.id));
+  await mediaDel(B.items.flatMap((i) => (keep.has(i.id) ? [] : ['or_' + i.id, 'th_' + i.id])));
+  for (const i of B.items) { delete i.hist; delete i.g16; if (!keep.has(i.id)) i.gone = true; }
+}
+
+// Upload items one by one (feed v7), then read the folder back (feed v8) and compare names and sizes.
+async function triUpload(B, name, step) {
+  if (!B.drive || B.drive.name !== name) { step('Making the folder…'); B.drive = await feedPost({ action: 'mediaFolder', name, parent: db.prefs.mediaParent[B.school] || '' }); save(); }
+  const xs = B.items.filter((i) => !i.up), big = []; let n = 0, failed = 0;
+  for (const i of xs) {
+    step(`Uploading ${++n} of ${xs.length}…`);
+    const bl = await mediaGet('or_' + i.id); if (!bl) { failed++; continue; }
+    if (bl.size > 35 * 1048576) { big.push(i); continue; }
+    const fn = `${B.drive.name}_${String(B.items.indexOf(i) + 1).padStart(3, '0')}.${extOf(bl, i)}`;
+    try { const j = await feedPost({ action: 'upload', folder: B.drive.id, name: fn, mime: bl.type || 'application/octet-stream', data: await blobB64(bl) }, 180000); i.up = j.id; i.upName = fn; i.upSize = bl.size; save(); }
+    catch (e) { if (/Unknown action/.test(e.message)) throw e; failed++; }
+  }
+  step('Checking Drive…');
+  return triVerify(B, big.map((i) => i.id));
+}
+async function triVerify(B, big = B.tri.check?.big || []) {
+  let have = null, how = 'sizes';
+  try { const l = await feedPost({ action: 'listFolder', folder: B.drive.id }); have = new Map(l.files.map((f) => [f.name, f.size])); }
+  catch (e) { if (!/Unknown action/.test(e.message)) throw e; how = 'receipts'; }
+  const ok = B.items.filter((i) => i.up && (how === 'receipts' || have.get(i.upName) === i.upSize));
+  const missing = B.items.filter((i) => !ok.includes(i) && !big.includes(i.id));
+  for (const i of missing) delete i.up; // not (or not fully) in Drive: send again
+  B.tri.check = { total: B.items.length, ok: ok.length, how, big, missing: missing.map((i) => i.id), at: Date.now() };
+  save(); return B.tri.check;
+}
+const triSafe = (B) => { const c = B.tri.check; return c && (c.ok === c.total || (c.ok + c.big.length === c.total && B.tri.bigByHand)); };
+
+function triageView(id) {
+  const pend = triPending(), B = (id && db.batches.find((b) => b.id === id && b.tri)) || pend[0];
+  const done = db.batches.filter((b) => b.tri && ['done', 'skipped'].includes(b.tri.step)).sort((a, b) => b.created - a.created).slice(0, 8);
+  const v = show('Photo triage', '#/', `
+    <div class="card"><div class="label">📸 Bring in new photos</div>
+      <div class="hint" style="margin:2px 0 8px">Tap below → <b>Photos</b> → drag across everything new since last time (or Albums → Recents). Read on this phone only; photos you already did are skipped.</div>
+      <label class="btn primary big" style="margin:0">+ Choose photos &amp; videos<input type="file" id="triAdd" accept="image/*,video/*" multiple hidden></label>
+      <div id="prog" hidden style="margin-top:8px"><div class="bar-p"><div></div></div><div class="hint center" id="progT"></div></div></div>
+    ${B ? `<h3>${pend.length > 1 ? `Set ${pend.indexOf(B) + 1} of ${pend.length}` : 'This set'}</h3><div class="card" id="step"></div>` : `<div class="card"><div class="label">✓ All clear</div><div class="hint" style="margin:2px 0 0">Nothing waiting. Bring in today’s photos when you have them.</div></div>`}
+    ${pend.length > 1 ? `<h3>Waiting</h3><div class="list">${pend.filter((x) => x !== B).map((x) => { const r = triRange(x); return `<a class="item" href="#/triage/${x.id}"><span style="font-size:22px">🗂</span><div class="main"><div class="t">${esc(x.name || dayText(localDay(r.from)) + ' · ' + hm(r.from))}</div><div class="s">${triCounts(x)} · ${esc(TRI_LABEL[x.tri.step])}</div></div><span class="chev">›</span></a>`; }).join('')}</div>` : ''}
+    ${done.length ? `<h3>Done recently</h3><div class="list">${done.map((x) => `<div class="item"><span style="font-size:20px">${x.tri.step === 'skipped' ? '⤫' : '✓'}</span><div class="main"><div class="t">${esc(x.name || 'Left out')}</div><div class="s">${triCounts(x)}${x.drive ? ` · <a href="${esc(x.drive.url)}" target="_blank">Drive folder</a>` : ''}${x.tri.posted ? ' · ' + esc(x.tri.posted) : ''}</div></div></div>`).join('')}</div>` : ''}
+    <details class="more"><summary>Set up “Mark in Photos” (once)</summary><div class="in hint" style="margin:0">${TRI_SETUP}</div></details>`);
+  $('#triAdd', v).onchange = async (e) => {
+    const files = e.target.files; if (!files.length) return;
+    $('#prog', v).hidden = false; const bar = $('#prog .bar-p div', v);
+    const r = await triImport(files, (n, t) => { $('#progT', v).textContent = `Reading ${n} of ${t} on this phone…`; bar.style.width = Math.round(n / t * 100) + '%'; });
+    e.target.value = '';
+    toast(r.added ? `${r.added} new in ${r.sets} set${r.sets > 1 ? 's' : ''}${r.again ? ` · ${r.again} already done, skipped` : ''}${r.failed ? ` · ${r.failed} could not be read` : ''}` : r.again ? 'All of those were done already' : 'Nothing could be read', 4500);
+    route();
+  };
+  if (B) triStep(B, $('#step', v), pend);
+}
+const TRI_LABEL = { check: 'Check the set', school: 'Primary or Middle', name: 'Name it', upload: 'Upload to Drive', content: 'Make content?', write: 'Describe it', post: 'Posted or scheduled?', mark: 'Safe to delete', done: 'Done', skipped: 'Left out' };
+const TRI_SETUP = `<b>1.</b> In Photos: Albums → + → New Album → <b>${TRI_ALBUM}</b>.<br>
+  <b>2.</b> Shortcuts app → + → name it exactly <b>${TRI_SHORTCUT}</b>.<br>
+  <b>3.</b> Add <b>Split Text</b>: Shortcut Input, separator Custom: <b>|</b><br>
+  <b>4.</b> Add <b>Get Item from List</b> (First Item) → <b>Get Dates from Input</b> → <b>Set Variable</b> “Start”.<br>
+  <b>5.</b> Add <b>Get Item from List</b> (Item At Index 2, from Split Text) → <b>Get Dates from Input</b> → <b>Set Variable</b> “End”.<br>
+  <b>6.</b> Add <b>Find Photos</b> → Add Filter: <b>Date Taken is after</b> Start, and <b>Date Taken is before</b> End.<br>
+  <b>7.</b> Add <b>Add Photos to Album</b>: Photos → album ${TRI_ALBUM}.<br>
+  <b>8.</b> Add <b>Count</b> (Photos) → <b>Show Notification</b>: “Marked [Count] photos”. Done.<br>
+  <b>Use:</b> the app’s <b>Mark in Photos</b> button runs it for one set. The number in the notification should match the app. Then in Photos open the album → Select → Select All → 🗑 Delete. Deleted photos stay in Recently Deleted for 30 days.<br>
+  <b>Note:</b> it goes by the time taken, so a personal photo taken in the same minutes is marked too. Look at the album before you delete.`;
+
+function triStep(B, box, pend) {
+  const T = B.tri, go2 = (s) => { T.step = s; save(); route(); };
+  const back = (s) => `<button class="btn ghost" data-tb="${s}" style="margin-top:8px">‹ Back</button>`;
+  const wireBack = () => $$('[data-tb]', box).forEach((b) => (b.onclick = () => go2(b.dataset.tb)));
+  const thumbs = (xs, cls = '') => `<div class="mgrid ${cls}">${xs.map((i, k) => `<button class="mthumb ${i.dup ? 'dup' : ''}" data-k="${k}"><img data-th="${i.id}" alt="">${i.kind === 'video' ? `<span class="mv">▶︎ ${i.dur ? Math.round(i.dur) + 's' : ''}</span>` : ''}${i.tg ? '<span class="mb" style="color:var(--orange)">?</span>' : ''}${i.pick && i.pick !== 'skip' ? `<span class="mp ${i.pick}">${PICKS[i.pick][2]}</span>` : ''}</button>`).join('')}</div>`;
+  const loadThumbs = () => { for (const img of $$('[data-th]', box)) thumbURL(img.dataset.th).then((u) => { if (u) img.src = u; }); };
+  const ev = B.eventId && getEvent(B.eventId);
+  const r = triRange(B);
+
+  if (T.step === 'check') {
+    const i0 = pend.indexOf(B), next = pend[i0 + 1];
+    box.innerHTML = `${triHead(B)}<div class="label">Is this one event?</div>
+      <div class="hint" style="margin:2px 0 8px">In the order taken. If another event starts part-way, tap its first photo to split there.</div>
+      ${thumbs(B.items)}
+      <button class="btn primary big" id="yes" style="margin-top:10px">✓ Yes, one event</button>
+      ${next && next.tri.step === 'check' ? `<button class="btn big" id="join">Join with the next set (${hm(triRange(next).from)})</button>` : ''}
+      <button class="btn ghost big" id="out">Not for work: leave these out</button>`;
+    loadThumbs();
+    $$('[data-k]', box).forEach((b) => (b.onclick = () => {
+      const k = +b.dataset.k; if (!k) return toast('That is the first photo. Tap the first photo of the other event.');
+      if (!confirm(`Start a new set from this photo? This set keeps ${k}, the new one gets ${B.items.length - k}.`)) return;
+      const nb = newBatch({ source: B.source, items: B.items.slice(k), created: B.items[k].t, tri: { step: 'check' } });
+      B.items = B.items.slice(0, k); sortBatch(B); sortBatch(nb); db.batches.splice(db.batches.indexOf(B) + 1, 0, nb); save(); route();
+    }));
+    $('#yes', box).onclick = () => go2('school');
+    $('#join', box)?.addEventListener('click', () => { B.items = B.items.concat(next.items).sort((a, b) => a.t - b.t); db.batches = db.batches.filter((x) => x !== next); sortBatch(B); save(); route(); });
+    $('#out', box).onclick = async () => { if (!confirm('Leave these out of the triage? They stay in your Photos as they are; the app forgets them.')) return; T.content = 'no'; await triFree(B); go2('skipped'); };
+    return;
+  }
+  if (T.step === 'school') {
+    box.innerHTML = `${triHead(B)}<div class="label">Which school?</div>
+      <div class="row" style="margin-top:8px"><button class="btn big primary" data-s="Primary">Primary (TBZP)</button><button class="btn big primary" data-s="Middle">Middle (TBZM)</button></div>
+      <button class="btn big" data-s="">Whole school (TBZ)</button>${back('check')}`;
+    $$('[data-s]', box).forEach((b) => (b.onclick = () => { B.school = b.dataset.s; go2('name'); }));
+    wireBack(); return;
+  }
+  if (T.step === 'name') {
+    const d = localDay(r.from), evs = realEvents().filter((e) => e.date && Math.abs(daysTo(e.date) - daysTo(d)) <= 1);
+    box.innerHTML = `${triHead(B)}<div class="label">What was it?</div>
+      ${evs.length ? `<div class="chips" style="margin:6px 0">${evs.map((e) => `<button data-ev="${e.id}" class="${B.eventId === e.id ? 'on' : ''}">${esc(t2(e))}</button>`).join('')}</div>` : ''}
+      <input type="text" id="triName" value="${esc(B.name || (ev ? t2(ev) : ''))}" placeholder="e.g. Science fair">${micHtml('triName')}
+      <div class="hint" style="margin:8px 0 0">Drive folder: <b id="fold"></b></div>
+      <button class="btn primary big" id="nx" style="margin-top:10px">Next ›</button>${back('school')}`;
+    const fold = () => { $('#fold', box).textContent = triFolder(B, $('#triName', box).value); };
+    $('#triName', box).oninput = fold; fold(); wireMic(box); wireBack();
+    $$('[data-ev]', box).forEach((b) => (b.onclick = () => { const e = getEvent(b.dataset.ev); B.eventId = B.eventId === e.id ? '' : e.id; if (B.eventId) $('#triName', box).value = t2(e); $$('[data-ev]', box).forEach((x) => x.classList.toggle('on', x.dataset.ev === B.eventId)); fold(); save(); }));
+    $('#nx', box).onclick = () => { const n = $('#triName', box).value.trim(); if (!n) { $('#triName', box).focus(); return toast('Give it a name first'); } if (micOn) micOn.rec.stop(); B.name = n; go2('upload'); };
+    return;
+  }
+  if (T.step === 'upload') {
+    const name = triFolder(B, B.name), c = T.check;
+    box.innerHTML = `${triHead(B)}<div class="label">Upload to Google Drive</div>
+      <div class="hint" style="margin:2px 0 8px">📁 ${esc(B.drive?.name || name)}<br>Into ${db.prefs.mediaParent[B.school] ? 'your ' + esc(B.school) + ' photos folder' : '“TBZ PR – Event photos”'} (Settings → Drive folders for photos).</div>
+      ${!feedBase() ? '<div class="hint">First link the people feed: Settings → People lists.</div>' : `
+      ${c ? triCheckHtml(B) : ''}
+      ${c && triSafe(B) ? '<button class="btn primary big" id="nx">Next ›</button>' : `<button class="btn primary big" id="up">${c ? '⬆︎ Upload the rest' : `⬆︎ Upload all ${B.items.length}`}</button>`}
+      ${c && !triSafe(B) && c.ok + c.big.length === c.total ? `<label class="check"><input type="checkbox" id="byHand"> I added the big ones to the folder by hand</label>` : ''}`}
+      ${back('name')}`;
+    wireBack();
+    $('#nx', box)?.addEventListener('click', () => go2('content'));
+    $('#byHand', box)?.addEventListener('change', (e) => { B.tri.bigByHand = e.target.checked; save(); route(); });
+    $('#up', box)?.addEventListener('click', async (e) => {
+      const btn = e.target; btn.disabled = true;
+      try { const k = await triUpload(B, B.drive?.name || name, (t) => (btn.textContent = t)); toast(k.ok === k.total ? `✓ All ${k.total} are in Drive` : `${k.ok} of ${k.total} checked in Drive`, 4000); }
+      catch (err) { toast(/Unknown action/.test(err.message) ? 'Update your Google script to v8 first (see the setup doc).' : 'Upload stopped: ' + whyFailed(err), 6000); }
+      route();
+    });
+    return;
+  }
+  if (T.step === 'content') {
+    box.innerHTML = `${triHead(B)}${triCheckHtml(B)}<div class="label" style="margin-top:8px">Make content from this?</div>
+      <div class="hint" style="margin:2px 0 8px">A story, a post or a carousel for Instagram, written from what you tell me.</div>
+      <button class="btn primary big" data-c="yes">✨ Yes, let me describe it</button>
+      <button class="btn big" data-c="later">Later (keep it in my content list)</button>
+      <button class="btn ghost big" data-c="no">No, Drive is enough</button>${back('upload')}`;
+    wireBack();
+    $$('[data-c]', box).forEach((b) => (b.onclick = () => {
+      T.content = b.dataset.c;
+      if (T.content === 'yes') {
+        if (!ev) { const e = newEvent({ titleEN: B.name, date: localDay(r.from), school: B.school, fromPhotos: true }); db.events.push(e); B.eventId = e.id; }
+        B.note && !B.desc && (B.desc = B.note); autoPick(B); return go2('write');
+      }
+      if (T.content === 'later') { const p = newPost({ title: B.name, status: 'idea', eventId: B.eventId || '', assets: B.drive?.url || '', notes: `Photos: ${triCounts(B)}, in Drive (${B.drive?.name || ''}). Kept in the app under Photo triage.` }); db.posts.push(p); T.postId = p.id; T.posted = 'later'; }
+      go2('mark');
+    }));
+    return;
+  }
+  if (T.step === 'write') {
+    const e = ev || getEvent(B.eventId);
+    const pics = B.items.filter((i) => i.pick === 'carousel' && !i.gone);
+    const o = { id: 'triAI', obj: B, key: 'desc', title: '🎤 What happened?', rows: 4, counts: [1, 3, 5], count: T.n || 3, onCount: (n) => { T.n = +n; save(); },
+      hint: 'Say it in plain words: who, what, the message. Names of guests with their titles help.', placeholder: 'e.g. Grade 4 showed their science projects to parents; the principal visited; best project was on water saving…', go: 'Write the posts',
+      extra: `<label class="check"><input type="checkbox" id="triCar" ${pics.length >= 2 ? 'checked' : 'disabled'}> Also make a carousel of the ${pics.length} best photos</label>` };
+    box.innerHTML = `${triHead(B)}<div class="hint" style="margin:0 0 6px">Picked: ${pics.length} best photos (★ one per look-alike group). Change them in the <a href="#/sort/${B.id}">photo sorter</a>.</div>
+      ${thumbs(pics, 'small')}${aiCardHtml(o)}<button class="btn ghost big" id="skipW">Skip writing for now</button>${back('content')}`;
+    loadThumbs(); wireBack();
+    $('#skipW', box).onclick = () => go2('post');
+    o.after = () => route();
+    wireAI(box, o, (text, n) => planPrompt2(e, text, n, 'done'), (a) => {
+      const before = e.stories.length, n = applyPlan(e, a, false); if (!n) throw new Error('No stories in that answer');
+      const made = e.stories.slice(before), vids = B.items.filter((i) => i.kind === 'video' && i.pick && i.pick !== 'skip');
+      made.forEach((st, k) => { const v2 = /reel|story/.test(st.format) && vids.length ? vids.shift() : pics[k % Math.max(1, pics.length)]; if (v2) { st.mediaRef = v2.id; v2.used = st.id; } });
+      let car = null;
+      if ($('#triCar', box)?.checked && pics.length >= 2) { car = newStory({ kind: 'carousel', format: 'post', template: 'cover', label: B.name, aiNote: B.desc || '', captionEN: a.event?.captionEN || '', captionAR: a.event?.captionAR || '', slides: pics.slice(0, 20).map((i, k) => ({ ...newSlide(k ? 'caption' : 'cover'), mediaRef: i.id })) }); e.stories.push(car); }
+      const p = newPost({ title: B.name, format: car ? 'Carousel' : 'Story', eventId: e.id, status: 'ready', captionEN: a.event?.captionEN || '', captionAR: a.event?.captionAR || '', assets: B.drive?.url || '', storyRef: car ? { eventId: e.id, storyId: car.id } : null });
+      db.posts.push(p); T.postId = p.id; T.step = 'post';
+      return `${n} stor${n > 1 ? 'ies' : 'y'}${car ? ' and a carousel' : ''} written ✓`;
+    });
+    return;
+  }
+  if (T.step === 'post') {
+    const e = getEvent(B.eventId), p = postById(T.postId);
+    const made = e ? e.stories.filter((s) => B.items.some((i) => i.id === s.mediaRef) || (s.slides || []).some((sl) => B.items.some((i) => i.id === sl.mediaRef))) : [];
+    box.innerHTML = `${triHead(B)}${made.length ? `<div class="label">Made from this set</div><div class="list" style="margin:6px 0 10px">${made.map((s) => `<a class="item" href="${storyHref(e, s)}"><div class="main"><div class="t">${esc(s.label || s.titleEN || 'Piece')}</div><div class="s">${esc(s.kind === 'carousel' ? 'Carousel' : FORMATS[s.format]?.label || s.format)}</div></div><span class="chev">›</span></a>`).join('')}</div><div class="hint" style="margin:0 0 10px">Open each to check it, then save the images and post or schedule them in Instagram or Meta Business Suite yourself.</div>` : ''}
+      <div class="label">Where is it now?</div>
+      <button class="btn primary big" data-p="posted" style="margin-top:8px">✓ I posted it</button>
+      <button class="btn big" data-p="scheduled">🗓 I scheduled it</button>
+      <div id="sch" hidden class="field" style="margin-top:6px"><div class="label">When? (optional)</div><div class="pair"><input type="date" id="schD"><input type="time" id="schT"></div><button class="btn primary" id="schGo" style="width:100%;margin-top:8px">Save</button></div>
+      <button class="btn ghost big" data-p="ready">Not yet: I’ll do it later</button>${back(T.content === 'yes' ? 'write' : 'content')}`;
+    wireBack();
+    const fin = (st, date = '', time = '') => { T.posted = st; if (p) { p.status = st; if (date) p.date = date; if (time) p.time = time; if (st === 'posted' && !p.date) p.date = today(); } go2('mark'); };
+    $$('[data-p]', box).forEach((b) => (b.onclick = () => { if (b.dataset.p === 'scheduled') { $('#sch', box).hidden = false; return $('#schD', box).focus(); } fin(b.dataset.p); }));
+    $('#schGo', box).onclick = () => fin('scheduled', $('#schD', box).value, $('#schT', box).value);
+    return;
+  }
+  if (T.step === 'mark') {
+    const c = T.check, safe = triSafe(B), g = B.items.filter((i) => i.tg).length;
+    const txt = `${localStamp(r.from - 1000)}|${localStamp(r.to + 1000)}|${B.items.length}`;
+    const url = `shortcuts://run-shortcut?name=${encodeURIComponent(TRI_SHORTCUT)}&input=text&text=${encodeURIComponent(txt)}`;
+    box.innerHTML = `${triHead(B)}
+      ${safe ? `<div class="verify ok"><div class="label">✓ ${c.ok + (B.tri.bigByHand ? c.big.length : 0)} of ${c.total} are in Drive: safe to delete from your phone</div><div class="hint" style="margin:2px 0 0">${c.how === 'sizes' ? 'Checked in Drive: every file name and size matches this phone.' : 'Each upload was confirmed by Drive. (Update the script to v8 for a full size check.)'}</div></div>` : triCheckHtml(B)}
+      ${safe ? `<a class="btn primary big" id="mark" href="${esc(url)}" style="margin-top:10px">📌 Mark in Photos</a>
+      <div class="hint" style="margin:6px 0 0">Runs the shortcut <b>${TRI_SHORTCUT}</b>: it puts the photos taken ${hm(r.from)}–${hm(r.to)} on ${esc(dayText(localDay(r.from)))} in the album <b>${TRI_ALBUM}</b>. It should say <b>${B.items.length}</b>. Then open that album → Select → Select All → Delete, now or once a week.${g ? `<br><span style="color:var(--orange)">${g} item${g > 1 ? 's have' : ' has'} no time taken, so the shortcut may miss ${g > 1 ? 'them' : 'it'}: delete ${g > 1 ? 'those' : 'that one'} by hand.</span>` : ''}</div>
+      <button class="btn big" id="fin" style="margin-top:10px">Done ✓${pend.length > 1 ? ' · next set' : ''}</button>` : `<button class="btn big" id="toUp" style="margin-top:10px">Back to upload</button>`}
+      ${back(T.content === 'yes' ? 'post' : 'content')}`;
+    wireBack();
+    $('#mark', box)?.addEventListener('click', () => { T.marked = Date.now(); save(); });
+    $('#toUp', box)?.addEventListener('click', () => go2('upload'));
+    $('#fin', box)?.addEventListener('click', async () => {
+      if (!T.marked && !confirm('Done without marking them in Photos? (You can still delete them by hand.)')) return;
+      await triFree(B); T.done = Date.now(); go2('done');
+      if (location.hash !== '#/triage') go('#/triage');
+    });
+    return;
+  }
+  box.innerHTML = `${triHead(B)}<div class="hint">Done.</div>`;
+}
+function triFolder(B, name) {
+  const d = localDay(triRange(B).from).replace(/-/g, '.');
+  return `${d}_${schoolCode(B.school)}_${(name || 'Photos').replace(/[\/:*?"<>|]/g, '-').trim()}`;
+}
+function triCheckHtml(B) {
+  const c = B.tri.check; if (!c) return '';
+  const name = (id) => esc(B.items.find((i) => i.id === id)?.name || id);
+  return `<div class="verify ${c.ok === c.total ? 'ok' : ''}"><div class="label">${c.ok === c.total ? '✓' : '⚠︎'} ${c.ok} of ${c.total} checked in Drive</div>
+    ${B.drive ? `<div class="hint" style="margin:2px 0 0"><a href="${esc(B.drive.url)}" target="_blank">📁 ${esc(B.drive.name)}</a></div>` : ''}
+    ${c.big.length ? `<div class="hint" style="margin:4px 0 0">Too big to send from the app (over 35 MB), add by hand to the folder: ${c.big.map(name).join(', ')}</div>` : ''}
+    ${c.missing.length ? `<div class="hint" style="margin:4px 0 0;color:var(--red)">Not in Drive yet: ${c.missing.length}. Tap Upload the rest.</div>` : ''}</div>`;
+}
 
 // ================= boot =================
 (async function boot() {

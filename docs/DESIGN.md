@@ -355,3 +355,31 @@ The existing designs (Kafu, Quran, Math Day, Appreciation, QF generic) are kept 
   - An item that is already uploaded (`i.up`) is not sent again. The script also skips a file name that already exists in the folder.
   - The parent folder comes from Settings → "Drive folders for photos": one each for Primary and Middle. Without it, the script uses its `MEDIA_ROOT` property, or creates "TBZ PR – Event photos".
 - **No automatic posting.** Posting to Instagram stays manual, by decision.
+
+## v1.20: daily photo triage (`#/triage`)
+
+- **One way in, every day.** Home → 📸 Photo triage, and Today shows "N photo sets to triage". The picker brings in the day's media. Everything is read on the device (IndexedDB, same as the sorter).
+  - A photo already triaged is skipped by its signature (`size|time taken`, `db.triSeen`, last 6000).
+- **Time taken** (`takenAt`):
+  - JPEG: EXIF DateTimeOriginal (0x9003), else DateTime (0x0132).
+  - MOV/MP4: the `mvhd` creation time, searched in the first 256 KB and the last 4 MB.
+  - Otherwise: the file's lastModified, with the item flagged `tg` (shown as "?" and "without a time taken").
+- **Sets:** sorted by time and split at a gap over 30 minutes (`db.prefs.triGap`) or at a change of day. Each set is a photo batch with `tri: { step }`, so the sorter still works on it (picks, groups).
+- **Steps** (`TRI`): check → school → name → upload → content → write → post → mark → done (or skipped).
+  - **Check:** "Is this one event?" Tap a photo to split there, join with the next set, or leave it out (the app forgets it; Photos untouched).
+  - **School:** Primary (TBZP), Middle (TBZM) or Whole school (TBZ).
+  - **Name:** typed or spoken. Events within a day are offered as chips. Folder `YYYY.MM.DD_TBZx_Name` (`triFolder`), dated by the time taken.
+  - **Upload:** every item, duplicates included, because all of them will be deleted from the phone.
+    - Files are named `<folder>_NNN.ext` in time order. Files over 35 MB are listed to add by hand (a tick "I added the big ones by hand" allows going on).
+    - Then `triVerify` reads the folder back (feed v8 `listFolder`) and compares each file's name and size with the phone. A file that is missing or a different size loses `up`, so it is sent again.
+    - With a v7 script, the upload receipts are the check, and the app says to update.
+  - **Content?** Yes, Later or No.
+    - Yes: makes an event for the set (if none was chosen), auto-picks, then "What happened?" (`planPrompt2`, mode done). The written stories get the picked photos (videos for reels and stories), plus an optional carousel of the best photos. A post record (`db.posts`) is set to ready.
+    - Later: a post idea that links the Drive folder.
+  - **Post:** "I posted it" / "I scheduled it" (date and time optional) / "Later". Sets the post status and date. Posting itself stays manual.
+  - **Mark:** "✓ N of N are in Drive: safe to delete" only when every file checked out.
+    - **Mark in Photos** opens `shortcuts://run-shortcut?name=TBZ Mark uploaded&input=text&text=<from-1s>|<to+1s>|<count>`, in local time.
+    - The user's shortcut finds photos taken in that window and adds them to the album "✅ Uploaded – safe to delete". It shows the count to compare. The user deletes from the album.
+    - The app never deletes photos from the phone.
+  - **Done:** frees the app's own copies (`triFree`). Originals used by pieces are kept; with "Later", all are kept.
+- **Feed v8:** `listFolder` returns `{ name, url, files: [{ name, size }] }`, and `upload` also returns `size`.
