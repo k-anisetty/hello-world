@@ -409,6 +409,8 @@ const ROUTES = [
   [/^#\/occasion\/(\w+)$/, occasionView],
   [/^#\/projects$/, projectsView],
   [/^#\/project\/(\w+)(?:\?all)?$/, projectView],
+  [/^#\/reviews$/, reviewsView],
+  [/^#\/review\/(\w+)$/, reviewView],
 ];
 function route() {
   if (leave) { leave(); leave = null; }
@@ -2999,7 +3001,7 @@ function reqView(id) {
     const seg = (sel, key) => $$(sel + ' button', v).forEach((b) => { b.classList.toggle('on', b.dataset.v === r[key]); b.onclick = () => { r[key] = b.dataset.v; save(); route(); }; });
     seg('#route', 'route'); seg('#tender', 'tender'); wireSow(v, r);
     const items = () => {
-      $('#items', v).innerHTML = r.items.map((x, i) => `<div class="pair" data-i="${i}" style="margin-bottom:6px"><input type="text" data-x="desc" placeholder="Description / specification" value="${esc(x.desc)}"><input type="number" data-x="qty" placeholder="Qty" value="${esc(x.qty)}"><input type="text" data-x="uom" placeholder="Unit (pcs, set…)" value="${esc(x.uom)}"><input type="number" data-x="price" placeholder="Unit price QAR" value="${esc(x.price)}"></div>`).join('');
+      $('#items', v).innerHTML = r.items.map((x, i) => `<div class="pair" data-i="${i}" style="margin-bottom:6px"><input type="text" data-x="desc" placeholder="Description / specification" value="${esc(x.desc)}"><input type="number" data-x="qty" placeholder="Qty" value="${esc(x.qty)}"><input type="text" data-x="uom" placeholder="Unit (pcs, set…)" value="${esc(x.uom)}"><input type="number" data-x="price" placeholder="Unit price QAR" value="${esc(x.price)}"><input type="text" data-x="remarks" placeholder="Remarks / justification (PRF column J)" value="${esc(x.remarks || '')}" style="grid-column:1/-1"></div>`).join('');
       $$('#items [data-x]', v).forEach((inp) => (inp.oninput = () => { r.items[+inp.closest('[data-i]').dataset.i][inp.dataset.x] = inp.value; save(); total(); }));
       total();
     };
@@ -3196,6 +3198,7 @@ const HUBS = {
     ['#/social', '📱', 'Social posts', 'Stories, reels, posts, carousels'],
     ['#/sorter', '📸', 'Photo sorter', `${(db.batches || []).length ? db.batches.reduce((n, b) => n + b.items.length, 0) + ' items · ' : ''}WhatsApp, parents, Instagram`],
     ['#/inbox', '📥', 'Stories inbox', `${db.subs.filter((s) => s.status === 'new').length} new from staff`],
+    ['#/reviews', '✅', 'Review rounds', `${(db.reviews || []).reduce((n, r) => n + r.groups.filter((g) => g.status === 'sent').length, 0)} waiting for a reply · proofs to teachers`],
     ['#/edunation', '📰', 'PUE Edunation', `${db.subs.filter((s) => s.status === 'approved' && s.outlets.edunation && !s.sent.edunation).length} ready to send`],
     ['#/newreq?type=design', '🎨', 'Design or branding review', 'Brief → draft → approval'],
     ['#/projects', '🗂', 'Projects', `${db.projects.length ? db.projects.length + ' projects' : 'Yearbook, annual report, newsletters'}`],
@@ -3416,7 +3419,7 @@ ${proc ? `This is a QF PUE procurement. The Scope of Work (SOW) has: Objective (
 route is "goods" or "service"; tender is "competitive" (limited/open quotes) or "single" (single source, needs a justification).` : ''}
 
 Answer ONLY with JSON in this shape (omit what you can't fill):
-{"title":"","needBy":"YYYY-MM-DD","notes":""${proc ? ',"route":"goods|service","tender":"competitive|single","vendor":"","items":[{"desc":"","qty":"","uom":"","price":""}],"objective":["…"],"scope":["…"],"milestones":[{"what":"","when":""}],"timeframe":"e.g. by 10 December 2026","singleSource":"justification if single source"' : ''},"points":[{"section":"e.g. Item 3 or Timeline","text":"what is still undecided or unclear in the sources","who":"one of: ${ROLES.map((x) => x[0]).join('|')}"}]}
+{"title":"","needBy":"YYYY-MM-DD","notes":""${proc ? ',"route":"goods|service","tender":"competitive|single","vendor":"","items":[{"desc":"","qty":"","uom":"","price":"","remarks":"PO or imprest, rental or purchase, what is still to confirm"}],"objective":["…"],"scope":["…"],"milestones":[{"what":"","when":""}],"timeframe":"e.g. by 10 December 2026","singleSource":"justification if single source"' : ''},"points":[{"section":"e.g. Item 3 or Timeline","text":"what is still undecided or unclear in the sources","who":"one of: ${ROLES.map((x) => x[0]).join('|')}"}]}
 
 Current request:
 ${JSON.stringify(cur, null, 1)}
@@ -3439,7 +3442,7 @@ function ctxProposal(r, o) {
     if (['goods', 'service'].includes(o.route)) add('route', 'Goods or service', r.route, o.route, (x) => (r.route = x));
     if (['competitive', 'single'].includes(o.tender)) add('tender', 'Tender method', r.tender, o.tender, (x) => (r.tender = x));
     add('vendor', 'Supplier', r.vendor, o.vendor, (x) => (r.vendor = x));
-    if (Array.isArray(o.items) && o.items.length) add('items', 'Items', r.items.map(itemLine), o.items.map(itemLine), () => { r.items = o.items.map((x) => ({ desc: String(x.desc || ''), qty: String(x.qty ?? ''), uom: String(x.uom || ''), price: String(x.price ?? '') })); });
+    if (Array.isArray(o.items) && o.items.length) add('items', 'Items', r.items.map(itemLine), o.items.map(itemLine), () => { r.items = o.items.map((x) => ({ desc: String(x.desc || ''), qty: String(x.qty ?? ''), uom: String(x.uom || ''), price: String(x.price ?? ''), remarks: String(x.remarks || '') })); });
     add('objective', 'SOW: objective', s.objective, o.objective, (x) => (s.objective = x));
     add('scope', 'SOW: scope of services', s.scope, o.scope, (x) => (s.scope = x));
     if (Array.isArray(o.milestones)) add('milestones', 'SOW: timeline', s.milestones, o.milestones.map((m) => `${m.what || ''} | ${m.when || ''}`), (x) => (s.milestones = x));
@@ -3501,7 +3504,9 @@ const SOW_CLAUSES = [
   ['Focal point', 'A designated communication focal point responds to the school in a timely manner (approvals, clarifications, access and scheduling) to avoid delays.'],
   ['Source files', 'Final files and editable source files are handed over to TBZ on completion.'],
 ];
-const schoolCode = (s) => (/middle/i.test(s || '') ? 'TBZM' : /primary|early/i.test(s || '') ? 'TBZP' : 'TBZ');
+const schoolCode = (s) => (/middle/i.test(s || '') ? 'TBZM' : /primary|early/i.test(s || '') ? 'TBZP' : 'TBZA');
+// Procurement folder in Drive (Procurement Requests 2026-2027): TBZP_, TBZM_ or TBZA_ (both / whole school) + the title.
+const reqFolderName = (r) => `${schoolCode(r.school)}_${(r.title || 'Request').replace(/[\\/:*?"<>|]+/g, ' ').trim()}`;
 const docName = (kind, r) => `${kind}_${schoolCode(r.school)}_${(r.title || 'Request').replace(/[\\/:*?"<>|]+/g, ' ').trim()}`;
 const longDate = (iso) => (iso ? new Date(iso + 'T12:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : '');
 const sowLines = (t) => String(t || '').split('\n').map((x) => x.replace(/^\s*[-•\d.)]+\s*/, '').trim()).filter(Boolean);
@@ -3542,7 +3547,7 @@ function wireSow(v, r) {
     msg.textContent = `Creating ${name}…`;
     try {
       const d = kind === 'sow' ? sowData(r) : { requester: db.prefs.myName || '', mr: r.mr, needBy: longDate(r.needBy), tender: r.tender, route: r.route, items: r.items.filter((x) => x.desc) };
-      const j = await feedPost({ action: 'makeDoc', kind, name, title: r.title, folder: r.folder, d });
+      const j = await feedPost({ action: 'makeDoc', kind, name, title: reqFolderName(r), folder: r.folder, d });
       if (!r.folder && j.folder) r.folder = j.folder;
       const key = kind === 'sow' ? 'Scope of Work (SOW)' : 'PRF'; (r.docs[key] ||= {}).url = j.url;
       reqLog(r, `${kind.toUpperCase()} created from the master`); save();
@@ -3635,7 +3640,209 @@ function importRequests(o) {
 }
 
 // ---------- version history: one line per update, newest first. Add an entry with every release. ----------
+
+// ================= review rounds: send proof pages to the teachers who must check them =================
+// Workflow 6 (Workflow Book): split the proof into class packs, email each pack to that class's homeroom
+// teachers (copying each other), remind on WhatsApp, track replies, give the designer one list of fixes.
+// The PDF is split on this device: children's photos never leave it. Page ranges only, no names, live here;
+// teachers come from the people lists on this phone (matched by their position, e.g. "PS3 A - Homeroom").
+db.reviews ||= [];
+const RV_STATUS = [['todo', 'Not sent'], ['sent', 'Sent, waiting'], ['ok', 'All good'], ['issues', 'Issues reported'], ['fixed', 'Issues sent to designer']];
+// Yearbook 2025–26, final proof 2 (OUTPUT › DRAFT 5): class pages found in the proof itself.
+const YB2526 = (() => {
+  const g = [];
+  const add = (label, match, from, to, school) => g.push({ label, match, pages: [from, to], school });
+  'ABCD'.split('').forEach((s, i) => add(`PS3 ${s}`, [`PS3${s}`], 14 + i * 2, 15 + i * 2, 'Primary'));
+  'ABCD'.split('').forEach((s, i) => add(`PS4 ${s}`, [`PS4${s}`], 22 + i * 2, 23 + i * 2, 'Primary'));
+  [['KG', 30], ['GR1', 38], ['GR2', 46], ['GR3', 54], ['GR4', 62], ['GR5', 70]].forEach(([k, p]) => {
+    const name = k === 'KG' ? 'KG' : 'Grade ' + k.slice(2);
+    add(`${name} A & B`, [`${k}A&B`], p, p + 3, 'Primary');
+    add(`${name} C & D`, [`${k}C&D`], p + 4, p + 7, 'Primary');
+  });
+  [['6', 132], ['7', 140]].forEach(([n, p]) => {
+    add(`Grade ${n} A & B`, [`G${n}A`, `G${n}B`, `GRADE${n}A`, `GRADE${n}B`], p, p + 3, 'Middle');
+    add(`Grade ${n} C & D`, [`G${n}C`, `G${n}D`, `GRADE${n}C`, `GRADE${n}D`], p + 4, p + 7, 'Middle');
+  });
+  return { title: 'Yearbook 2025–26 · final proof 2', what: 'yearbook pages', total: 192, groups: g };
+})();
+const rvNorm = (s) => String(s || '').toUpperCase().replace(/\s+/g, '').replace(/–|—/g, '-');
+function rvNew(tpl) {
+  return { id: uid('rv'), title: tpl.title, what: tpl.what, total: tpl.total, deadline: '', fullLink: '', designer: '', created: Date.now(),
+    groups: tpl.groups.map((x) => ({ id: uid('g'), label: x.label, school: x.school, match: x.match, pages: x.pages, to: [], filled: false, status: 'todo', notes: '', sentAt: 0, log: [] })) };
+}
+// Homeroom teachers of a class pair, from every people list on the phone.
+function rvMatch(gr) {
+  const out = [], seen = new Set();
+  for (const l of db.lists) for (const p of l.people) {
+    const pos = rvNorm(p.roleEN);
+    if (!/HOMEROOM/.test(pos)) continue;
+    if (!gr.match.some((m) => pos.startsWith(rvNorm(m)) || pos.includes(rvNorm(m) + '-'))) continue;
+    const k = (p.email || p.nameEN || '').toLowerCase(); if (seen.has(k)) continue; seen.add(k);
+    out.push({ name: p.nameEN || p.nameAR, email: (p.email || '').trim(), phone: p.phone || '', role: p.roleEN || '', on: true });
+  }
+  return out;
+}
+const rvOn = (gr) => gr.to.filter((t) => t.on);
+const rvPages = (gr) => `pages ${gr.pages[0]}–${gr.pages[1]}`;
+const rvDue = (r) => (r.deadline ? new Date(r.deadline + 'T12:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }) : 'as soon as possible');
+const rvFile = (r, gr) => `${r.title.split('·')[0].trim()} – review ${gr.label}.pdf`.replace(/[\\/:*?"<>|]/g, '-');
+function rvMail(r, gr) {
+  const names = rvOn(gr).map((t) => t.name.split(' ')[0]).join(', ');
+  const subject = `For your review: ${r.what}, ${gr.label} – reply by ${rvDue(r)}`;
+  const body = `Dear ${names || 'colleagues'},
+
+Attached are the ${r.what} for ${gr.label} (${rvPages(gr)} of the full proof), for your review before printing.
+
+Please check every photo and every name:
+• Is each student in the right class, with the right photo?
+• Is any student missing, or there who should not be?
+• Is any name spelt wrong?
+• Is any photo one that should not be used?
+
+Reply to all by ${rvDue(r)}:
+• “All good”, or
+• the problems, with the page number and the student or photo.
+${r.fullLink ? `\nThe whole yearbook is here, in case a student appears in another class's pages: ${r.fullLink}\n` : ''}
+This goes to print straight after, so a quick reply helps a lot. Thank you!
+
+Kind regards,
+${db.prefs.myName || ''}`;
+  return { to: rvOn(gr).map((t) => t.email).filter(Boolean).join(','), subject, body };
+}
+const rvWa = (r, gr) => `Hello! I've just emailed you the ${r.what} for ${gr.label} to check before printing. Could you look at the photos and names and reply “all good” or tell me what to fix, by ${rvDue(r)}? Thank you 🙏`;
+function rvDesigner(r) {
+  const xs = r.groups.filter((g) => g.status === 'issues' && g.notes.trim());
+  return `Dear designer,
+
+Below are the corrections from the class teachers for the ${r.title}. Please replace or remove as listed, then send the updated proof.
+
+${xs.map((g) => `${g.label} (${rvPages(g)}):\n${g.notes.trim()}`).join('\n\n')}
+
+Photos to replace with are in the shared folder.
+
+Thank you,
+${db.prefs.myName || ''}`;
+}
+let pdfLibP;
+function loadPdfLib() {
+  return (pdfLibP ||= new Promise((ok, no) => { if (window.PDFLib) return ok(window.PDFLib); const s = document.createElement('script'); s.src = 'vendor/pdf-lib.min.js'; s.onload = () => ok(window.PDFLib); s.onerror = () => { pdfLibP = null; no(new Error('Could not load the PDF tool (offline?)')); }; document.head.append(s); }));
+}
+const RV_PACKS = new Map(); // review id → { name, size, src: PDFDocument, packs: Map(groupId → Blob) }
+async function rvPack(r, gr) {
+  const P = RV_PACKS.get(r.id); if (!P) throw new Error('Choose the full proof PDF first');
+  if (P.packs.has(gr.id)) return P.packs.get(gr.id);
+  const { PDFDocument, StandardFonts, rgb } = await loadPdfLib();
+  const out = await PDFDocument.create();
+  const [w, h] = (() => { const p = P.src.getPage(gr.pages[0] - 1); const s = p.getSize(); return [s.width, s.height]; })();
+  const cover = out.addPage([w, h]);
+  const f = await out.embedFont(StandardFonts.Helvetica), fb = await out.embedFont(StandardFonts.HelveticaBold);
+  const safe = (s) => String(s || '').replace(/[^\x20-\x7E -ÿ]/g, '').trim();
+  const sz = Math.max(14, Math.round(w / 34)); let y = h - sz * 4;
+  const line = (t, font = f, k = 1, color = rgb(0.13, 0.13, 0.13)) => { cover.drawText(safe(t), { x: sz * 2.5, y, size: sz * k, font, color, maxWidth: w - sz * 5 }); y -= sz * k * 1.7; };
+  line('FOR REVIEW BEFORE PRINTING', fb, 1.5, rgb(0.54, 0.08, 0.22));
+  line(r.title); y -= sz * 0.5;
+  line(gr.label, fb, 2.2); line(`${rvPages(gr)} of the full proof`); y -= sz * 0.5;
+  line('For review by:', fb);
+  rvOn(gr).forEach((t) => line('   ' + (t.name || t.email)));
+  y -= sz * 0.5;
+  line(`Please reply by ${rvDue(r)}: "All good", or the page and what to fix.`, f, 0.9);
+  line('Check: right class, right photo, nobody missing, names spelt right.', f, 0.9);
+  const idx = []; for (let i = gr.pages[0]; i <= gr.pages[1]; i++) idx.push(i - 1);
+  (await out.copyPages(P.src, idx)).forEach((p) => out.addPage(p));
+  const blob = new Blob([await out.save()], { type: 'application/pdf' });
+  P.packs.set(gr.id, blob);
+  return blob;
+}
+async function rvSave(r, gr) {
+  const blob = await rvPack(r, gr); const file = new File([blob], rvFile(r, gr), { type: 'application/pdf' });
+  if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+function reviewsView() {
+  const v = show('Review rounds', '#/hub/content', `
+    <div class="hint" style="margin-bottom:8px">Send pages to the people who must check them (e.g. yearbook class pages to their homeroom teachers), remind on WhatsApp, track who replied, and give the designer one list of fixes. The PDF is split on this device; nothing is uploaded.</div>
+    <div class="list">${db.reviews.map((r) => { const c = (s) => r.groups.filter((g) => g.status === s).length; return `<a class="item" href="#/review/${r.id}"><div class="main"><div class="t">${esc(r.title)}</div><div class="s">${r.groups.length} packs · ${c('ok')} all good · ${c('issues')} with issues · ${c('sent')} waiting · ${c('todo')} not sent${r.deadline ? ' · due ' + esc(r.deadline) : ''}</div></div><span class="chev">›</span></a>`; }).join('') || '<div class="hint">None yet.</div>'}</div>
+    <button class="btn primary" id="yb" style="width:100%;margin-top:10px">+ Yearbook 2025–26 proof (class pages already mapped)</button>`);
+  $('#yb', v).onclick = () => { const r = rvNew(YB2526); db.reviews.unshift(r); save(); go('#/review/' + r.id); };
+}
+function reviewView(id) {
+  const r = db.reviews.find((x) => x.id === id); if (!r) return location.replace('#/reviews');
+  if (!db.lists.length) toast('No people lists on this phone yet: add the staff list with classes (Settings → People lists)', 6000);
+  for (const g of r.groups) if (!g.filled) { const m = rvMatch(g); if (m.length) { g.to = m; g.filled = true; } }
+  save();
+  const P = RV_PACKS.get(r.id);
+  const cnt = (s) => r.groups.filter((g) => g.status === s).length;
+  const v = show(r.title, '#/reviews', `
+    <div class="card">
+      <label>Reply by</label><input type="date" data-k="deadline">
+      <label>Link to the whole proof (optional, for teachers to look for students in other classes)</label><input type="url" data-k="fullLink" placeholder="Drive link shared with the teachers">
+      <label>Designer's email</label><input type="email" data-k="designer">
+      <label>Full proof PDF (stays on this device)</label>
+      <input type="file" id="pdf" accept="application/pdf">
+      <div class="hint" id="pdfS">${P ? `Loaded: ${esc(P.name)} · ${P.src.getPageCount()} pages` : 'Choose the proof to make the class packs (e.g. TBZ_Yearbook 26_Final proof2.pdf).'}</div>
+    </div>
+    <div class="hint" style="margin:8px 0">${cnt('ok')} all good · ${cnt('issues')} issues · ${cnt('sent')} waiting · ${cnt('todo')} not sent · ${cnt('fixed')} sent to designer</div>
+    ${cnt('issues') ? '<button class="btn primary" id="dz" style="width:100%;margin-bottom:8px">✉ Send the designer the list of fixes</button>' : ''}
+    <div id="gs"></div>`);
+  bind(v, r);
+  $('#pdf', v).onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    $('#pdfS', v).textContent = 'Opening… (a big file takes a moment)';
+    try {
+      const { PDFDocument } = await loadPdfLib();
+      const src = await PDFDocument.load(await f.arrayBuffer(), { ignoreEncryption: true });
+      RV_PACKS.set(r.id, { name: f.name, src, packs: new Map() });
+      const n = src.getPageCount();
+      $('#pdfS', v).textContent = `Loaded: ${f.name} · ${n} pages${r.total && n !== r.total ? ` ⚠ expected ${r.total}: the page map may not fit this file` : ''}`;
+    } catch (err) { $('#pdfS', v).textContent = 'Could not open it: ' + err.message; }
+  };
+  if ($('#dz', v)) $('#dz', v).onclick = () => {
+    location.href = mailHref(r.designer, `${r.title}: corrections from the class teachers`, rvDesigner(r));
+    if (confirm('Mark these issues as sent to the designer?')) { r.groups.filter((g) => g.status === 'issues').forEach((g) => { g.status = 'fixed'; g.log.push({ at: Date.now(), text: 'Sent to designer' }); }); save(); route(); }
+  };
+  const box = $('#gs', v);
+  const card = (g) => `<div class="card" data-g="${g.id}" style="margin-bottom:8px">
+      <div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline"><b>${esc(g.label)}</b><span class="hint">${esc(g.school)} · ${rvPages(g)}</span></div>
+      <div class="hint" style="margin:4px 0">${g.to.length ? g.to.map((t, i) => `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-t="${i}" ${t.on ? 'checked' : ''}> ${esc(t.name)} <span style="opacity:.6">${esc(t.email || 'no email')}${t.phone ? ' · ' + esc(t.phone) : ''}</span></label>`).join('') : 'No teachers matched: add them below.'}</div>
+      <div class="hint" style="margin-bottom:6px">Untick teachers who have left; add the other teacher of the level instead.</div>
+      <div class="row" style="flex-wrap:wrap;gap:6px">
+        <button class="btn" data-a="add">+ Teacher</button>
+        <button class="btn" data-a="pack">⬇ Pack</button>
+        <button class="btn" data-a="mail">✉ Email</button>
+        ${rvOn(g).filter((t) => t.phone).map((t, i) => `<a class="btn" data-a="wa" data-i="${i}" href="${waHref(t.phone, rvWa(r, g))}" target="_blank">WhatsApp ${esc(t.name.split(' ')[0])}</a>`).join('')}
+      </div>
+      <select data-a="status" style="margin-top:6px">${RV_STATUS.map(([k, l]) => `<option value="${k}" ${g.status === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <textarea data-a="notes" rows="${g.status === 'issues' || g.notes ? 3 : 1}" placeholder="What they reported (page, student, photo, fix)" style="margin-top:6px">${esc(g.notes)}</textarea>
+    </div>`;
+  box.innerHTML = r.groups.map(card).join('');
+  $$('[data-g]', box).forEach((c) => {
+    const g = r.groups.find((x) => x.id === c.dataset.g);
+    $$('[data-t]', c).forEach((x) => (x.onchange = () => { g.to[+x.dataset.t].on = x.checked; save(); }));
+    $('[data-a=add]', c).onclick = () => {
+      const q = prompt('Name or email of the teacher to add (from the people lists on this phone)'); if (!q) return;
+      const ql = q.toLowerCase().trim();
+      const hits = []; for (const l of db.lists) for (const p of l.people) if ([p.nameEN, p.nameAR, p.email].some((s) => String(s || '').toLowerCase().includes(ql))) hits.push(p);
+      const p = hits[0];
+      if (!p) { if (/@/.test(q)) { g.to.push({ name: q.trim(), email: q.trim(), phone: '', on: true }); save(); route(); } else toast('Nobody found: type their email instead'); return; }
+      if (hits.length > 1 && !confirm(`Add ${p.nameEN || p.nameAR}? (${hits.length} people matched; type more of the name for another)`)) return;
+      g.to.push({ name: p.nameEN || p.nameAR, email: p.email || '', phone: p.phone || '', role: p.roleEN || '', on: true }); save(); route();
+    };
+    $('[data-a=pack]', c).onclick = async (e) => { const b = e.target; b.disabled = true; b.textContent = 'Making…'; try { await rvSave(r, g); } catch (err) { toast(err.message, 5000); } b.disabled = false; b.textContent = '⬇ Pack'; };
+    $('[data-a=mail]', c).onclick = () => {
+      if (!rvOn(g).length) return toast('Choose at least one teacher');
+      const m = rvMail(r, g);
+      if (!RV_PACKS.get(r.id)) toast('Remember to attach the pack (⬇ Pack) to this email', 5000);
+      location.href = mailHref(m.to, m.subject, m.body);
+      if (g.status === 'todo') { g.status = 'sent'; g.sentAt = Date.now(); g.log.push({ at: Date.now(), text: 'Email opened to ' + m.to }); save(); setTimeout(route, 800); }
+    };
+    $$('[data-a=wa]', c).forEach((a) => a.addEventListener('click', () => { g.log.push({ at: Date.now(), text: 'WhatsApp reminder' }); save(); }));
+    $('[data-a=status]', c).onchange = (e) => { g.status = e.target.value; g.log.push({ at: Date.now(), text: 'Status: ' + e.target.value }); save(); route(); };
+    $('[data-a=notes]', c).oninput = (e) => { g.notes = e.target.value; if (g.notes.trim() && ['todo', 'sent', 'ok'].includes(g.status)) g.status = 'issues'; save(); };
+  });
+}
+
 const VERSIONS = [
+  { v: '1.23', date: '2026-12-07', notes: ['Review rounds (Content & publications → ✅ Review rounds): the Yearbook 2025–26 proof is already mapped class by class (PS3 to Grade 5, Grades 6–7). Choose the proof PDF and each class pair gets its own pack (a “For review by” page + its class pages), split on this phone. The homeroom teachers come from your staff list with classes; untick who has left and add the other teacher of the level. Email (attach the pack), WhatsApp reminder, status per class, and one list of fixes for the designer', 'Purchases: Drive folders are now named TBZP_, TBZM_ or TBZA_ (both schools) + the title, in Procurement Requests 2026-2027; each PRF item has a Remarks / justification line, which ChatGPT can fill too'] },
   { v: '1.22', date: '2026-12-07', notes: ['Inbox: “look again (last 3 days)” under Check now re-reads recent Gmail, and Check now says how many emails it found'] },
   { v: '1.21', date: '2026-12-07', notes: ['Inbox (home → 📥 Inbox): new emails from your work Gmail, including Outlook mail forwarded to it, Teams and Drive notifications, plus anything you send from the iPhone “Send to TBZ” shortcut (WhatsApp messages, call transcripts, links). Each one: the app suggests task, request, event, review… and files it with one tap, or Later, or done. Unclear subjects become a quick “Review” task for today', 'AI: Gemini is now the default (Copilot or ChatGPT in Settings → AI assistant). ChatGPT is not approved for school data', 'Needs the Google script v9'] },
   { v: '1.20', date: '2026-12-07', notes: ['Photo triage (home → 📸 Photo triage): bring in the day’s photos, the app splits them into sets by the time they were taken, and walks you through each set: one event? → Primary or Middle → name → upload to Drive (folder like 2026.12.07_TBZP_Science fair) → checked in Drive → make content? → posted, scheduled (date optional) or later', 'When every file is confirmed in Drive it says “safe to delete”, and Mark in Photos runs a shortcut that puts exactly that set in the album “✅ Uploaded – safe to delete”, for you to delete from. The app never deletes anything', 'Needs the Google script v8 (it checks file names and sizes in Drive)'] },
