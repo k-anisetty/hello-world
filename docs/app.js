@@ -415,7 +415,7 @@ const ROUTES = [
 function route() {
   if (leave) { leave(); leave = null; }
   const h = location.hash || '#/';
-  for (const [re, fn] of ROUTES) { const m = h.match(re); if (m) return fn(...m.slice(1)); }
+  for (const [re, fn] of ROUTES) { const m = h.match(re); if (m) { const out = fn(...m.slice(1)); regSoon(); return out; } }
   location.replace('#/');
 }
 window.addEventListener('hashchange', route);
@@ -2268,6 +2268,135 @@ async function feedPost(body, ms = SYNC_TIMEOUT * 3) {
     return j;
   } finally { clearTimeout(t); }
 }
+// ---------- Master Register (v1.26, feed v10) ----------
+// One Google Sheet in Drive holds activities, requests, their files, open points and tasks. The phone keeps a copy
+// for offline use; the register is the master. Claude reads and writes the same sheet.
+// Merge rule per request: what changed since the last sync wins. If both changed, the phone wins for fields you
+// edit here; file links always come from the register, and an empty value never wipes one there.
+db.reg ||= { at: 0, url: '', sent: {}, err: '' };
+db.reg.sent ||= {};
+const SCHOOL_CODE = { Primary: 'TBZP', Middle: 'TBZM', 'Early Years': 'TBZP' };
+const SCHOOL_NAME = { TBZP: 'Primary', TBZM: 'Middle' };
+const REG_FIELDS = ['title', 'stage', 'needBy', 'amount', 'mr', 'po', 'status', 'activityId', 'school', 'type'];
+const evRegId = (e) => (e ? e.regId || e.id : '');
+const evByReg = (aid) => (aid ? db.events.find((e) => evRegId(e) === aid) : null);
+function regReqRow(r) {
+  const st = reqStage(r);
+  return { id: r.id, activityId: evRegId(r.eventId ? getEvent(r.eventId) : null), school: SCHOOL_CODE[r.school] || '', type: r.type, title: r.title || '',
+    stage: r.closed ? 'closed' : st[0], next: r.closed ? '' : st[1], nextOwner: reqWho(r), needBy: r.needBy || '',
+    amount: String(r.amount || itemsTotal(r) || ''), folder: r.folder || '', prf: regLink(r, 'prf'), sow: regLink(r, 'sow'), form: regLink(r, 'form'),
+    mr: r.mr || '', po: r.po || '', status: r.closed ? 'Closed' : 'Open' };
+}
+const REG_DOC = { prf: 'PRF', sow: 'Scope of Work (SOW)' };
+const regLink = (r, k) => r.links?.[k] || r.docs?.[REG_DOC[k]]?.url || '';
+const regKey = (row) => JSON.stringify(REG_FIELDS.map((k) => row[k] ?? ''));
+const regPtRow = (r, p) => ({ id: p.id, reqId: r.id, question: ptLabel(p), who: p.who, status: p.status === 'resolved' ? 'resolved' : 'open', answer: p.answer || '' });
+// Apply one register row to a request on the phone.
+function regApply(r, row) {
+  if (row.title) r.title = row.title;
+  if (row.type && REQ_TYPES[row.type] && r.type !== row.type) r.type = row.type;
+  const i = reqType(r).stages.findIndex((s) => s[0] === row.stage);
+  if (row.stage === 'closed' || row.status === 'Closed') { if (!r.closed) r.closed = Date.now(); }
+  else { r.closed = 0; if (i >= 0 && i !== r.stage) { r.stage = i; r.stageAt = Date.now(); } }
+  ['needBy', 'mr', 'po'].forEach((k) => { if (row[k] != null && row[k] !== '') r[k] = row[k]; });
+  if (row.amount) r.amount = row.amount;
+  if (row.school && SCHOOL_NAME[row.school]) r.school = SCHOOL_NAME[row.school];
+  const ev = evByReg(row.activityId); if (ev) r.eventId = ev.id;
+}
+let regBusy = null;
+async function regSync({ quiet = true } = {}) {
+  if (!feedBase()) { if (!quiet) toast('Link the people feed first (People lists)'); return false; }
+  if (regBusy) return regBusy;
+  regBusy = (async () => {
+    const j = await feedGet({ action: 'register' });
+    if (!j.tabs) throw new Error('The people feed needs the v10 update (see the setup doc)');
+    const T = j.tabs, log = [];
+    // Activities → events (matched by ID, else by same date and school, else made).
+    for (const a of T.Activities || []) {
+      if (evByReg(a.id)) continue;
+      const d1 = (String(a.dates).match(/\d{4}-\d{2}-\d{2}/) || [''])[0], sch = SCHOOL_NAME[a.school] || '';
+      const same = db.events.find((e) => !e.regId && e.date === d1 && d1 && (!sch || !e.school || e.school === sch));
+      if (same) { same.regId = a.id; continue; }
+      db.events.push(newEvent({ id: a.id, regId: a.id, titleEN: a.name, date: d1, school: sch, description: a.notes || '' })); log.push('event ' + a.name);
+    }
+    // Requests: three-way merge with what was last synced.
+    const regReq = new Map((T.Requests || []).map((x) => [x.id, x]));
+    for (const row of regReq.values()) {
+      let r = reqById(row.id);
+      if (!r) {
+        r = newRequest(REQ_TYPES[row.type] ? row.type : 'general', { id: row.id });
+        regApply(r, row); reqLog(r, 'From the Master Register'); db.requests.push(r); log.push('request ' + row.title);
+      } else {
+        const sent = db.reg.sent[r.id], mine = regKey(regReqRow(r)), theirs = regKey(row);
+        const phoneChanged = sent && mine !== sent, regChanged = !sent || theirs !== sent;
+        if (regChanged && !phoneChanged) regApply(r, row);
+      }
+      r.links = { ...(r.links || {}) };
+      ['folder', 'prf', 'sow', 'form'].forEach((k) => { if (row[k]) r.links[k] = row[k]; });
+      if (row.folder && !r.folder) r.folder = row.folder;
+      r.outputs = (T.Outputs || []).filter((o) => o.reqId === r.id && o.link).map((o) => ({ kind: o.kind, title: o.title, link: o.link }));
+    }
+    // Points: new ones from the register are added; one resolved on either side is resolved on both.
+    for (const p of T.Points || []) {
+      const r = reqById(p.reqId); if (!r) continue;
+      const mine = ptsOf(r).find((x) => x.id === p.id);
+      if (!mine) ptsOf(r).push({ id: p.id, section: '', text: p.question, who: ROLES.some((x) => x[0] === p.who) ? p.who : 'other', status: p.status === 'resolved' ? 'resolved' : 'open', answer: p.answer || '', at: Date.now() });
+      else if (p.status === 'resolved' && mine.status !== 'resolved') { mine.status = 'resolved'; mine.answer ||= p.answer || ''; }
+    }
+    // Tasks for me from the register (made by Claude or by hand in the sheet).
+    for (const t of T.Tasks || []) {
+      if (t.owner && t.owner !== 'me') continue;
+      const mine = db.tasks.find((x) => x.id === t.id);
+      if (!mine) { if (t.status !== 'done') db.tasks.push(newTask({ id: t.id, title: t.what, due: t.due || '', notes: 'From the Master Register', eventId: evByReg(t.activityId)?.id || '', fromReg: true })); }
+      else if (t.status === 'done' && mine.status !== 'done') mine.status = 'done';
+    }
+    // Send back what changed on the phone.
+    const rows = { Requests: [], Points: [], Tasks: [], Activities: [] }, acts = new Set();
+    for (const r of db.requests) {
+      const row = regReqRow(r), k = regKey(row);
+      if (!regReq.has(r.id) || db.reg.sent[r.id] !== k) rows.Requests.push(row);
+      db.reg.sent[r.id] = k;
+      if (row.activityId && !(T.Activities || []).some((a) => a.id === row.activityId)) acts.add(r.eventId);
+      const theirs = new Map((T.Points || []).filter((p) => p.reqId === r.id).map((p) => [p.id, p]));
+      for (const p of ptsOf(r)) { const pr = regPtRow(r, p), o = theirs.get(p.id); if (!o || o.status !== pr.status || (pr.answer && o.answer !== pr.answer)) rows.Points.push(pr); }
+    }
+    for (const id of acts) { const e = getEvent(id); if (e) rows.Activities.push({ id: evRegId(e), name: e.titleEN || e.titleAR || '', school: SCHOOL_CODE[e.school] || '', dates: e.date || '', owner: 'PR', status: 'Active' }); }
+    for (const t of T.Tasks || []) { const mine = db.tasks.find((x) => x.id === t.id); if (mine && mine.status === 'done' && t.status !== 'done') rows.Tasks.push({ id: t.id, status: 'done' }); }
+    Object.keys(rows).forEach((k) => { if (!rows[k].length) delete rows[k]; });
+    if (Object.keys(rows).length) await feedPost({ action: 'regSave', who: 'App', rows });
+    Object.assign(db.reg, { at: Date.now(), url: j.url || db.reg.url, err: '' }); save();
+    return { added: log, sent: Object.values(rows).reduce((s, x) => s + x.length, 0) };
+  })();
+  try { return await regBusy; }
+  catch (e) { db.reg.err = e.message; save(); if (!quiet) toast(e.message); return false; }
+  finally { regBusy = null; }
+}
+// Sync quietly after you move between screens (at most once a minute), so changes reach Drive without a button.
+let regTimer = 0;
+function regSoon() {
+  if (!db.reg.url || !feedBase() || !navigator.onLine) return;
+  clearTimeout(regTimer);
+  regTimer = setTimeout(() => { if (Date.now() - (db.reg.at || 0) > 60000) regSync(); }, 4000);
+}
+function regCardHtml() {
+  const t = db.reg.at ? new Date(db.reg.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+  return `<div class="card" id="regCard"><div class="label">Master Register (Drive)</div>
+    <div class="hint">${db.reg.err ? 'Last try: ' + esc(db.reg.err) : t ? 'Synced ' + esc(t) + '. Requests, files, open points and tasks are shared with Drive and Claude.' : 'Not synced yet. One tap brings in the requests and files already in Drive.'}</div>
+    <div class="row" style="margin-bottom:0"><button class="btn primary" id="regGo">Sync now</button>${db.reg.url ? `<a class="btn" href="${esc(db.reg.url)}" target="_blank">Open the register</a>` : ''}</div></div>`;
+}
+function wireRegCard(v) {
+  const b = $('#regGo', v); if (!b) return;
+  b.onclick = async () => { b.disabled = true; b.textContent = 'Syncing…'; const j = await regSync({ quiet: false }); if (j) toast(`Synced${j.added.length ? ': ' + j.added.length + ' new from Drive' : ''}${j.sent ? ', ' + j.sent + ' sent' : ''}`); route(); };
+}
+// The request's files: from the register (made by the app or by Claude) and links you added.
+function regFilesHtml(r) {
+  const L = r.links || {}, seen = new Set(), items = [];
+  const add = (label, url) => { if (url && !seen.has(url)) { seen.add(url); items.push(`<a class="btn" style="display:block;text-align:center;margin-top:6px" href="${esc(url)}" target="_blank">${esc(label)}</a>`); } };
+  add('Open the folder', L.folder || r.folder); add('Open the PRF', regLink(r, 'prf')); add('Open the SOW', regLink(r, 'sow')); add('Open the form', L.form);
+  (r.outputs || []).forEach((o) => add('Open: ' + (o.title || o.kind), o.link));
+  return items.length ? `<div class="card"><div class="label">Files in Drive</div>${items.join('')}</div>` : '';
+}
+
 // Issued certificates wait here until the register in Drive has them.
 async function flushCertQueue() {
   const q = db.certs.queue; if (!q.length || !feedBase()) return;
@@ -2935,7 +3064,8 @@ function trackView() {
   const qs = new URLSearchParams(location.hash.split('?')[1] || '');
   let tab = qs.get('t') || 'me';
   const v = show('My work', '#/', `
-    <div class="seg" id="tab"><button data-v="me">With me</button><button data-v="them">Waiting on others</button><button data-v="done">Closed</button></div>
+    ${regCardHtml()}
+    <div class="seg" id="tab" style="margin-top:12px"><button data-v="me">With me</button><button data-v="them">Waiting on others</button><button data-v="done">Closed</button></div>
     <div id="body" style="margin-top:12px"></div>
     <h3>Start</h3>
     <div class="tiles small">${Object.entries(REQ_TYPES).map(([k, t]) => `<a class="tile" href="#/newreq?type=${k}"><span class="ic">${t.icon}</span><b>${esc(t.label)}</b></a>`).join('')}</div>
@@ -2980,6 +3110,7 @@ function trackView() {
   };
   $$('#tab button', v).forEach((b) => (b.onclick = () => { tab = b.dataset.v; history.replaceState(null, '', '#/track?t=' + tab); render(); }));
   render();
+  wireRegCard(v);
 }
 const addDays = (iso, n) => { const d = new Date(iso); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); };
 
@@ -3112,7 +3243,8 @@ function reqView(id) {
       <div class="label" style="margin-top:8px">School</div><select data-k="school"><option value="">Both / whole school</option><option>Primary</option><option>Middle</option></select>
       <div class="label" style="margin-top:8px">Needed by</div><input type="date" data-k="needBy">
       <div class="label" style="margin-top:8px">Folder or file in Drive (link)</div><input type="url" data-k="folder" placeholder="https://drive.google.com/…">
-      ${r.folder ? `<a class="btn" style="margin-top:6px;display:block;text-align:center" href="${esc(r.folder)}" target="_blank">Open the folder</a>` : ''}</div>
+      </div>
+    ${regFilesHtml(r)}
     ${formHtml(r)}
     ${ptsHtml(r)}
     ${ctxHtml(r)}
@@ -3721,11 +3853,12 @@ function wireSow(v, r) {
     msg.textContent = `Creating ${name}…`;
     try {
       const d = kind === 'sow' ? sowData(r) : { requester: db.prefs.myName || '', mr: r.mr, needBy: longDate(r.needBy), tender: r.tender, route: r.route, items: r.items.filter((x) => x.desc) };
-      const j = await feedPost({ action: 'makeDoc', kind, name, title: reqFolderName(r), folder: r.folder, d });
+      const j = await feedPost({ action: 'makeDoc', kind, name, title: reqFolderName(r), folder: r.folder, reqId: r.id, d });
       if (!r.folder && j.folder) r.folder = j.folder;
+      (r.links ||= {})[kind] = j.url; if (j.folder) r.links.folder ||= j.folder;
       const key = kind === 'sow' ? 'Scope of Work (SOW)' : 'PRF'; (r.docs[key] ||= {}).url = j.url;
-      reqLog(r, `${kind.toUpperCase()} created from the master`); save();
-      msg.innerHTML = `Created. <a href="${esc(j.url)}" target="_blank">Open ${esc(name)}</a>${j.warn ? ' · ' + esc(j.warn) : ''}`;
+      reqLog(r, j.existed ? `${kind.toUpperCase()} already made: opened it` : `${kind.toUpperCase()} created from the master`); save();
+      msg.innerHTML = `${j.existed ? 'Already made for this request (no second copy).' : 'Created.'} <a href="${esc(j.url)}" target="_blank">Open ${esc(name)}</a>${j.warn ? ' · ' + esc(j.warn) : ''}`;
       window.open(j.url, '_blank');
     } catch (e) { msg.textContent = /Unknown action/.test(e.message) ? 'The people feed needs the v5 update for this (see the setup doc). Use "Copy SOW text" meanwhile.' : 'Could not create it: ' + e.message; }
   };
@@ -4016,6 +4149,7 @@ function reviewView(id) {
 }
 
 const VERSIONS = [
+  { v: '1.26', date: '2026-12-07', notes: ['Master Register: one Google Sheet in Drive (Claude work folder) now holds activities, requests, their files, open points, tasks and approvals. My work → Sync now brings in what is already in Drive (National Day 2026 is there: 5 requests with their PRF, SOW and form) and sends your changes back; after that it syncs quietly as you move around the app', 'Each request shows its files in Drive (folder, PRF, SOW, form, plans), whoever made them', 'Make PRF / SOW: asking again gives back the same file instead of a second copy', 'Needs the people feed v10 (setup doc)'] },
   { v: '1.25', date: '2026-12-07', notes: ['PUE Student Affairs (SACE) requests: Fundraising (RACA charity, signed form, online application, monthly review), Trip or visitor activity (local 3 months, activity 2 months, conference 6 months, international by the last Thursday of May), Partnership or sponsorship (fitness check, Director and PUE approval, Gold/Silver/Bronze packs), and PUE Theatre booking. Fundraising and trips have their form checklists, so missing answers go to the staff lead in one email. Templates are in Drive › 03 Templates › SACE'] },
   { v: '1.24', date: '2026-12-07', notes: ['Food & hospitality now follows Workflow 5: ask QF Hospitality for the menu and latest form, details from the event owner (1–2 days), cost account from Finance, Director approval, signed form at least 5 working days before, Hospitality confirmation', 'Form checklist on a request: every box the form needs, what is already known, and who provides the rest. Standard answers (name, department, approver) are remembered. “Ask for the missing” puts them under To clarify, ready to email each person. Fill empty boxes from emails with ChatGPT (copy & paste). Forms without fillable boxes: add the boxes yourself'] },
   { v: '1.23', date: '2026-12-07', notes: ['Review rounds (Content & publications → ✅ Review rounds): the Yearbook 2025–26 proof is already mapped class by class (PS3 to Grade 5, Grades 6–7). Choose the proof PDF and each class pair gets its own pack (a “For review by” page + its class pages), split on this phone. The homeroom teachers come from your staff list with classes; untick who has left and add the other teacher of the level. Email (attach the pack), WhatsApp reminder, status per class, and one list of fixes for the designer', 'Purchases: Drive folders are now named TBZP_, TBZM_ or TBZA_ (both schools) + the title, in Procurement Requests 2026-2027; each PRF item has a Remarks / justification line, which ChatGPT can fill too'] },
