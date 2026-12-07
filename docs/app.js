@@ -20,6 +20,7 @@ function handoverData() {
   const d = JSON.parse(JSON.stringify(db));
   d.lists = (d.lists || []).map((l) => (l.sourceUrl ? { ...l, people: [], pending: null, change: null, synced: 0 } : l));
   for (const sh of d.shoots || []) for (const r of Object.values(sh.ro || {})) delete r.email;
+  delete d.prefs.aiKey;
   return { app: 'tbz-portal', ver: APP_VERSION, at: Date.now(), db: d };
 }
 const save = () => {
@@ -474,6 +475,7 @@ function socialView() {
       <button class="tile" data-t="post"><span class="ic">▢</span><b>Post</b><span>4:5 photo or video</span></button>
       <button class="tile" data-t="carousel"><span class="ic">❐</span><b>Carousel</b><span>Several 4:5 slides</span></button>
     </div>
+    <button class="btn primary big" id="describe" style="margin-top:12px">🎤 ✨ Describe it → several pieces</button>
     <div class="hint">For a planned event, open it under Events instead: its pieces get the event's name, look and people.</div>
     ${drafts.length ? `<h3>Recent without an event</h3><div class="list">${drafts.map((st) => storyItem(q, st)).join('')}</div>` : ''}
     <h3>Events</h3>
@@ -488,6 +490,7 @@ function socialView() {
       <a class="item" href="#/sizes"><div class="main"><div class="t">Platform sizes</div><div class="s">Story, post, reel</div></div><span class="chev">›</span></a>
     </div>`);
   $$('#create .tile', v).forEach((b) => (b.onclick = () => createPiece(quickEvent(), b.dataset.t)));
+  $('#describe', v).onclick = () => go(`#/event/${quickEvent().id}/plan`);
 }
 
 function eventsView() {
@@ -538,9 +541,9 @@ function eventView(id) {
       <div class="main"><div class="t">${esc(ev.titleEN || 'Untitled event')}</div><div class="s" dir="rtl">${esc(ev.titleAR)}</div><div class="s">${esc(ev.date || 'No date')} · ${esc(look.name)}</div></div></div>
     <div class="hint">${done} of ${sts.length} stories done</div>
     <div class="progressline"><div style="width:${sts.length ? Math.round(done / sts.length * 100) : 0}%"></div></div>
-    <div class="row"><a class="btn primary" href="#/event/${id}/plan">✨ Plan with ChatGPT</a><button class="btn" id="unplanned">+ Unplanned story</button></div>
+    <div class="row"><a class="btn primary" href="#/event/${id}/plan">🎤 ✨ Describe it → stories</a><button class="btn" id="unplanned">+ Unplanned story</button></div>
     <h3>Stories</h3>
-    <div class="list">${sts.map((s) => storyItem(ev, s)).join('') || '<div class="hint">No stories yet. Plan with ChatGPT, or add one.</div>'}</div>
+    <div class="list">${sts.map((s) => storyItem(ev, s)).join('') || '<div class="hint">No stories yet. Tap “Describe it → stories” and just say what happens.</div>'}</div>
     <div class="row"><button class="btn" id="addPlanned">+ Story</button><button class="btn" id="addReel">+ Reel</button><button class="btn" id="addPost">+ Post</button><button class="btn" id="addCarousel">+ Carousel</button></div>
     <h3>Event</h3>
     <div class="list">
@@ -561,28 +564,21 @@ function eventView(id) {
 
 function planView(id) {
   const ev = getEvent(id); if (!ev) return location.replace('#/events');
-  const v = show('Plan with ChatGPT', `#/event/${id}`, `
-    <h3>1 · Describe the event</h3>
-    <div class="hint">What happens, the programme with times, guests and speakers (names and titles), the message you want across. Plain words are fine; the iPhone microphone on the keyboard works too.</div>
-    <textarea class="prose" data-k="description" rows="9" placeholder="e.g. National Day, primary campus, 18 Dec 8:30–11:00. Opening with the national anthem, Ardha by Grade 5, speech by the principal, Ms …, exhibition by Grade 3…"></textarea>
-    <button class="btn primary big" id="gpt">Copy prompt &amp; open ChatGPT</button>
-    <div class="row"><button class="btn" id="claude">Open Claude instead</button><button class="btn" id="copyOnly">Copy prompt only</button></div>
-    <h3>2 · Paste the answer back</h3>
-    <div class="hint">In ChatGPT, tap Copy under the answer, come back here and paste.</div>
-    <textarea id="answer" rows="8" placeholder="Paste ChatGPT's whole answer here"></textarea>
-    <label class="check"><input type="checkbox" id="replace" ${ev.stories.some((s) => s.status !== 'done') ? '' : 'checked'}> Replace the stories that are not done yet</label>
-    <button class="btn primary big" id="use">Use this plan</button>
-    <div class="hint" id="msg"></div>`);
-  bind(v, ev);
-  $('#gpt', v).onclick = () => openAI(planPrompt(ev), 'chatgpt');
-  $('#claude', v).onclick = () => openAI(planPrompt(ev), 'claude');
-  $('#copyOnly', v).onclick = async () => toast((await copyText(planPrompt(ev))) ? 'Prompt copied' : 'Could not copy');
-  $('#use', v).onclick = () => {
-    try {
-      const n = applyPlan(ev, parseAnswer($('#answer', v).value), $('#replace', v).checked);
-      toast(`${n} stories added`); go(`#/event/${id}`);
-    } catch (e) { $('#msg', v).textContent = 'Could not read that: ' + e.message; }
-  };
+  const back = ev.quick ? '#/social' : `#/event/${id}`;
+  ev.aiMode ||= ev.date && daysTo(ev.date) < 0 ? 'done' : 'plan';
+  const o = { id: 'say', obj: ev, key: 'description', title: '🎤 Tell me about it', rows: 6, counts: [1, 3, 5, 8, 10, 15], count: ev.aiCount || 5,
+    hint: 'Speak or type in plain words: what happens (or happened), the programme and times, guests and speakers with their titles, the message. No need to fill any field.',
+    placeholder: 'e.g. National Day, primary campus, 18 Dec 8:30 to 11. Anthem, Ardha by Grade 5, speech by the principal, exhibition by Grade 3, parents invited…',
+    go: 'Make the stories', onCount: (n) => { ev.aiCount = +n; save(); },
+    extra: `<div class="label" style="margin-top:10px">This is</div><div class="seg" id="mode"><button data-v="plan">Coming up: plan it</button><button data-v="done">Already happened: write it</button></div>
+      <input type="text" id="focus" value="${esc(ev.aiFocus || '')}" placeholder="Only about… (optional, e.g. the Grade 5 Ardha, or the guests)" style="margin-top:8px">
+      <label class="check"><input type="checkbox" id="replace" ${ev.stories.some((x) => x.status !== 'done') ? '' : 'checked'}> Replace the stories that are not done yet (otherwise they are added)</label>` };
+  const v = show(ev.quick ? 'Describe it' : 'Stories from your words', back, `${aiCardHtml(o)}
+    <div class="hint">The stories come back with the text on screen in Arabic and English, the caption, and what to film. You can still change anything after.</div>`);
+  $$('#mode button', v).forEach((b) => { b.classList.toggle('on', b.dataset.v === ev.aiMode); b.onclick = () => { ev.aiMode = b.dataset.v; save(); $$('#mode button', v).forEach((x) => x.classList.toggle('on', x === b)); }; });
+  $('#focus', v).oninput = (e) => { ev.aiFocus = e.target.value; save(); };
+  o.after = () => go(back);
+  wireAI(v, o, (text, n) => planPrompt2(ev, text, n, ev.aiMode, ev.aiFocus), (a) => { const n = applyPlan(ev, a, $('#replace', v).checked); if (!n) throw new Error('No stories in that answer'); return `${n} stor${n > 1 ? 'ies' : 'y'} added ✓`; });
 }
 
 function speakersView(id, fromStory) {
@@ -713,6 +709,9 @@ function settingsView() {
     <div class="hint">${db.events.length} events · ${db.looks.length} custom looks. Export events from each event's Details.</div>
     <label class="check"><input type="checkbox" id="noCopy" ${db.prefs.noCopy ? 'checked' : ''}> Don’t keep linked people lists on this phone</label>
     <div class="hint">On: names and consent are fetched from Drive each time you open the app and are gone when you close it. Nothing is stored on the phone, but the lists need a connection. Off: a copy is kept so they also work offline. People you add to an event are kept either way.</div>
+    <h3>ChatGPT</h3>
+    <div class="hint">Without a key, “✨” buttons open ChatGPT with the prompt and you tap “Paste the answer” when you come back. With an OpenAI API key (from platform.openai.com, paid by use, usually cents a day), the text comes straight back into the app, no copy and paste. The key stays on this device only.</div>
+    <div class="pair"><input type="password" id="aiKey" placeholder="OpenAI API key (optional)" value="${esc(db.prefs.aiKey || '')}" autocomplete="off"><input type="text" id="aiModel" placeholder="Model" value="${esc(db.prefs.aiModel || 'gpt-4o-mini')}"></div>
     <h3>Move to another device</h3>
     <div class="hint">Your work is kept in this browser only. To continue on your laptop (or a new phone): save everything to a file here, put it in your Drive, then on the other device open the portal and load that file. It replaces what is there, so always continue on the device you loaded last.</div>
     <div class="row"><button class="btn primary" id="hoSave">Save everything to a file</button><label class="btn">Load from a file<input type="file" id="hoLoad" accept=".json,application/json" hidden></label></div>
@@ -743,6 +742,8 @@ function settingsView() {
     toast(e.target.checked ? 'Linked lists are no longer stored on this phone' : 'A copy will be kept for offline use');
     if (!e.target.checked) await syncAll(true);
   };
+  $('#aiKey', v).onchange = (e) => { db.prefs.aiKey = e.target.value.trim(); save(); toast(db.prefs.aiKey ? 'Key saved on this device' : 'Key removed'); };
+  $('#aiModel', v).onchange = (e) => { db.prefs.aiModel = e.target.value.trim() || 'gpt-4o-mini'; save(); };
   $('#hoSave', v).onclick = () => { db.prefs.handoverAt = Date.now(); save(); shareFiles([new File([JSON.stringify(handoverData())], `TBZ PR handover ${today()}.json`, { type: 'application/json' })]); };
   $('#hoLoad', v).onchange = async (e) => {
     const f = e.target.files[0]; if (!f) return;
@@ -750,7 +751,7 @@ function settingsView() {
       const o = JSON.parse(await f.text()); if (o.app !== 'tbz-portal' || !o.db?.events) throw new Error('This is not a portal handover file');
       if (!confirm(`Replace everything on this device with the file saved ${new Date(o.at).toLocaleString('en-GB')}?`)) return;
       const keep = Object.fromEntries((db.shoots || []).map((x) => [x.id, x.ro || {}]));
-      const n = o.db; n.prefs = { ...n.prefs, loadedAt: Date.now() };
+      const n = o.db; n.prefs = { ...n.prefs, loadedAt: Date.now(), aiKey: db.prefs.aiKey || '' };
       for (const sh of n.shoots || []) for (const [pid, r] of Object.entries(sh.ro || {})) if (keep[sh.id]?.[pid]?.email) r.email = keep[sh.id][pid].email;
       for (const k of Object.keys(db)) delete db[k]; Object.assign(db, n); save(); toast('Loaded ✓'); setTimeout(() => { location.hash = '#/'; location.reload(); }, 600);
     } catch (err) { toast('Could not load: ' + err.message, 5000); }
@@ -1604,6 +1605,7 @@ function carouselView(id, sid) {
   const slideOf = (sl) => ({ ...slideFor(ev, { ...st, ...sl, kind: 'coverage', format: 'post' }), view: sl.view });
   const v = show(st.label || 'Carousel', back, `
     <div class="field"><input type="text" data-k="label" placeholder="Carousel name"></div>
+    ${aiCardHtml({ id: 'sayC', obj: st, key: 'aiNote', rows: 3, title: '🎤 Say what it is about', go: 'Write the slides for me', counts: [3, 5, 7, 10], count: st.slides.length > 1 ? Math.min(10, st.slides.length) : 5, placeholder: 'e.g. Our Grade 8 team won the national robotics cup in Doha last week, 12 teams, they built a recycling robot…', hint: 'Photos you already added stay on their slides.' })}
     <div id="slides"></div>
     <button class="btn" id="addSlide" style="width:100%">+ Add slide</button>
     <button class="btn primary big" id="make">Make ${st.slides.length} slides</button>
@@ -1615,6 +1617,7 @@ function carouselView(id, sid) {
       <button class="btn danger" id="delStory" style="width:100%;margin-top:16px">Delete this carousel</button>
     </div></details>`);
   bind($('.field', v), st, () => ($('#barTitle').textContent = st.label || 'Carousel'));
+  wireAI(v, { id: 'sayC', obj: st, key: 'aiNote', count: st.slides.length > 1 ? Math.min(10, st.slides.length) : 5 }, (text, n) => carouselPrompt(ev, st, text, n), (o) => applyCarousel(st, o));
   bind($('.more', v), st);
   $$('#lang button', v).forEach((b) => { b.classList.toggle('on', b.dataset.v === (st.lang || 'both')); b.onclick = () => { st.lang = b.dataset.v; save(); route(); }; });
   const renderSlides = () => {
@@ -1727,6 +1730,7 @@ function storyView(id, sid) {
   const v = show(st.label || 'Story', ev.quick ? '#/social' : `#/event/${id}`, `
     ${st.shot ? `<div class="shot"><b>Film:</b> ${esc(st.shot)}</div>` : ''}
     ${st.status === 'done' ? '<div class="hint">✓ Posted. You can still change it and make it again.</div>' : ''}
+    ${aiCardHtml({ id: 'say', obj: st, key: 'aiNote', rows: 2, title: '🎤 Say what happened', go: 'Write the text for me', placeholder: 'e.g. Grade 5 performing the Ardha in the main hall, parents filming, very proud moment', hint: st.textEN || st.titleEN ? 'It rewrites the text below. Fine-tune by hand after if needed.' : '' })}
     <div id="pick">${fileInputs}<div class="hint">Best quality: film with the iPhone Camera app (it saves to Photos by itself), then tap Choose from Photos. “Record here” is quicker but is not saved to Photos unless you tap Save. No photo at all? Skip this for a coloured card.</div></div>
     <div class="verify" id="saveOrig" hidden><div class="label">Not in your Photos yet</div><div class="hint" style="margin:0 0 8px">What you film here stays only in this app. Save the original so it isn't lost.</div><button class="btn primary" id="saveOrigBtn" style="width:100%">Save original to Photos</button></div>
     <div class="status" id="loading" hidden><span class="spinner"></span><span id="loadingText">Opening the video…</span><div id="vbox"></div><div class="hint" id="vlog" style="white-space:pre-line;text-align:left"></div></div>
@@ -1767,11 +1771,6 @@ function storyView(id, sid) {
       <div class="hint" style="margin-left:0">Not shown on screen, but their names are checked before posting.</div>
       <div class="chips" id="tags"></div>
       <a class="btn" href="#/event/${ev.id}/speakers/${st.id}" style="width:100%;margin-top:8px">Add or edit people</a>
-      <h3>Write the text with ChatGPT</h3>
-      <input type="text" id="aiNote" placeholder="What did you film? (optional)">
-      <div class="row"><button class="btn" id="aiGo">Copy &amp; open ChatGPT</button><button class="btn" id="aiCopy">Copy only</button></div>
-      <textarea id="aiAnswer" rows="4" placeholder="Paste the answer here"></textarea>
-      <button class="btn" id="aiUse" style="width:100%;margin-top:8px">Use this text</button>
       <h3>Instagram caption</h3>
       <div class="pair">
         <textarea dir="rtl" data-k="captionAR" rows="3"></textarea>
@@ -1991,16 +1990,11 @@ function storyView(id, sid) {
     md.el.play().then(() => { cur.playing = true; $('#play', v).textContent = '❚❚ Pause'; loop(); }).catch(() => toast('Tap again to play'));
   };
 
-  $('#aiGo', v).onclick = () => openAI(storyPrompt(ev, st, $('#aiNote', v).value), 'chatgpt');
-  $('#aiCopy', v).onclick = async () => toast((await copyText(storyPrompt(ev, st, $('#aiNote', v).value))) ? 'Prompt copied' : 'Could not copy');
-  $('#aiUse', v).onclick = () => {
-    try {
-      const o = parseAnswer($('#aiAnswer', v).value); let n = 0;
-      for (const k of TEXT_KEYS) if (o[k]) { st[k] = o[k]; n++; }
-      if (o.hashtags) st.hashtags = tags(o.hashtags);
-      save(); toast(n ? 'Text added' : 'Nothing to use in that answer'); route();
-    } catch (e) { toast('Could not read that: ' + e.message, 4000); }
-  };
+  wireAI(v, { id: 'say', obj: st, key: 'aiNote', optional: true }, (text) => storyPrompt(ev, st, text), (o) => {
+    let n = 0; for (const k of TEXT_KEYS) if (o[k]) { st[k] = String(o[k]).trim(); n++; }
+    if (o.hashtags) st.hashtags = tags(o.hashtags);
+    if (!n) throw new Error('No text in that answer'); return 'Text written ✓';
+  });
 
   $('#make', v).onclick = () => makeStory(ev, st);
   $('#overlay', v).onclick = () => makeOverlay(ev, st);
@@ -3623,6 +3617,7 @@ function importRequests(o) {
 
 // ---------- version history: one line per update, newest first. Add an entry with every release. ----------
 const VERSIONS = [
+  { v: '1.17', date: '2026-12-07', notes: ['Stories by voice: in an event, “Describe it → stories”: say what happens (or happened), pick how many (1, 3, 5, 8, 10, 15) and, if you like, one part to focus on; the stories come back with Arabic and English text, caption and what to film', 'In each story: “Say what happened” at the top writes the text for that story; in a carousel, “Say what it is about” writes all the slides (3, 5, 7 or 10)', 'Without an event: Social posts → “Describe it → several pieces”', '🎤 Speak English / تحدّث بالعربية buttons where the phone allows it (the keyboard microphone always works)', 'One tap “Paste the answer” after ChatGPT, no long-press; or add an OpenAI key in Settings and the text comes straight back'] },
   { v: '1.16', date: '2026-12-06', notes: ['Laptop: a wider layout with three columns on big screens', 'Move to another device (Settings): save everything to a file, load it on your laptop or another phone and carry on'] },
   { v: '1.15', date: '2026-12-06', notes: ['Home is simpler: one box for whatever is on your mind, a Today list of what to act on, and six areas (My work, Calendar & events, Content & publications, Relations & community, Procurement & stock, School services). Each screen now lives in one area only, and Back takes you to it', 'Capture: type or dictate; the app suggests what it is (task, request, event, post idea, opportunity, occasion, a win to cheer, or just a note) and files it in the right place with one tap. Several lines can be saved at once, or sorted with ChatGPT', 'Capture log: everything you noted and what became of it (open, done, closed, posted…); notes can be turned into a task or request later. Kept in a Google Sheet in your Drive (feed v6), with a Today tab of actionables'] },
   { v: '1.14', date: '2026-12-06', notes: ['Calendar: the 40 events of 2026–27 and the term dates (breaks, exams, PD days) are now built in, no import needed; month view with priorities, posts, holidays and exams; flags for back-to-back events, busy weeks and events during exams or breaks', 'Event priority (high, medium, low) and clash warnings on each event', 'Content planner: idea → planned → in production (checklist per format) → ready → scheduled → posted, with consent checks, captions in English and Arabic (with ChatGPT), make it in the studio, and the standard posts for each event (save the date, day-of stories, highlights, reel, cross-post)', 'Content planner follows the TBZ Content Calendar sheet: import the Idea Bank and calendar tabs, copy rows or a CSV back into the sheet'] },
@@ -4633,7 +4628,8 @@ function todayView() {
 // ---------- the capture box (home, and Tasks) ----------
 function capBoxHtml() {
   return `<div class="card" id="capBox"><div class="label">What’s on your mind?</div>
-    <textarea id="capIn" rows="2" placeholder="Type, or tap 🎤 on the keyboard. e.g. “Order 300 flags for National Day by Thursday”"></textarea>
+    <textarea id="capIn" rows="2" placeholder="Type, or tap 🎤 and speak. e.g. “Order 300 flags for National Day by Thursday”"></textarea>
+    ${micHtml('capIn')}
     <div id="capOut"></div>
     ${db.inbox.length ? `<div class="verify" style="margin-top:8px"><div class="label">${db.inbox.length} note${db.inbox.length > 1 ? 's' : ''} sent to ChatGPT</div>
       <textarea id="capAns" rows="2" placeholder="Paste ChatGPT’s answer here"></textarea>
@@ -4683,7 +4679,7 @@ function wireCapBox(root, after = () => route()) {
     $('#capAI', out).onclick = () => { db.inbox.push({ id: uid('n'), text: t, at: Date.now() }); inp.value = ''; save(); openAI(capPrompt(db.inbox.map((n) => n.text).join('\n---\n')), 'chatgpt'); after(); };
   };
   const wireUndo = () => { const u = $('#capUndo', out); if (u) u.onclick = (ev) => { ev.preventDefault(); capUndo(capLast); capLast = null; render(); after(); }; };
-  inp.oninput = render; render();
+  inp.oninput = render; render(); wireMic($('#capBox', root));
   $('#capAnsGo', root)?.addEventListener('click', () => {
     try {
       const o = parseAnswer($('#capAns', root).value); const list = o.items || o.tasks || [];
@@ -4747,6 +4743,154 @@ async function flushLog(force = false) {
     const j = await feedPost({ action: 'log', rows: ch.map(logRow), today: today_ });
     ch.forEach((l) => (l.sent = logSig(l))); db.prefs.logUrl = j.url || db.prefs.logUrl; db.prefs.logErr = ''; db.prefs.logTodaySig = tsig; db.prefs.logAt = Date.now(); save();
   } catch (e) { db.prefs.logErr = whyFailed(e); save(); }
+}
+
+// ================= Say it, and ChatGPT writes it =================
+// One component for every "describe it and let ChatGPT fill it in" place: a big box you can speak into
+// (🎤 button where the browser supports it, otherwise the keyboard microphone), an optional count,
+// and one button. With an OpenAI API key in Settings the answer comes back by itself; without one,
+// ChatGPT opens with the prompt and one tap on "Paste the answer" fills everything in.
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let micOn = null;
+function micHtml(id) {
+  return SR ? `<div class="row" style="margin:6px 0 0"><button class="btn" data-mic="${id}" data-lang="en-GB">🎤 Speak English</button><button class="btn" data-mic="${id}" data-lang="ar-QA">🎤 تحدّث بالعربية</button></div>`
+    : `<div class="hint" style="margin:4px 0 0">Tap 🎤 on the keyboard and speak.</div>`;
+}
+function wireMic(root) {
+  $$('[data-mic]', root).forEach((b) => (b.onclick = () => {
+    const ta = $('#' + b.dataset.mic, root);
+    if (micOn) { const was = micOn.btn; micOn.rec.stop(); if (was === b) return; }
+    const rec = new SR(); rec.lang = b.dataset.lang; rec.continuous = true; rec.interimResults = false;
+    const label = b.textContent; b.textContent = '■ Stop'; b.classList.add('primary');
+    micOn = { rec, btn: b };
+    rec.onresult = (e) => { for (let i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) { ta.value = (ta.value ? ta.value.replace(/\s*$/, ' ') : '') + e.results[i][0].transcript.trim(); ta.dispatchEvent(new Event('input', { bubbles: true })); } };
+    rec.onerror = (e) => { if (e.error !== 'aborted' && e.error !== 'no-speech') toast('Microphone: ' + e.error + '. You can use the 🎤 on the keyboard instead.', 4000); };
+    rec.onend = () => { b.textContent = label; b.classList.remove('primary'); if (micOn?.rec === rec) micOn = null; };
+    try { rec.start(); } catch (e) { rec.onend(); toast('Microphone not available here. Use the 🎤 on the keyboard.', 4000); }
+  }));
+}
+
+// Direct answer with an OpenAI API key (optional, Settings → ChatGPT).
+async function askAI(prompt) {
+  const key = db.prefs.aiKey; if (!key) return null;
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 90000);
+  try {
+    const r = await fetch('https://api.openai.com/v1/chat/completions', { method: 'POST', signal: ctl.signal,
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
+      body: JSON.stringify({ model: db.prefs.aiModel || 'gpt-4o-mini', messages: [{ role: 'user', content: prompt }], response_format: { type: 'json_object' } }) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error?.message || 'HTTP ' + r.status);
+    return j.choices?.[0]?.message?.content || '';
+  } finally { clearTimeout(t); }
+}
+
+// o: { id, title, hint, placeholder, go, counts:[..], count, obj, key (field on obj for the text), extra (html) }
+function aiCardHtml(o) {
+  const val = o.obj?.[o.key] || '';
+  return `<div class="card aicard" id="${o.id}">
+    <div class="label">${o.title}</div>${o.hint ? `<div class="hint" style="margin:2px 0 6px">${o.hint}</div>` : ''}
+    <textarea id="${o.id}In" rows="${o.rows || 3}" class="prose" placeholder="${esc(o.placeholder || '')}">${esc(val)}</textarea>
+    ${micHtml(o.id + 'In')}
+    ${o.counts ? `<div class="label" style="margin-top:10px">How many?</div><div class="seg" data-count>${o.counts.map((n) => `<button data-v="${n}" class="${String(n) === String(o.count) ? 'on' : ''}">${n}</button>`).join('')}</div>` : ''}
+    ${o.extra || ''}
+    <button class="btn primary big" data-go style="margin-top:10px">✨ ${o.go}</button>
+    <div data-back ${o.obj?.aiWaitAt && Date.now() - o.obj.aiWaitAt < 3600000 ? '' : 'hidden'} style="margin-top:8px">
+      <div class="hint" style="margin:0 0 6px">In ChatGPT, tap <b>Copy</b> under the answer, come back here and tap Paste.</div>
+      <div class="row" style="margin:0"><button class="btn primary" data-paste>📋 Paste the answer</button><button class="btn" data-again>Open ChatGPT again</button></div>
+      <textarea data-ans rows="2" placeholder="…or long-press here and Paste" style="margin-top:6px"></textarea>
+    </div></div>`;
+}
+// makePrompt(text, count) → prompt; apply(answerObject, text, count) → message (string) or throws.
+function wireAI(root, o, makePrompt, apply) {
+  const box = $('#' + o.id, root); if (!box) return;
+  const inp = $('#' + o.id + 'In', box); let count = o.count;
+  wireMic(box);
+  inp.oninput = () => { if (o.obj && o.key) { o.obj[o.key] = inp.value; save(); } };
+  $$('[data-count] button', box).forEach((b) => (b.onclick = () => { count = b.dataset.v; $$('[data-count] button', box).forEach((x) => x.classList.toggle('on', x === b)); if (o.onCount) o.onCount(count); }));
+  const back = $('[data-back]', box), ans = $('[data-ans]', box);
+  const use = (text) => {
+    try { const msg = apply(parseAnswer(text), inp.value.trim(), count); if (o.obj) { delete o.obj.aiWaitAt; } save(); toast(msg || 'Done ✓', 3000); if (o.after) o.after(); else route(); return true; }
+    catch (e) { toast('Could not read that: ' + e.message, 5000); return false; }
+  };
+  const go = async () => {
+    const text = inp.value.trim();
+    if (!text && !o.optional) { inp.focus(); return toast('Say or type what it is about first'); }
+    if (micOn) micOn.rec.stop();
+    const prompt = makePrompt(text, count);
+    if (db.prefs.aiKey) {
+      const btn = $('[data-go]', box), label = btn.textContent; btn.disabled = true; btn.textContent = '✨ Writing…';
+      try { const a = await askAI(prompt); btn.disabled = false; btn.textContent = label; if (use(a)) return; }
+      catch (e) { btn.disabled = false; btn.textContent = label; toast('Direct ChatGPT failed (' + e.message + '). Opening ChatGPT instead.', 5000); }
+    }
+    if (o.obj) { o.obj.aiWaitAt = Date.now(); save(); }
+    back.hidden = false; openAI(prompt, 'chatgpt');
+  };
+  $('[data-go]', box).onclick = go;
+  $('[data-again]', box).onclick = () => openAI(makePrompt(inp.value.trim(), count), 'chatgpt');
+  $('[data-paste]', box).onclick = async () => {
+    let t = ''; try { t = await navigator.clipboard.readText(); } catch { /* not allowed */ }
+    if (!t || !/[{[]/.test(t)) { ans.focus(); return toast('Long-press the box below and tap Paste', 3500); }
+    use(t);
+  };
+  ans.addEventListener('input', () => { if (/[}\]]\s*`*\s*$/.test(ans.value.trim())) use(ans.value); });
+}
+
+// ---------- prompts ----------
+function planPrompt2(ev, text, count, mode, focus) {
+  const n = +count || 0;
+  return `You help the PR team of a school make Instagram content for an event.
+
+${eventContext(ev)}
+${text ? `\nWhat I am telling you (spoken, may be messy):\n"""\n${text}\n"""\n` : ''}${focus ? `\nFocus only on: ${focus}\n` : ''}
+${mode === 'done'
+    ? `This already happened. Write ${n ? 'exactly ' + n : 'the right number of'} ready-to-post pieces from what I described, in the order it happened. Put the real moments I mentioned on screen; "shot" says which photo or clip to use.`
+    : `Plan ${n ? 'exactly ' + n : 'about 8–12'} Instagram pieces in programme order, to be filmed on the day.`}
+- Most are "coverage": footage with bilingual text on screen.
+- Use kind "speaker" only when a person speaks to camera (usually a Reel, format "reel").
+- Layouts: "cover" = opening title card (titleEN/titleAR); "caption" = narration line over footage (textEN/textAR); "quote" = key phrase from a speaker (textEN/textAR + speaker); "card" = coloured card without footage (titleEN/titleAR + textEN/textAR); "speaker" = name card (kind speaker).
+- Formats: "story" (9:16, 24 h), "reel" (9:16 video), "post" (4:5).
+- "shot" tells the photographer what to film: subject, framing, length.
+- Do not write any student's full name; first names only if I gave them.
+${STYLE_RULES}
+
+Reply with ONLY one JSON code block, exactly this shape:
+{
+ "event": {"titleEN":"","titleAR":"","subEN":"date · place","subAR":"","captionEN":"","captionAR":"","hashtags":"#TBZ #QatarFoundation"},
+ "speakers": [{"nameEN":"","nameAR":"","roleEN":"","roleAR":""}],
+ "stories": [{"time":"09:00","label":"short name","kind":"coverage","layout":"caption","format":"story","shot":"","titleEN":"","titleAR":"","textEN":"","textAR":"","captionEN":"","captionAR":"","hashtags":"","speaker":"English name or empty","people":["English names of people seen speaking"]}]
+}`;
+}
+function carouselPrompt(ev, st, text, count) {
+  return `You write an Instagram carousel (4:5 slides) for a school.
+
+${ev.quick ? `School: Tariq Bin Ziad School (TBZ), Qatar Foundation, Doha. Instagram ${db.prefs.handle}.` : eventContext(ev)}
+
+What it is about (spoken, may be messy):
+"""
+${text}
+"""
+
+Write exactly ${+count || 5} slides. Slide 1 is a "cover" (titleEN/titleAR, subEN/subAR = date · place). Then "caption" slides (kickerEN/kickerAR = short heading, textEN/textAR = one or two lines over a photo), a "card" or "quote" where it helps, and end with a closing slide.
+Do not write any student's full name.
+${STYLE_RULES}
+
+Reply with ONLY one JSON code block:
+{"label":"short name","captionEN":"","captionAR":"","hashtags":"","slides":[{"layout":"cover","titleEN":"","titleAR":"","subEN":"","subAR":"","kickerEN":"","kickerAR":"","textEN":"","textAR":""}]}`;
+}
+const SLIDE_KEYS = ['titleEN', 'titleAR', 'textEN', 'textAR', 'kickerEN', 'kickerAR', 'subEN', 'subAR'];
+function applyCarousel(st, o) {
+  const xs = o.slides || o.stories || []; if (!xs.length) throw new Error('No slides in that answer');
+  const old = st.slides || [];
+  st.slides = xs.slice(0, 20).map((s, i) => {
+    const sl = old[i] || newSlide();
+    sl.template = CAROUSEL_FIELDS[s.layout] ? s.layout : i === 0 ? 'cover' : 'caption';
+    for (const k of SLIDE_KEYS) sl[k] = s[k] ? String(s[k]).trim() : '';
+    return sl;
+  });
+  if (o.label && (!st.label || st.label === 'Carousel')) st.label = o.label;
+  for (const k of ['captionEN', 'captionAR']) if (o[k]) st[k] = o[k];
+  if (o.hashtags) st.hashtags = tags(o.hashtags);
+  return `${st.slides.length} slides written ✓`;
 }
 
 // ================= boot =================

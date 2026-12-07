@@ -308,3 +308,19 @@ The existing designs (Kafu, Quran, Math Day, Appreciation, QF generic) are kept 
   - Loading the file on another device replaces that device's data. The in-memory `db` is swapped before saving, so no pending save can bring the old data back.
   - Left out for privacy: people from the linked lists (they reload from the feed), parent emails from photo rosters (a device keeps its own), signatures and fonts (IndexedDB).
   - Rule: carry on only on the device that loaded the file last.
+
+## v1.17: stories by voice
+
+- **One component.** `aiCardHtml` and `wireAI` give a box to speak or type into, an optional count, one ✨ button, and a one-tap "Paste the answer".
+  - What you say is saved on the item (`ev.description`, `st.aiNote`), so it survives the trip to ChatGPT.
+  - "Paste the answer" reads the clipboard. A pasted answer that ends with `}` is applied by itself.
+  - 🎤 buttons (English, Arabic) appear where Web Speech exists; otherwise the keyboard microphone is used.
+- **Optional direct mode.** With an OpenAI API key in Settings, `askAI` calls the chat completions API (JSON mode) and the answer is applied directly. On error it falls back to opening ChatGPT.
+  - The key stays on the device. It is removed from the handover file and kept when a file is loaded.
+- **Where it is.**
+  - Event → "Describe it → stories" (`planView`, `planPrompt2`): count 1, 3, 5, 8, 10 or 15; "coming up: plan it" or "already happened: write it"; an optional focus. Stories are added, or replace the ones not done.
+  - Story → "Say what happened" at the top (`storyPrompt`).
+  - Carousel → "Say what it is about" (`carouselPrompt`, `applyCarousel`): 3, 5, 7 or 10 slides. Photos already on a slide stay there.
+  - Social posts (no event) → "Describe it → several pieces", using the quick event.
+  - The capture box also gets the 🎤 buttons.
+- Every prompt asks for no student full names.

@@ -172,3 +172,5 @@ canvas.certprev { width: 100%; height: auto; border-radius: 8px; background: #ff
   .tiles { grid-template-columns: repeat(3, 1fr); }
   .tiles.small { grid-template-columns: repeat(4, 1fr); }
 }
+.aicard { border: 1.5px solid var(--tint); }
+.aicard textarea.prose { min-height: 64px; }
