@@ -1,5 +1,5 @@
 // Offline support: event venues often have poor signal.
-const CACHE = 'tbz-portal-v28';
+const CACHE = 'tbz-portal-v29';
 const SHELL = [
   './', 'index.html', 'styles.css', 'app.js', 'render.js', 'cert.js', 'submit.html', 'sample-pack.json', 'calendar-2026-27.json', 'manifest.webmanifest',
   'assets/logo-disc.png', 'assets/logo-disc-whitetext.png', 'assets/logo-white.png', 'assets/logo-color.png',

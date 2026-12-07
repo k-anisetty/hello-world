@@ -25,6 +25,7 @@ function handoverData() {
   return { app: 'tbz-portal', ver: APP_VERSION, at: Date.now(), db: d };
 }
 const save = () => {
+  stSoon();
   if (!db.prefs.noCopy) { localStorage.setItem(LS, JSON.stringify(db)); sessionStorage.removeItem(LSP); return; }
   const linked = db.lists.filter((l) => l.sourceUrl);
   localStorage.setItem(LS, JSON.stringify({ ...db, lists: db.lists.map((l) => (l.sourceUrl ? { ...l, people: [], pending: null, change: null } : l)) }));
@@ -729,8 +730,11 @@ function settingsView() {
     <h3>Drive folders for photos</h3>
     <div class="hint">Where photo batches are uploaded. Each batch gets its own folder inside, named like 2026.11.07_TBZP_Event name. Empty: a folder “TBZ PR – Event photos” is made in your Drive.</div>
     <div class="pair"><input type="url" id="mpP" placeholder="Primary photos folder (Drive link)" value="${esc(db.prefs.mediaParent?.Primary || '')}"><input type="url" id="mpM" placeholder="Middle photos folder (Drive link)" value="${esc(db.prefs.mediaParent?.Middle || '')}"></div>
-    <h3>Move to another device</h3>
-    <div class="hint">Your work is kept in this browser only. To continue on your laptop (or a new phone): save everything to a file here, put it in your Drive, then on the other device open the portal and load that file. It replaces what is there, so always continue on the device you loaded last.</div>
+    <h3>Same on all your devices</h3>
+    <div class="hint"><b>${esc(stLine())}</b></div>
+    <div class="hint">With the people feed linked (v11), the portal saves to one file in your Drive and every device (the home-screen app, Safari, your laptop) loads it. On a new device, paste the feed link once (My work → Drive card). The file below is only for a device without the feed.</div>
+    <h3>Move to another device (file)</h3>
+    <div class="hint">Without the feed, your work is kept in this browser only. To continue on your laptop (or a new phone): save everything to a file here, put it in your Drive, then on the other device open the portal and load that file. It replaces what is there, so always continue on the device you loaded last.</div>
     <div class="row"><button class="btn primary" id="hoSave">Save everything to a file</button><label class="btn">Load from a file<input type="file" id="hoLoad" accept=".json,application/json" hidden></label></div>
     <div class="hint">Not in the file, for privacy: people from the linked lists (they reload from your Drive), photos in the photo sorter, parent emails from photo rosters (import the roster again there), signatures and the QF font files.${db.prefs.handoverAt ? ' Last saved here ' + fmtWhen(db.prefs.handoverAt) + '.' : ''}${db.prefs.loadedAt ? ' Loaded from a file ' + fmtWhen(db.prefs.loadedAt) + '.' : ''}</div>
     <h3>Linked folders &amp; sheets</h3>
@@ -2380,7 +2384,8 @@ function regSoon() {
 }
 function regCardHtml() {
   const t = db.reg.at ? new Date(db.reg.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
-  return `<div class="card" id="regCard"><div class="label">Master Register (Drive)</div>
+  return `<div class="card" id="regCard"><div class="label">Drive: all devices and the Master Register</div>
+    <div class="hint"><b>${esc(stLine())}</b></div>
     ${feedBase() ? '' : `<div class="hint">First link the feed: paste its web app link with the key at the end (…/exec?key=…). It is in the setup doc in Drive (step 6).</div>
       <input type="url" id="regFeed" placeholder="https://script.google.com/macros/s/…/exec?key=…">`}
     <div class="hint">${db.reg.err ? 'Last try: ' + esc(db.reg.err) : t ? 'Synced ' + esc(t) + '. Requests, files, open points and tasks are shared with Drive and Claude.' : 'Not synced yet. One tap brings in the requests and files already in Drive.'}</div>
@@ -2396,7 +2401,8 @@ function wireRegCard(v) {
       if (!/[?&]key=/.test(raw)) return toast('Add ?key=… at the end (the key is in the setup doc, step 6)', 6000);
       db.prefs.sheetUrl = raw; save();
     }
-    b.disabled = true; b.textContent = 'Syncing…'; const j = await regSync({ quiet: false }); if (j) toast(`Synced${j.added.length ? ': ' + j.added.length + ' new from Drive' : ''}${j.sent ? ', ' + j.sent + ' sent' : ''}`); route(); };
+    b.disabled = true; b.textContent = 'Syncing…';
+    await stPull(); const j = await regSync({ quiet: false }); if (j) toast(`Synced${j.added.length ? ': ' + j.added.length + ' new from Drive' : ''}${j.sent ? ', ' + j.sent + ' sent' : ''}`); route(); };
 }
 // The request's files: from the register (made by the app or by Claude) and links you added.
 function regFilesHtml(r) {
@@ -2406,6 +2412,91 @@ function regFilesHtml(r) {
   (r.outputs || []).forEach((o) => add('Open: ' + (o.title || o.kind), o.link));
   return items.length ? `<div class="card"><div class="label">Files in Drive</div>${items.join('')}</div>` : '';
 }
+
+// ---------- the same portal on every device (v1.27, feed v11) ----------
+// The app's data lives in one file in your Drive (through the feed). Each device loads it when it opens or comes back
+// to the front, and saves its changes a few seconds after you make them. If two devices changed things at the same
+// time, the second one merges (same item on both: this device's version wins) and saves again.
+// Kept on each device only: the AI key, photos in the sorter, people from linked lists (they reload from Drive),
+// parent emails from photo rosters, signatures and fonts.
+const ST_DEVICE_ONLY = ['aiKey', 'aiModel', 'stRev', 'stDirty', 'stAt', 'stFrom', 'stErr', 'device', 'noCopy', 'handoverAt', 'loadedAt'];
+function stDevice() { return db.prefs.device ||= /iPhone|iPad/.test(navigator.userAgent) ? (navigator.standalone ? 'iPhone (home-screen app)' : 'iPhone (Safari)') : /Mac|Windows|Linux/.test(navigator.userAgent) ? 'Laptop' : 'Device'; }
+function stPayload() {
+  const d = handoverData().db;
+  for (const k of ST_DEVICE_ONLY) delete d.prefs[k];
+  return d;
+}
+// Union of two snapshots: lists of items are joined by ID (the local one wins on the same ID), other values: local if set.
+function stMerge(remote, local) {
+  const out = { ...remote };
+  if (remote.events?.length) local = { ...local, events: (local.events || []).filter((e) => !/^Sample: /.test(e.titleEN || '')) };
+  for (const [k, lv] of Object.entries(local)) {
+    const rv = remote[k];
+    if (k === 'prefs') { out.prefs = { ...(rv || {}), ...lv }; continue; }
+    if (Array.isArray(lv) && Array.isArray(rv) && [...lv, ...rv].every((x) => x && typeof x === 'object' && x.id)) {
+      const m = new Map(rv.map((x) => [x.id, x])); for (const x of lv) m.set(x.id, x); out[k] = [...m.values()];
+    } else if (lv != null && !(Array.isArray(lv) && !lv.length && Array.isArray(rv) && rv.length)) out[k] = lv;
+  }
+  return out;
+}
+// Put a snapshot into this device, keeping what only this device has.
+function stApply(n, rev, from) {
+  const keepPrefs = Object.fromEntries(ST_DEVICE_ONLY.map((k) => [k, db.prefs[k]]).filter(([, v]) => v !== undefined));
+  const people = Object.fromEntries((db.lists || []).filter((l) => l.sourceUrl).map((l) => [l.id, l]));
+  const emails = Object.fromEntries((db.shoots || []).map((x) => [x.id, x.ro || {}]));
+  n.prefs = { ...n.prefs, ...keepPrefs, stRev: rev, stAt: Date.now(), stFrom: from || '' };
+  n.batches = db.batches || [];
+  n.lists = (n.lists || []).map((l) => (l.sourceUrl && people[l.id] ? { ...l, people: people[l.id].people, synced: people[l.id].synced, updated: people[l.id].updated } : l));
+  for (const sh of n.shoots || []) for (const [pid, r] of Object.entries(sh.ro || {})) if (emails[sh.id]?.[pid]?.email) r.email = emails[sh.id][pid].email;
+  stSoon.applying = true;
+  try { for (const k of Object.keys(db)) delete db[k]; Object.assign(db, n); save(); } finally { stSoon.applying = false; }
+}
+function stQuietSave(patch) { stSoon.applying = true; try { Object.assign(db.prefs, patch); save(); } finally { stSoon.applying = false; } }
+// Called by save(): a change on this device is sent a few seconds later.
+function stSoon() {
+  if (stSoon.applying) return;
+  db.prefs.stDirty = 1;
+  if (db.prefs.stRev == null || !navigator.onLine) return;
+  clearTimeout(stSoon.t); stSoon.t = setTimeout(() => stPush().catch((e) => stQuietSave({ stErr: e.message })), 3000);
+}
+async function stPull() {
+  if (!feedBase() || !navigator.onLine || stPull.busy) return false;
+  stPull.busy = true;
+  try {
+    const j = await feedGet({ action: 'state', rev: db.prefs.stRev ?? -1 });
+    if (j.rev == null) throw new Error('The people feed needs the v11 update (see the setup doc)');
+    if (!j.same) {
+      if (!j.data) { stQuietSave({ stRev: j.rev || 0 }); }
+      else if (db.prefs.stRev == null || db.prefs.stDirty) { const local = stPayload(); stApply(stMerge(j.data, local), j.rev, j.device); stQuietSave({ stDirty: 1 }); }
+      else stApply(j.data, j.rev, j.device);
+      if (!j.data || db.prefs.stDirty) await stPush();
+      route();
+    } else if (db.prefs.stDirty) await stPush();
+    stQuietSave({ stErr: '' });
+    return true;
+  } catch (e) { stQuietSave({ stErr: e.message }); return false; }
+  finally { stPull.busy = false; }
+}
+async function stPush(again = true) {
+  if (!feedBase() || db.prefs.stRev == null || !db.prefs.stDirty) return;
+  if (stPush.busy) { stPush.more = true; return; }
+  stPush.busy = true;
+  try { await stPushNow(again); } finally { stPush.busy = false; }
+  if (stPush.more) { stPush.more = false; if (db.prefs.stDirty) return stPush(); }
+}
+async function stPushNow(again) {
+  const r = await feedPost({ action: 'stateSave', baseRev: db.prefs.stRev, device: stDevice(), data: stPayload() });
+  if (r.ok) return stQuietSave({ stRev: r.rev, stDirty: 0, stAt: Date.now() });
+  if (r.conflict && again) { stApply(stMerge(r.data || {}, stPayload()), r.rev, r.device); stQuietSave({ stDirty: 1 }); route(); return stPushNow(false); }
+}
+function stLine() {
+  if (!feedBase()) return 'Not linked to Drive yet: what you do here stays on this device.';
+  if (db.prefs.stErr) return 'Last try: ' + db.prefs.stErr;
+  if (db.prefs.stRev == null) return 'Connecting to Drive…';
+  return `Same on all your devices · saved to Drive${db.prefs.stAt ? ' ' + new Date(db.prefs.stAt).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''}${db.prefs.stDirty ? ' · changes waiting' : ''}`;
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') stPull(); else if (db.prefs.stDirty) stPush().catch((e) => stQuietSave({ stErr: e.message })); });
+window.addEventListener('online', () => stPull());
 
 // Issued certificates wait here until the register in Drive has them.
 async function flushCertQueue() {
@@ -4159,6 +4250,7 @@ function reviewView(id) {
 }
 
 const VERSIONS = [
+  { v: '1.27', date: '2026-12-07', notes: ['Same on all your devices: the home-screen app, Safari and your laptop now share one copy of your work, kept in your Drive next to the Master Register. Each device loads it when it opens and saves your changes a few seconds later; if two devices changed things at once, they are merged', 'On a new device, paste the feed link once in My work → Drive card', 'Stays on each device only: the AI key, photos in the sorter, parent emails from photo rosters, signatures and fonts', 'Needs the people feed v11 (setup doc)'] },
   { v: '1.26', date: '2026-12-07', notes: ['Master Register: one Google Sheet in Drive (Claude work folder) now holds activities, requests, their files, open points, tasks and approvals. My work → Sync now brings in what is already in Drive (National Day 2026 is there: 5 requests with their PRF, SOW and form) and sends your changes back; after that it syncs quietly as you move around the app', 'Each request shows its files in Drive (folder, PRF, SOW, form, plans), whoever made them', 'Make PRF / SOW: asking again gives back the same file instead of a second copy', 'Needs the people feed v10 (setup doc). If the feed isn’t linked on this phone yet, paste its link (…/exec?key=…) right in the Master Register card'] },
   { v: '1.25', date: '2026-12-07', notes: ['PUE Student Affairs (SACE) requests: Fundraising (RACA charity, signed form, online application, monthly review), Trip or visitor activity (local 3 months, activity 2 months, conference 6 months, international by the last Thursday of May), Partnership or sponsorship (fitness check, Director and PUE approval, Gold/Silver/Bronze packs), and PUE Theatre booking. Fundraising and trips have their form checklists, so missing answers go to the staff lead in one email. Templates are in Drive › 03 Templates › SACE'] },
   { v: '1.24', date: '2026-12-07', notes: ['Food & hospitality now follows Workflow 5: ask QF Hospitality for the menu and latest form, details from the event owner (1–2 days), cost account from Finance, Director approval, signed form at least 5 working days before, Hospitality confirmation', 'Form checklist on a request: every box the form needs, what is already known, and who provides the rest. Standard answers (name, department, approver) are remembered. “Ask for the missing” puts them under To clarify, ready to email each person. Fill empty boxes from emails with ChatGPT (copy & paste). Forms without fillable boxes: add the boxes yourself'] },
@@ -6165,6 +6257,7 @@ function shareSetupHtml() {
     } catch { /* offline first run */ }
   }
   route();
+  stPull().then(() => regSoon());
   loadYearCalendar();
   syncAll();
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { syncAll(); pullInbox().then((n) => { if (n && /^(#\/(in|today)?)?(\?.*)?$/.test(location.hash)) route(); }).catch(() => {}); } });
