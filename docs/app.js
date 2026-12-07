@@ -2381,12 +2381,22 @@ function regSoon() {
 function regCardHtml() {
   const t = db.reg.at ? new Date(db.reg.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
   return `<div class="card" id="regCard"><div class="label">Master Register (Drive)</div>
+    ${feedBase() ? '' : `<div class="hint">First link the feed: paste its web app link with the key at the end (…/exec?key=…). It is in the setup doc in Drive (step 6).</div>
+      <input type="url" id="regFeed" placeholder="https://script.google.com/macros/s/…/exec?key=…">`}
     <div class="hint">${db.reg.err ? 'Last try: ' + esc(db.reg.err) : t ? 'Synced ' + esc(t) + '. Requests, files, open points and tasks are shared with Drive and Claude.' : 'Not synced yet. One tap brings in the requests and files already in Drive.'}</div>
     <div class="row" style="margin-bottom:0"><button class="btn primary" id="regGo">Sync now</button>${db.reg.url ? `<a class="btn" href="${esc(db.reg.url)}" target="_blank">Open the register</a>` : ''}</div></div>`;
 }
 function wireRegCard(v) {
   const b = $('#regGo', v); if (!b) return;
-  b.onclick = async () => { b.disabled = true; b.textContent = 'Syncing…'; const j = await regSync({ quiet: false }); if (j) toast(`Synced${j.added.length ? ': ' + j.added.length + ' new from Drive' : ''}${j.sent ? ', ' + j.sent + ' sent' : ''}`); route(); };
+  b.onclick = async () => {
+    const f = $('#regFeed', v);
+    if (f) {
+      const raw = f.value.trim();
+      if (!/^https:\/\/script\.google(usercontent)?\.com\/.+\/exec/.test(raw)) return toast('Paste the web app link (it ends in /exec?key=…)');
+      if (!/[?&]key=/.test(raw)) return toast('Add ?key=… at the end (the key is in the setup doc, step 6)', 6000);
+      db.prefs.sheetUrl = raw; save();
+    }
+    b.disabled = true; b.textContent = 'Syncing…'; const j = await regSync({ quiet: false }); if (j) toast(`Synced${j.added.length ? ': ' + j.added.length + ' new from Drive' : ''}${j.sent ? ', ' + j.sent + ' sent' : ''}`); route(); };
 }
 // The request's files: from the register (made by the app or by Claude) and links you added.
 function regFilesHtml(r) {
@@ -4149,7 +4159,7 @@ function reviewView(id) {
 }
 
 const VERSIONS = [
-  { v: '1.26', date: '2026-12-07', notes: ['Master Register: one Google Sheet in Drive (Claude work folder) now holds activities, requests, their files, open points, tasks and approvals. My work → Sync now brings in what is already in Drive (National Day 2026 is there: 5 requests with their PRF, SOW and form) and sends your changes back; after that it syncs quietly as you move around the app', 'Each request shows its files in Drive (folder, PRF, SOW, form, plans), whoever made them', 'Make PRF / SOW: asking again gives back the same file instead of a second copy', 'Needs the people feed v10 (setup doc)'] },
+  { v: '1.26', date: '2026-12-07', notes: ['Master Register: one Google Sheet in Drive (Claude work folder) now holds activities, requests, their files, open points, tasks and approvals. My work → Sync now brings in what is already in Drive (National Day 2026 is there: 5 requests with their PRF, SOW and form) and sends your changes back; after that it syncs quietly as you move around the app', 'Each request shows its files in Drive (folder, PRF, SOW, form, plans), whoever made them', 'Make PRF / SOW: asking again gives back the same file instead of a second copy', 'Needs the people feed v10 (setup doc). If the feed isn’t linked on this phone yet, paste its link (…/exec?key=…) right in the Master Register card'] },
   { v: '1.25', date: '2026-12-07', notes: ['PUE Student Affairs (SACE) requests: Fundraising (RACA charity, signed form, online application, monthly review), Trip or visitor activity (local 3 months, activity 2 months, conference 6 months, international by the last Thursday of May), Partnership or sponsorship (fitness check, Director and PUE approval, Gold/Silver/Bronze packs), and PUE Theatre booking. Fundraising and trips have their form checklists, so missing answers go to the staff lead in one email. Templates are in Drive › 03 Templates › SACE'] },
   { v: '1.24', date: '2026-12-07', notes: ['Food & hospitality now follows Workflow 5: ask QF Hospitality for the menu and latest form, details from the event owner (1–2 days), cost account from Finance, Director approval, signed form at least 5 working days before, Hospitality confirmation', 'Form checklist on a request: every box the form needs, what is already known, and who provides the rest. Standard answers (name, department, approver) are remembered. “Ask for the missing” puts them under To clarify, ready to email each person. Fill empty boxes from emails with ChatGPT (copy & paste). Forms without fillable boxes: add the boxes yourself'] },
   { v: '1.23', date: '2026-12-07', notes: ['Review rounds (Content & publications → ✅ Review rounds): the Yearbook 2025–26 proof is already mapped class by class (PS3 to Grade 5, Grades 6–7). Choose the proof PDF and each class pair gets its own pack (a “For review by” page + its class pages), split on this phone. The homeroom teachers come from your staff list with classes; untick who has left and add the other teacher of the level. Email (attach the pack), WhatsApp reminder, status per class, and one list of fixes for the designer', 'Purchases: Drive folders are now named TBZP_, TBZM_ or TBZA_ (both schools) + the title, in Procurement Requests 2026-2027; each PRF item has a Remarks / justification line, which ChatGPT can fill too'] },
