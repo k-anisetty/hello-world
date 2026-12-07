@@ -21,6 +21,7 @@ function handoverData() {
   d.lists = (d.lists || []).map((l) => (l.sourceUrl ? { ...l, people: [], pending: null, change: null, synced: 0 } : l));
   for (const sh of d.shoots || []) for (const r of Object.values(sh.ro || {})) delete r.email;
   delete d.prefs.aiKey;
+  d.batches = []; // photos stay on the device that sorted them
   return { app: 'tbz-portal', ver: APP_VERSION, at: Date.now(), db: d };
 }
 const save = () => {
@@ -94,8 +95,8 @@ async function loadFonts() {
 }
 function idb() {
   return new Promise((res, rej) => {
-    const r = indexedDB.open('tbz-story', 2);
-    r.onupgradeneeded = () => { for (const n of ['fonts', 'sigs']) if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n); };
+    const r = indexedDB.open('tbz-story', 3);
+    r.onupgradeneeded = () => { for (const n of ['fonts', 'sigs', 'media']) if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n); };
     r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
   });
 }
@@ -392,6 +393,8 @@ const ROUTES = [
   [/^#\/shoot\/(\w+)\/desk$/, deskView],
   [/^#\/comms$/, commsView],
   [/^#\/today$/, todayView],
+  [/^#\/sorter(?:\?.*)?$/, sorterView],
+  [/^#\/sort\/(\w+)$/, sortView],
   [/^#\/log(?:\?.*)?$/, logView],
   [/^#\/calendar(?:\?.*)?$/, calendarView],
   [/^#\/planner(?:\?.*)?$/, plannerView],
@@ -547,6 +550,7 @@ function eventView(id) {
     <div class="row"><button class="btn" id="addPlanned">+ Story</button><button class="btn" id="addReel">+ Reel</button><button class="btn" id="addPost">+ Post</button><button class="btn" id="addCarousel">+ Carousel</button></div>
     <h3>Event</h3>
     <div class="list">
+      <a class="item" href="${(() => { const b = (db.batches || []).find((x) => x.eventId === id); return b ? '#/sort/' + b.id : '#/sorter?event=' + id; })()}"><div class="main"><div class="t">📸 Photos received</div><div class="s">${(() => { const b = (db.batches || []).filter((x) => x.eventId === id); const n = b.reduce((a, x) => a + x.items.length, 0); return n ? n + ' photos and videos · sorted on this phone' : 'From WhatsApp or parents: group, pick, make'; })()}</div></div><span class="chev">›</span></a>
       <a class="item" href="#/event/${id}/speakers"><div class="main"><div class="t">Speakers &amp; people</div><div class="s">${ev.speakers.length} listed${unchecked ? ` · ${unchecked} not checked yet` : ''}</div></div><span class="chev">›</span></a>
       <a class="item" href="#/event/${id}/details"><div class="main"><div class="t">Details &amp; look</div><div class="s">Name, date, look, caption, export</div></div><span class="chev">›</span></a>
     </div>
@@ -715,7 +719,7 @@ function settingsView() {
     <h3>Move to another device</h3>
     <div class="hint">Your work is kept in this browser only. To continue on your laptop (or a new phone): save everything to a file here, put it in your Drive, then on the other device open the portal and load that file. It replaces what is there, so always continue on the device you loaded last.</div>
     <div class="row"><button class="btn primary" id="hoSave">Save everything to a file</button><label class="btn">Load from a file<input type="file" id="hoLoad" accept=".json,application/json" hidden></label></div>
-    <div class="hint">Not in the file, for privacy: people from the linked lists (they reload from your Drive), parent emails from photo rosters (import the roster again there), signatures and the QF font files.${db.prefs.handoverAt ? ' Last saved here ' + fmtWhen(db.prefs.handoverAt) + '.' : ''}${db.prefs.loadedAt ? ' Loaded from a file ' + fmtWhen(db.prefs.loadedAt) + '.' : ''}</div>
+    <div class="hint">Not in the file, for privacy: people from the linked lists (they reload from your Drive), photos in the photo sorter, parent emails from photo rosters (import the roster again there), signatures and the QF font files.${db.prefs.handoverAt ? ' Last saved here ' + fmtWhen(db.prefs.handoverAt) + '.' : ''}${db.prefs.loadedAt ? ' Loaded from a file ' + fmtWhen(db.prefs.loadedAt) + '.' : ''}</div>
     <h3>Linked folders &amp; sheets</h3>
     <div class="hint">Paste or pick a file from Drive: the links file (“TBZ PR portal links”) adds links to the hubs; a requests file (e.g. “QND 2026 requests”) adds requests to My work. They stay on this phone.</div>
     <textarea id="linksIn" rows="3" placeholder='{"events":[{"name":"…","url":"https://…"}]}'></textarea>
@@ -751,7 +755,7 @@ function settingsView() {
       const o = JSON.parse(await f.text()); if (o.app !== 'tbz-portal' || !o.db?.events) throw new Error('This is not a portal handover file');
       if (!confirm(`Replace everything on this device with the file saved ${new Date(o.at).toLocaleString('en-GB')}?`)) return;
       const keep = Object.fromEntries((db.shoots || []).map((x) => [x.id, x.ro || {}]));
-      const n = o.db; n.prefs = { ...n.prefs, loadedAt: Date.now(), aiKey: db.prefs.aiKey || '' };
+      const n = o.db; n.prefs = { ...n.prefs, loadedAt: Date.now(), aiKey: db.prefs.aiKey || '' }; n.batches = db.batches || [];
       for (const sh of n.shoots || []) for (const [pid, r] of Object.entries(sh.ro || {})) if (keep[sh.id]?.[pid]?.email) r.email = keep[sh.id][pid].email;
       for (const k of Object.keys(db)) delete db[k]; Object.assign(db, n); save(); toast('Loaded ✓'); setTimeout(() => { location.hash = '#/'; location.reload(); }, 600);
     } catch (err) { toast('Could not load: ' + err.message, 5000); }
@@ -1605,7 +1609,7 @@ function carouselView(id, sid) {
   const slideOf = (sl) => ({ ...slideFor(ev, { ...st, ...sl, kind: 'coverage', format: 'post' }), view: sl.view });
   const v = show(st.label || 'Carousel', back, `
     <div class="field"><input type="text" data-k="label" placeholder="Carousel name"></div>
-    ${aiCardHtml({ id: 'sayC', obj: st, key: 'aiNote', rows: 3, title: '🎤 Say what it is about', go: 'Write the slides for me', counts: [3, 5, 7, 10], count: st.slides.length > 1 ? Math.min(10, st.slides.length) : 5, placeholder: 'e.g. Our Grade 8 team won the national robotics cup in Doha last week, 12 teams, they built a recycling robot…', hint: 'Photos you already added stay on their slides.' })}
+    ${aiCardHtml({ id: 'sayC', obj: st, key: 'aiNote', rows: 3, title: '🎤 Say what it is about', go: 'Write the slides for me', counts: [...new Set([3, 5, 7, 10, ...(st.slides.length > 1 ? [st.slides.length] : [])])].sort((a, b) => a - b), count: st.slides.length > 1 ? st.slides.length : 5, placeholder: 'e.g. Our Grade 8 team won the national robotics cup in Doha last week, 12 teams, they built a recycling robot…', hint: 'Photos you already added stay on their slides.' })}
     <div id="slides"></div>
     <button class="btn" id="addSlide" style="width:100%">+ Add slide</button>
     <button class="btn primary big" id="make">Make ${st.slides.length} slides</button>
@@ -1617,7 +1621,7 @@ function carouselView(id, sid) {
       <button class="btn danger" id="delStory" style="width:100%;margin-top:16px">Delete this carousel</button>
     </div></details>`);
   bind($('.field', v), st, () => ($('#barTitle').textContent = st.label || 'Carousel'));
-  wireAI(v, { id: 'sayC', obj: st, key: 'aiNote', count: st.slides.length > 1 ? Math.min(10, st.slides.length) : 5 }, (text, n) => carouselPrompt(ev, st, text, n), (o) => applyCarousel(st, o));
+  wireAI(v, { id: 'sayC', obj: st, key: 'aiNote', count: st.slides.length > 1 ? st.slides.length : 5 }, (text, n) => carouselPrompt(ev, st, text, n), (o) => applyCarousel(st, o));
   bind($('.more', v), st);
   $$('#lang button', v).forEach((b) => { b.classList.toggle('on', b.dataset.v === (st.lang || 'both')); b.onclick = () => { st.lang = b.dataset.v; save(); route(); }; });
   const renderSlides = () => {
@@ -1636,6 +1640,7 @@ function carouselView(id, sid) {
       const sl = st.slides.find((x) => x.id === c.dataset.id); const cv = $('canvas', c);
       const draw = () => renderFrame(cv.getContext('2d'), slideOf(sl), mediaFor.get(sl.id)?.el || null, assets, null);
       bind($('.pair', c), sl, draw); draw();
+      if (!mediaFor.get(sl.id) && sl.mediaRef) mediaGet('or_' + sl.mediaRef).then(async (bl) => { if (!bl) return; const url = URL.createObjectURL(bl); const img = await loadImg(url); if (img) { mediaFor.set(sl.id, { kind: 'image', el: img, url }); draw(); } });
       $('[data-tpl]', c).onchange = (e) => { sl.template = e.target.value; save(); renderSlides(); };
       $('input[type=file]', c).onchange = async (e) => { const f = e.target.files[0]; if (!f) return; const url = URL.createObjectURL(f); const img = await loadImg(url); if (!img) return toast('Could not open this photo'); mediaFor.set(sl.id, { kind: 'image', el: img, url }); if (sl.template === 'card') { sl.template = 'caption'; save(); renderSlides(); } else draw(); };
       $('[data-rm]', c).onclick = () => { if (st.slides.length > 1 && confirm('Remove this slide?')) { st.slides = st.slides.filter((x) => x !== sl); save(); route(); } };
@@ -1921,9 +1926,7 @@ function storyView(id, sid) {
     };
     s.oninput = e.oninput = () => upd(true); upd(false);
   };
-  $$('input[type=file]', v).forEach((inp) => (inp.onchange = async () => {
-    const file = inp.files[0]; inp.value = ''; if (!file) return;
-    const captured = inp.hasAttribute('data-capture');
+  const loadFile = async (file, captured) => {
     stop();
     const old = mediaFor.get(st.id);
     if (old) { URL.revokeObjectURL(old.url); if (old.kind === 'video') old.el.remove(); mediaFor.delete(st.id); }
@@ -1949,7 +1952,9 @@ function storyView(id, sid) {
     if (st.template === 'card') { st.template = st.kind === 'speaker' ? 'speaker' : 'caption'; layouts(); fields(); }
     st.view = { zoom: 1, x: 0, y: 0 }; save();
     showSource(); draw();
-  }));
+  };
+  $$('input[type=file]', v).forEach((inp) => (inp.onchange = () => { const file = inp.files[0]; inp.value = ''; if (file) loadFile(file, inp.hasAttribute('data-capture')); }));
+  if (!mediaFor.get(st.id) && st.mediaRef) mediaGet('or_' + st.mediaRef).then((bl) => { if (bl && !mediaFor.get(st.id) && cur?.st === st) loadFile(new File([bl], bl.name || 'media', { type: bl.type }), false); });
   $('#change', v).onclick = () => { stop(); $('#pick', v).hidden = false; $('#change', v).hidden = true; $('#pick', v).scrollIntoView({ behavior: 'smooth', block: 'center' }); };
   $('#guides', v).onchange = draw;
   $('#saveOrigBtn', v).onclick = async () => {
@@ -3176,6 +3181,7 @@ const HUBS = {
   content: { title: 'Content & publications', parent: '#/', tiles: () => [
     ['#/planner', '🗒', 'Content planner', `${db.posts.filter((p) => p.status !== 'posted').length} in the pipeline`],
     ['#/social', '📱', 'Social posts', 'Stories, reels, posts, carousels'],
+    ['#/sorter', '📸', 'Photo sorter', `${(db.batches || []).length ? db.batches.reduce((n, b) => n + b.items.length, 0) + ' items · ' : ''}WhatsApp, parents, Instagram`],
     ['#/inbox', '📥', 'Stories inbox', `${db.subs.filter((s) => s.status === 'new').length} new from staff`],
     ['#/edunation', '📰', 'PUE Edunation', `${db.subs.filter((s) => s.status === 'approved' && s.outlets.edunation && !s.sent.edunation).length} ready to send`],
     ['#/newreq?type=design', '🎨', 'Design or branding review', 'Brief → draft → approval'],
@@ -3617,6 +3623,7 @@ function importRequests(o) {
 
 // ---------- version history: one line per update, newest first. Add an entry with every release. ----------
 const VERSIONS = [
+  { v: '1.18', date: '2026-12-07', notes: ['Photo sorter (Content & publications, and “Photos received” in each event): add the photos and videos you received on WhatsApp, from parents or Instagram; they are grouped by how they look, duplicates hidden, the sharpest of each group starred. All on this phone: nothing is uploaded', 'Pick for a carousel (up to 20), stories, posts or reels by tapping, or ✨ Auto-pick; then Make: the pieces appear in the event with the photos already in, and the WhatsApp message ready for ✨ to write the text', 'Save the picks to Photos in one go'] },
   { v: '1.17', date: '2026-12-07', notes: ['Stories by voice: in an event, “Describe it → stories”: say what happens (or happened), pick how many (1, 3, 5, 8, 10, 15) and, if you like, one part to focus on; the stories come back with Arabic and English text, caption and what to film', 'In each story: “Say what happened” at the top writes the text for that story; in a carousel, “Say what it is about” writes all the slides (3, 5, 7 or 10)', 'Without an event: Social posts → “Describe it → several pieces”', '🎤 Speak English / تحدّث بالعربية buttons where the phone allows it (the keyboard microphone always works)', 'One tap “Paste the answer” after ChatGPT, no long-press; or add an OpenAI key in Settings and the text comes straight back'] },
   { v: '1.16', date: '2026-12-06', notes: ['Laptop: a wider layout with three columns on big screens', 'Move to another device (Settings): save everything to a file, load it on your laptop or another phone and carry on'] },
   { v: '1.15', date: '2026-12-06', notes: ['Home is simpler: one box for whatever is on your mind, a Today list of what to act on, and six areas (My work, Calendar & events, Content & publications, Relations & community, Procurement & stock, School services). Each screen now lives in one area only, and Back takes you to it', 'Capture: type or dictate; the app suggests what it is (task, request, event, post idea, opportunity, occasion, a win to cheer, or just a note) and files it in the right place with one tap. Several lines can be saved at once, or sorted with ChatGPT', 'Capture log: everything you noted and what became of it (open, done, closed, posted…); notes can be turned into a task or request later. Kept in a Google Sheet in your Drive (feed v6), with a Today tab of actionables'] },
@@ -4892,6 +4899,227 @@ function applyCarousel(st, o) {
   if (o.hashtags) st.hashtags = tags(o.hashtags);
   return `${st.slides.length} slides written ✓`;
 }
+
+// ================= Photo sorter: media from WhatsApp groups, parents and Instagram =================
+// Everything happens on this phone: photos and videos are read, compared and kept in this browser's
+// storage (IndexedDB). Nothing is uploaded: not to Claude, ChatGPT, Drive or anywhere else.
+// Similar-looking pictures are grouped (a 64-bit difference hash plus a colour histogram), exact or
+// near duplicates (the same photo forwarded twice) are hidden, and the sharpest of each group is starred.
+// You then nominate pictures for a carousel (up to 20), stories, posts and reels, and make them.
+db.batches ||= [];
+const PICKS = { carousel: ['🖼', 'Carousel', 'C', 20], story: ['⬚', 'Stories', 'S', 0], post: ['▢', 'Posts', 'P', 0], reel: ['▶︎', 'Reels', 'R', 0], skip: ['✕', 'Skip', '✕', 0] };
+const SOURCES_M = ['Primary teachers WhatsApp', 'Middle teachers WhatsApp', 'Parents', 'Instagram', 'Staff (other)', 'Other'];
+const GROUP_T = { tight: 0.22, normal: 0.3, loose: 0.4 };
+const newBatch = (o = {}) => ({ id: uid('mb'), name: '', eventId: '', school: '', source: SOURCES_M[0], note: '', items: [], tight: 'normal', created: Date.now(), ...o });
+const isVideoFile = (f) => (f.type || '').startsWith('video/') || /\.(mov|mp4|m4v|3gp)$/i.test(f.name || '');
+
+async function mediaPut(key, blob) { const d = await idb(); return new Promise((res, rej) => { const tx = d.transaction('media', 'readwrite'); tx.objectStore('media').put(blob, key); tx.oncomplete = res; tx.onerror = () => rej(tx.error); }); }
+async function mediaGet(key) { const d = await idb(); return new Promise((res) => { const q = d.transaction('media').objectStore('media').get(key); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); }); }
+async function mediaDel(keys) { const d = await idb(); return new Promise((res) => { const tx = d.transaction('media', 'readwrite'); const s = tx.objectStore('media'); keys.forEach((k) => s.delete(k)); tx.oncomplete = res; tx.onerror = res; }); }
+
+// A frame to measure: the photo itself, or a frame about a third into the video.
+function videoFrame(file) {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file), el = document.createElement('video');
+    let done = false; const fin = (v) => { if (done) return; done = true; clearTimeout(t); resolve(v); };
+    const t = setTimeout(() => fin(null), 8000);
+    el.muted = true; el.playsInline = true; el.preload = 'auto'; el.src = url;
+    el.onloadedmetadata = () => { try { el.currentTime = Math.min(1, (el.duration || 2) / 3); } catch { fin(null); } };
+    el.onseeked = () => fin({ el, w: el.videoWidth, h: el.videoHeight, dur: el.duration, url });
+    el.onerror = () => fin(null);
+  });
+}
+async function mediaFeatures(file) {
+  let src = null, w = 0, h = 0, dur = 0, url = '';
+  if (isVideoFile(file)) { const f = await videoFrame(file); if (f) ({ el: src, w, h, dur, url } = f); }
+  else {
+    try { src = await createImageBitmap(file); w = src.width; h = src.height; }
+    catch { url = URL.createObjectURL(file); src = await loadImg(url); if (src) { w = src.naturalWidth; h = src.naturalHeight; } }
+  }
+  if (!src || !w) { if (url) URL.revokeObjectURL(url); return { w: 0, h: 0, dur, thumb: null }; }
+  const c = document.createElement('canvas'), x = c.getContext('2d', { willReadFrequently: true });
+  // thumbnail
+  const k = 320 / Math.max(w, h); c.width = Math.round(w * k); c.height = Math.round(h * k); x.drawImage(src, 0, 0, c.width, c.height);
+  const thumb = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.72));
+  // 64×64 grey + colour for the measures
+  c.width = c.height = 64; x.drawImage(src, 0, 0, 64, 64); const px = x.getImageData(0, 0, 64, 64).data;
+  const g = new Float32Array(4096), hist = new Array(64).fill(0); let sum = 0;
+  for (let i = 0; i < 4096; i++) { const r = px[i * 4], gg = px[i * 4 + 1], b = px[i * 4 + 2]; g[i] = 0.299 * r + 0.587 * gg + 0.114 * b; sum += g[i]; hist[(r >> 6) * 16 + (gg >> 6) * 4 + (b >> 6)]++; }
+  let lap = 0, lap2 = 0, n = 0;
+  for (let y = 1; y < 63; y++) for (let xx = 1; xx < 63; xx++) { const i = y * 64 + xx, l = 4 * g[i] - g[i - 1] - g[i + 1] - g[i - 64] - g[i + 64]; lap += l; lap2 += l * l; n++; }
+  const g16 = []; for (let by = 0; by < 16; by++) for (let bx = 0; bx < 16; bx++) { let t = 0; for (let y = 0; y < 4; y++) for (let xx = 0; xx < 4; xx++) t += g[(by * 4 + y) * 64 + bx * 4 + xx]; g16.push(Math.round(t / 16)); }
+  // 9×8 difference hash
+  c.width = 9; c.height = 8; x.drawImage(src, 0, 0, 9, 8); const d = x.getImageData(0, 0, 9, 8).data; let bits = '';
+  for (let y = 0; y < 8; y++) for (let xx = 0; xx < 8; xx++) { const a = (y * 9 + xx) * 4, b2 = a + 4; bits += d[a] + d[a + 1] + d[a + 2] > d[b2] + d[b2 + 1] + d[b2 + 2] ? '1' : '0'; }
+  let hash = ''; for (let i = 0; i < 64; i += 4) hash += parseInt(bits.slice(i, i + 4), 2).toString(16);
+  if (src.close) src.close(); if (url) URL.revokeObjectURL(url); if (src.tagName === 'VIDEO') src.removeAttribute('src');
+  return { w, h, dur, thumb, hash, hist: hist.map((v) => Math.round(v / 4.096) / 1000), sharp: Math.round(lap2 / n - (lap / n) ** 2), bright: Math.round(sum / 4096), g16 };
+}
+const POP = [0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4];
+const hamming = (a, b) => { let n = 0; for (let i = 0; i < 16; i++) n += POP[parseInt(a[i], 16) ^ parseInt(b[i], 16)]; return n; };
+const histDist = (a, b) => { let s = 0; for (let i = 0; i < 64; i++) s += Math.abs(a[i] - b[i]); return s / 2; };
+const pixDiff = (a, b) => { if (!a || !b) return 255; let s = 0; for (let i = 0; i < 256; i++) s += Math.abs(a[i] - b[i]); return s / 256; };
+const mDist = (a, b) => 0.55 * hamming(a.hash, b.hash) / 64 + 0.45 * histDist(a.hist, b.hist);
+
+// Duplicates, groups (average linkage, in arrival order) and the best of each group.
+function sortBatch(B) {
+  const xs = B.items.filter((i) => i.hash);
+  for (const i of B.items) { i.dup = ''; i.best = false; }
+  for (let a = 0; a < xs.length; a++) for (let b = 0; b < a; b++) {
+    if (xs[b].dup) continue;
+    if (hamming(xs[a].hash, xs[b].hash) <= 4 && histDist(xs[a].hist, xs[b].hist) < 0.05 && pixDiff(xs[a].g16, xs[b].g16) < 2) { const keep = xs[a].w * xs[a].h > xs[b].w * xs[b].h ? xs[a] : xs[b], drop = keep === xs[a] ? xs[b] : xs[a]; drop.dup = keep.id; if (keep.pick && !drop.pick) { /* keep picks on the kept one */ } if (drop.pick && !keep.pick) { keep.pick = drop.pick; drop.pick = ''; } }
+  }
+  const T = GROUP_T[B.tight] || GROUP_T.normal;
+  let cl = xs.filter((i) => !i.dup).map((i) => [i]);
+  const avg = (A, C) => { let s = 0; for (const p of A) for (const q of C) s += mDist(p, q); return s / (A.length * C.length); };
+  for (;;) {
+    let best = null;
+    for (let a = 0; a < cl.length; a++) for (let b = a + 1; b < cl.length; b++) { const d = avg(cl[a], cl[b]); if (d < T && (!best || d < best[0])) best = [d, a, b]; }
+    if (!best) break;
+    cl[best[1]] = cl[best[1]].concat(cl[best[2]]); cl.splice(best[2], 1);
+  }
+  const order = (i) => B.items.indexOf(i);
+  cl.forEach((c) => c.sort((p, q) => order(p) - order(q)));
+  cl.sort((p, q) => order(p[0]) - order(q[0]));
+  for (const i of B.items) i.group = -1;
+  cl.forEach((c, gi) => {
+    const sh = c.map((i) => Math.log(1 + i.sharp)), mx = Math.max(...sh) || 1;
+    let top = null, ts = -1;
+    c.forEach((i, k) => { i.group = gi; const s = sh[k] / mx + Math.min(1, (i.w * i.h) / 3e6) * 0.3 - Math.abs(i.bright - 128) / 256; i.score = Math.round(s * 100); if (s > ts) { ts = s; top = i; } });
+    if (top) top.best = true;
+  });
+  let gi = cl.length; for (const i of B.items) if (!i.hash) { i.group = gi++; i.best = true; } // videos we could not read: one group each
+  for (const i of B.items) if (i.dup) i.group = B.items.find((x) => x.id === i.dup)?.group ?? i.group;
+}
+function autoPick(B) {
+  const groups = {}; for (const i of B.items.filter((x) => !x.dup)) (groups[i.group] ||= []).push(i);
+  const gs = Object.values(groups);
+  for (const i of B.items) if (i.pick && i.pick !== 'skip') i.pick = '';
+  const photos = gs.map((g) => g.filter((i) => i.kind === 'image').sort((a, b) => b.score - a.score)[0]).filter(Boolean);
+  photos.slice(0, 20).forEach((i) => (i.pick = 'carousel'));
+  // still room: a second photo from the biggest groups
+  if (photos.length < 10) gs.filter((g) => g.length > 2).sort((a, b) => b.length - a.length).forEach((g) => { const n = B.items.filter((x) => x.pick === 'carousel').length; if (n >= 10) return; const s = g.filter((i) => i.kind === 'image' && !i.pick).sort((a, b) => b.score - a.score)[0]; if (s) s.pick = 'carousel'; });
+  gs.forEach((g) => { const v = g.filter((i) => i.kind === 'video').sort((a, b) => b.score - a.score)[0]; if (v && !v.pick) v.pick = v.dur > 15 ? 'reel' : 'story'; });
+}
+const pickCount = (B, k) => B.items.filter((i) => i.pick === k && !i.dup).length;
+const thumbURLs = new Map();
+async function thumbURL(id) { if (thumbURLs.has(id)) return thumbURLs.get(id); const b = await mediaGet('th_' + id); const u = b ? URL.createObjectURL(b) : ''; thumbURLs.set(id, u); return u; }
+
+function sorterView() {
+  const xs = [...db.batches].sort((a, b) => b.created - a.created);
+  const v = show('Photo sorter', '#/hub/content', `
+    <div class="card"><div class="label">🔒 Sorted on this phone</div><div class="hint" style="margin:4px 0 0">Photos and videos you add here stay in this app on this device. They are not uploaded anywhere: not to Claude, ChatGPT or Drive.</div></div>
+    <button class="btn primary big" id="nb">+ New batch</button>
+    <div class="list">${xs.map((b) => { const ev = b.eventId && getEvent(b.eventId); return `<a class="item" href="#/sort/${b.id}"><span style="font-size:22px">📸</span><div class="main"><div class="t">${esc(b.name || (ev ? t2(ev) : 'Untitled batch'))}</div><div class="s">${b.items.length} items · ${esc(b.source)}${b.school ? ' · ' + esc(b.school) : ''} · ${Object.keys(PICKS).filter((k) => k !== 'skip').map((k) => pickCount(b, k) ? pickCount(b, k) + ' ' + PICKS[k][1].toLowerCase() : '').filter(Boolean).join(', ') || 'nothing picked'}</div></div><span class="chev">›</span></a>`; }).join('') || '<div class="hint">No batches yet.</div>'}</div>
+    <h3>How to bring photos in</h3>
+    <div class="hint"><b>iPhone, from WhatsApp:</b> open the group → tap its name → Media → Select → tap the photos and videos → Share → <b>Save</b> (they go to Photos). Then here: New batch → Add photos &amp; videos → pick them (drag across to pick many).<br>
+    <b>Laptop:</b> in WhatsApp Desktop or Web select the media → Download, then drag the files onto the batch.<br>
+    <b>Instagram:</b> save the photo or video to Photos first, then add it the same way.</div>
+    <div class="hint" id="quota"></div>`);
+  $('#nb', v).onclick = () => { const qs = new URLSearchParams(location.hash.split('?')[1] || ''); const b = newBatch({ eventId: qs.get('event') || '' }); db.batches.push(b); save(); go('#/sort/' + b.id); };
+  navigator.storage?.estimate?.().then((e) => { if (e?.usage) $('#quota', v).textContent = `Using ${(e.usage / 1048576).toFixed(0)} MB on this device${e.quota ? ' of about ' + (e.quota / 1073741824).toFixed(1) + ' GB available' : ''}. Delete a batch when its posts are done to free space.`; });
+}
+
+function sortView(id) {
+  const B = db.batches.find((x) => x.id === id); if (!B) return location.replace('#/sorter');
+  const sel = new Set(); let hideDup = true, only = '';
+  const evs = realEvents().filter((e) => e.date && daysTo(e.date) >= -45 && daysTo(e.date) <= 45).sort((a, b) => a.date.localeCompare(b.date));
+  const v = show(B.name || 'Photo batch', '#/sorter', `
+    <div class="field"><input type="text" data-k="name" placeholder="Name, e.g. QND Primary photos">
+      <div class="pair" style="margin-top:8px"><select data-k="eventId"><option value="">No event</option>${evs.map((e) => `<option value="${e.id}">${esc(t2(e))} · ${esc(e.date)}</option>`).join('')}${B.eventId && !evs.some((e) => e.id === B.eventId) && getEvent(B.eventId) ? `<option value="${B.eventId}">${esc(t2(getEvent(B.eventId)))}</option>` : ''}</select>
+      <select data-k="source">${SOURCES_M.map((s) => `<option>${s}</option>`).join('')}</select></div>
+      <select data-k="school" style="margin-top:8px"><option value="">School: both / not set</option><option>Primary</option><option>Middle</option></select>
+      <textarea data-k="note" rows="2" style="margin-top:8px" placeholder="What they wrote (paste the WhatsApp message): used later to write the captions"></textarea></div>
+    <div class="dropzone" id="drop"><label class="btn primary big" style="margin:0">+ Add photos &amp; videos<input type="file" id="add" accept="image/*,video/*" multiple hidden></label><div class="hint" style="margin:6px 0 0">Or drop files here on a laptop. Read on this device only.</div></div>
+    <div id="prog" hidden><div class="bar-p"><div></div></div><div class="hint center" id="progT"></div></div>
+    <div id="body"></div>
+    <button class="btn danger" id="delB" style="width:100%;margin-top:18px">Delete this batch (frees space)</button>`);
+  $('#delB', v).onclick = async () => { if (!confirm('Delete these photos and videos from this device? Stories already made from them lose their picture.')) return; await deleteBatch(B); go('#/sorter'); };
+  bind($('.field', v), B, (k) => { if (k === 'name') $('#barTitle').textContent = B.name || 'Photo batch'; });
+  const counts = () => Object.entries(PICKS).filter(([k]) => k !== 'skip').map(([k, p]) => `<span class="cons ${k === 'carousel' && pickCount(B, k) > 20 ? 'bad' : pickCount(B, k) ? 'ok' : ''}">${p[0]} ${p[1]} ${pickCount(B, k)}${p[3] ? '/' + p[3] : ''}</span>`).join(' ');
+  const render = async () => {
+    const items = B.items.filter((i) => (!hideDup || !i.dup) && (!only || (only === 'none' ? !i.pick : i.pick === only)));
+    const groups = {}; for (const i of items) (groups[i.group] ||= []).push(i);
+    const dups = B.items.filter((i) => i.dup).length;
+    $('#body', v).innerHTML = !B.items.length ? '<div class="hint">Add the photos and videos you received. They are grouped by how they look, so similar shots sit together.</div>' : `
+      <div class="card"><div>${counts()}</div>
+        <div class="row" style="margin:8px 0 0"><button class="btn primary" id="auto">✨ Auto-pick</button><button class="btn" id="make">Make…</button></div>
+        <div class="hint" style="margin:6px 0 0">${B.items.length} items · ${Object.keys(groups).length} groups${dups ? ` · ${dups} duplicate${dups > 1 ? 's' : ''} ${hideDup ? 'hidden' : 'shown'}` : ''} · ★ = sharpest of its group</div></div>
+      <div class="chips" id="flt">${[['', 'All'], ['none', 'Not picked'], ...Object.entries(PICKS).map(([k, p]) => [k, p[1]])].map(([k, n]) => `<button data-f="${k}" class="${only === k ? 'on' : ''}">${n}</button>`).join('')}${dups ? `<button data-dup class="${hideDup ? '' : 'on'}">Duplicates</button>` : ''}</div>
+      <div class="seg" id="tight" style="margin-top:8px">${Object.keys(GROUP_T).map((k) => `<button data-v="${k}" class="${(B.tight || 'normal') === k ? 'on' : ''}">${k === 'tight' ? 'Small groups' : k === 'normal' ? 'Normal' : 'Big groups'}</button>`).join('')}</div>
+      ${Object.entries(groups).sort((a, b) => +a[0] - +b[0]).map(([g, xs], n) => `<h3>Group ${n + 1} · ${xs.length}</h3><div class="mgrid">${xs.map((i) => `<button class="mthumb ${sel.has(i.id) ? 'sel' : ''} ${i.dup ? 'dup' : ''} ${i.pick === 'skip' ? 'skip' : ''}" data-i="${i.id}"><img data-th="${i.id}" alt="">${i.kind === 'video' ? `<span class="mv">▶︎ ${i.dur ? Math.round(i.dur) + 's' : ''}</span>` : ''}${i.best ? '<span class="mb">★</span>' : ''}${i.pick && i.pick !== 'skip' ? `<span class="mp ${i.pick}">${PICKS[i.pick][2]}</span>` : ''}</button>`).join('')}</div>`).join('')}
+      <div class="sticky-actions" id="act" ${sel.size ? '' : 'hidden'}><div class="hint center" style="margin:0 0 6px">${sel.size} selected · put in:</div>
+        <div class="row" style="margin:0">${Object.entries(PICKS).map(([k, p]) => `<button class="btn ${k === 'skip' ? 'ghost' : ''}" data-p="${k}">${p[0]} ${p[1]}</button>`).join('')}</div>
+        <div class="row" style="margin:6px 0 0"><button class="btn ghost" data-p="">Clear</button><button class="btn ghost" id="view1">View</button><button class="btn ghost" id="none">Deselect</button></div></div>`;
+    for (const img of $$('[data-th]', v)) thumbURL(img.dataset.th).then((u) => { if (u) img.src = u; });
+    $$('[data-i]', v).forEach((b) => (b.onclick = () => { const k = b.dataset.i; sel.has(k) ? sel.delete(k) : sel.add(k); b.classList.toggle('sel'); const a = $('#act', v); a.hidden = !sel.size; $('.hint', a).textContent = `${sel.size} selected · put in:`; }));
+    $$('[data-p]', v).forEach((b) => (b.onclick = () => {
+      const k = b.dataset.p;
+      if (k === 'carousel' && pickCount(B, 'carousel') + [...sel].filter((x) => B.items.find((i) => i.id === x).pick !== 'carousel').length > 20) return toast('A carousel takes up to 20. Unpick some first.', 3500);
+      for (const x of sel) { const i = B.items.find((y) => y.id === x); if (k === 'carousel' && i.kind === 'video') continue; i.pick = k; }
+      sel.clear(); save(); render();
+    }));
+    $('#none', v)?.addEventListener('click', () => { sel.clear(); render(); });
+    $('#view1', v)?.addEventListener('click', async () => { const x = [...sel][0]; const i = B.items.find((y) => y.id === x); const bl = await mediaGet('or_' + x); if (!bl) return toast('Not found on this device'); const u = URL.createObjectURL(bl); const o = document.createElement('div'); o.className = 'sheet'; o.innerHTML = `<div class="sheet-card" style="text-align:center">${i.kind === 'video' ? `<video src="${u}" controls playsinline style="max-width:100%;max-height:70vh"></video>` : `<img src="${u}" style="max-width:100%;max-height:70vh;border-radius:10px">`}<div class="hint">${i.w}×${i.h}${i.dur ? ' · ' + Math.round(i.dur) + ' s' : ''}</div><button class="btn big">Close</button></div>`; document.body.append(o); $('button', o).onclick = () => { o.remove(); URL.revokeObjectURL(u); }; });
+    $$('[data-f]', v).forEach((b) => (b.onclick = () => { only = b.dataset.f; render(); }));
+    $('[data-dup]', v)?.addEventListener('click', () => { hideDup = !hideDup; render(); });
+    $$('#tight button', v).forEach((b) => (b.onclick = () => { B.tight = b.dataset.v; sortBatch(B); save(); render(); }));
+    $('#auto', v)?.addEventListener('click', () => { autoPick(B); save(); render(); toast(`Picked: ${pickCount(B, 'carousel')} for the carousel, ${pickCount(B, 'story')} stories, ${pickCount(B, 'reel')} reels. Change anything by tapping.`, 4500); });
+    $('#make', v)?.addEventListener('click', () => makeSheet(B));
+  };
+  const addFiles = async (files) => {
+    files = [...files].filter((f) => /^(image|video)\//.test(f.type) || /\.(jpe?g|png|heic|webp|mov|mp4|m4v)$/i.test(f.name));
+    if (!files.length) return;
+    $('#prog', v).hidden = false; const bar = $('#prog .bar-p div', v);
+    let n = 0, failed = 0;
+    for (const f of files) {
+      n++; $('#progT', v).textContent = `Reading ${n} of ${files.length} on this device…`; bar.style.width = Math.round(n / files.length * 100) + '%';
+      const it = { id: uid('m'), kind: isVideoFile(f) ? 'video' : 'image', name: f.name, size: f.size, pick: '', at: Date.now() };
+      try {
+        const ft = await mediaFeatures(f); Object.assign(it, { w: ft.w, h: ft.h, dur: ft.dur || 0, hash: ft.hash || '', hist: ft.hist || null, sharp: ft.sharp || 0, bright: ft.bright || 128, g16: ft.g16 || null });
+        await mediaPut('or_' + it.id, f); if (ft.thumb) await mediaPut('th_' + it.id, ft.thumb);
+        if (!ft.w && it.kind === 'image') { failed++; await mediaDel(['or_' + it.id]); continue; }
+        B.items.push(it);
+      } catch (e) { failed++; if (/quota|space/i.test(e?.message || '')) { toast('This device is out of space for more media. Delete an old batch.', 5000); break; } }
+    }
+    sortBatch(B); save(); $('#prog', v).hidden = true;
+    toast(`${files.length - failed} added${failed ? `, ${failed} could not be read` : ''} · ${new Set(B.items.map((i) => i.group)).size} groups`, 4000); render();
+  };
+  $('#add', v).onchange = (e) => { addFiles(e.target.files); e.target.value = ''; };
+  const dz = $('#drop', v);
+  dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('over'); });
+  dz.addEventListener('dragleave', () => dz.classList.remove('over'));
+  dz.addEventListener('drop', (e) => { e.preventDefault(); dz.classList.remove('over'); addFiles(e.dataTransfer.files); });
+  render();
+}
+
+// Turn the picks into pieces in the event (or under Social posts when there is no event).
+function makeSheet(B) {
+  const n = (k) => pickCount(B, k);
+  const o = document.createElement('div'); o.className = 'sheet';
+  o.innerHTML = `<div class="sheet-card"><h3 style="margin-top:0">Make from your picks</h3>
+    ${n('carousel') ? `<button class="btn primary big" data-m="carousel">🖼 A carousel of ${n('carousel')}</button>` : ''}
+    ${n('story') ? `<button class="btn big" data-m="story">⬚ ${n('story')} stor${n('story') > 1 ? 'ies' : 'y'}</button>` : ''}
+    ${n('post') ? `<button class="btn big" data-m="post">▢ ${n('post')} post${n('post') > 1 ? 's' : ''}</button>` : ''}
+    ${n('reel') ? `<button class="btn big" data-m="reel">▶︎ ${n('reel')} reel${n('reel') > 1 ? 's' : ''}</button>` : ''}
+    <button class="btn big" data-m="save">⬇︎ Save the picks to Photos</button>
+    <div class="hint">${B.eventId && getEvent(B.eventId) ? 'They go into ' + esc(t2(getEvent(B.eventId))) + '.' : 'No event chosen: they go under Social posts.'} Students in the photos: check media consent before posting (<a href="#/consent">Media consent</a>).</div>
+    <button class="btn ghost big" data-m="">Cancel</button></div>`;
+  document.body.append(o);
+  $$('[data-m]', o).forEach((b) => (b.onclick = async () => {
+    const m = b.dataset.m; o.remove(); if (!m) return;
+    const ev = (B.eventId && getEvent(B.eventId)) || quickEvent();
+    const xs = B.items.filter((i) => i.pick === (m === 'save' ? i.pick : m) && i.pick && i.pick !== 'skip' && !i.dup);
+    if (m === 'save') { const fs = []; for (const i of xs) { const bl = await mediaGet('or_' + i.id); if (bl) fs.push(new File([bl], bl.name || i.name || i.id + (i.kind === 'video' ? '.mp4' : '.jpg'), { type: bl.type })); } return shareFiles(fs); }
+    if (m === 'carousel') {
+      const st = newStory({ kind: 'carousel', format: 'post', template: 'cover', label: B.name || 'Carousel', aiNote: B.note || '', slides: xs.slice(0, 20).map((i, k) => ({ ...newSlide(k ? 'caption' : 'cover'), mediaRef: i.id })) });
+      ev.stories.push(st); xs.forEach((i) => (i.used = st.id)); save(); toast('Carousel made. Tap ✨ to write the slides from what they wrote.', 4500); return go(storyHref(ev, st));
+    }
+    let k = 0; for (const i of xs) { k++; const st = newStory({ format: m === 'reel' ? 'reel' : m, template: 'caption', label: `${PICKS[m][1].replace(/s$/, '')} ${k}${B.name ? ' · ' + B.name : ''}`, aiNote: B.note || '', mediaRef: i.id }); ev.stories.push(st); i.used = st.id; }
+    save(); toast(`${xs.length} made. Open each one and tap ✨ to write its text.`, 4500); go(ev.quick ? '#/social' : '#/event/' + ev.id);
+  }));
+}
+async function deleteBatch(B) { await mediaDel(B.items.flatMap((i) => ['or_' + i.id, 'th_' + i.id])); db.batches = db.batches.filter((x) => x !== B); save(); }
 
 // ================= boot =================
 (async function boot() {

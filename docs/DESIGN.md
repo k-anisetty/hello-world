@@ -324,3 +324,21 @@ The existing designs (Kafu, Quran, Math Day, Appreciation, QF generic) are kept 
   - Social posts (no event) → "Describe it → several pieces", using the quick event.
   - The capture box also gets the 🎤 buttons.
 - Every prompt asks for no student full names.
+
+## v1.18: photo sorter (on the device only)
+
+- **Privacy.** Media is read with canvas in the browser. Originals (`or_<id>`) and 320 px thumbnails (`th_<id>`) go into IndexedDB `tbz-story`, store `media` (DB version 3). Nothing is uploaded. Batches (`db.batches`) are left out of the handover file.
+- **Features per item** (`mediaFeatures`), from the photo or from a video frame about a third in:
+  - a 9×8 difference hash (64 bits);
+  - an RGB 4×4×4 histogram;
+  - a 16×16 grey grid;
+  - Laplacian variance (sharpness) and mean brightness.
+- **Sorting** (`sortBatch`):
+  - Duplicates: hash distance ≤ 4, histogram distance < 0.05 and grey difference < 2. The larger copy is kept and the other hidden. Burst shots are not duplicates.
+  - Groups: average linkage on 0.55 × hash/64 + 0.45 × histogram distance. The threshold is 0.22, 0.30 or 0.40 (small, normal or big groups). Groups keep arrival order.
+  - ★ marks the best of each group: relative sharpness, plus resolution, minus an exposure penalty.
+- **Picks:** carousel (max 20, photos only), story, post, reel or skip. ✨ Auto-pick takes the best photo per group for the carousel (topping up to 10 from big groups) and the best video per group (a reel if over 15 s, otherwise a story).
+- **Make** creates pieces in the batch's event, or in the quick event. Each piece gets `mediaRef`, and the batch note goes in as `aiNote`.
+  - Story and carousel screens load `mediaRef` from IndexedDB when opened.
+  - "Save the picks to Photos" shares the originals.
+- **Bringing media in:** WhatsApp → Media → Select → Share → Save, then pick them in the app. On a laptop, drag and drop.
