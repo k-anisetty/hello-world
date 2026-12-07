@@ -2702,7 +2702,7 @@ db.prefs.nudgeGap ||= 2;
 
 const ROLES = [
   ['owner', 'Request owner (staff who needs it)'], ['slt', 'SLT approver'], ['admin', 'School procurement coordinator'], ['director', 'Director (approval email or DocuSign)'],
-  ['pue', 'PUE Procurement'], ['supplier', 'Supplier / service provider'], ['warehouse', 'QF Warehouse'], ['finance', 'Finance'],
+  ['pue', 'PUE Procurement'], ['supplier', 'Supplier / service provider'], ['warehouse', 'QF Warehouse'], ['finance', 'Finance'], ['hospitality', 'QF Hospitality Services'],
   ['facilities', 'Facilities'], ['it', 'IT'], ['designer', 'Designer'], ['edunation', 'PUE Edunation team'], ['leadership', 'Leadership (escalation)'], ['other', 'Someone else'],
 ];
 const roleName = (k) => (ROLES.find((r) => r[0] === k) || [k, k])[1];
@@ -2741,14 +2741,19 @@ const REQ_TYPES = {
   },
   food: {
     label: 'Food & hospitality', icon: '🍽',
+    // Workflow 5 (Workflow Book): food is not a PRF. It starts with an email to QF Hospitality.
     stages: [
-      ['form', 'Hospitality request form', 'me', 'Date, time, place, number of guests, menu.'],
-      ['approve', 'Approved', 'slt', ''],
-      ['vendor', 'Confirmed with the caterer', 'supplier', ''],
-      ['served', 'Served on the day', 'supplier', ''],
-      ['close', 'Sign-off and feedback', 'me', ''],
+      ['ask', 'Ask Hospitality for menu options and their latest form', 'me', 'Email foodservices@ and Hospitalityservices@ (forward from your work email). Queries: 44540839.'],
+      ['menu', 'Menu and latest form received', 'hospitality', ''],
+      ['details', 'Details from the event owner (1–2 days)', 'owner', 'Guests, time, place, service, setup, cuisine. Suggest; if no reply by the deadline, go with the suggestion.'],
+      ['budget', 'Cost account and budget from Finance', 'finance', 'The cost account must have funds. A wrong account delays the order.'],
+      ['sign', 'Form filled, signed and approved by the Director', 'director', 'ERP approver as on the approved TOFA.'],
+      ['submit', 'Signed form sent to Hospitality', 'me', 'At least 5 working days before the event.'],
+      ['confirm', 'Confirmed by Hospitality', 'hospitality', 'They reply by email until it is confirmed.'],
+      ['close', 'Served, feedback and invoice', 'me', ''],
     ],
-    docs: ['Hospitality Services Event Request Form', 'Menu / quotation'],
+    docs: ['Hospitality menu / offer', 'Hospitality Services Event Request Form (QF-CO-GS-HS-01)', 'Director approval', 'Hospitality confirmation'],
+    form: 'hospitality',
   },
   approval: {
     label: 'Event approval (PUE / NCC)', icon: '✅',
@@ -2931,6 +2936,97 @@ function newReqView() {
   location.replace('#/req/' + r.id);
 }
 
+// Form fields: what a document needs, what is known, and who to ask for the rest. One list per form
+// (from the Document fields register in Drive). Standard answers (your name, department, approver…) are
+// remembered on this phone after the first time. Documents without fillable boxes: add the boxes as fields.
+// kind: std = remembered, auto = filled by the app, ask = ask every time, per = per request.
+const FORMS = {
+  hospitality: { name: 'Hospitality Event Food Services Request Form (QF-CO-GS-HS-01)', fields: [
+    ['event', 'Event name', 'per', 'owner', 1], ['contact', 'Contact person (requester)', 'std', 'me', 1], ['today', "Today's date", 'auto', 'me', 1],
+    ['dept', 'Department name', 'std', 'me', 1], ['email', 'E-mail', 'std', 'me', 1], ['mobile', 'Mobile', 'std', 'me', 1], ['office', 'Office', 'std', 'me', 0],
+    ['account', 'Cost account (for invoicing)', 'ask', 'finance', 1], ['approver', 'Name of ERP approver', 'std', 'director', 1], ['approverEmail', 'E-mail of approver', 'std', 'director', 1],
+    ['date', 'Date of event', 'per', 'owner', 1], ['guests', 'Number of guests', 'per', 'owner', 1], ['start', 'Time – commencing at', 'per', 'owner', 1], ['end', 'Time – concluding at', 'per', 'owner', 1],
+    ['location', 'Event location', 'per', 'owner', 1], ['budget', 'Budget per person (if any)', 'ask', 'finance', 0],
+    ['services', 'Services required', 'per', 'owner', 1, ['Breakfast', 'Coffee break', 'Lunch', 'Tea break', 'Hi tea / snacks', 'Dinner']],
+    ['style', 'Type of service', 'per', 'owner', 1, ['Buffet', 'Buffet sit-down', 'Formal sit-down', 'Circulation']],
+    ['setup', 'Setup (tables, chairs, cocktail tables)', 'per', 'owner', 1], ['others', 'Others (special requests)', 'per', 'owner', 0],
+    ['flowers', 'Flowers (No / Yes + colour and quantity)', 'per', 'owner', 0, ['No']],
+    ['cuisine', 'Cuisine preference', 'per', 'owner', 1, ['International', 'Arabic', 'Indian', 'Western', 'Asian']],
+  ] },
+};
+db.prefs.formStd ||= {};
+function formFields(r) {
+  const F = FORMS[reqType(r).form]; if (!F) return [];
+  return F.fields.map((f) => ({ k: f[0], label: f[1], kind: f[2], who: f[3], req: !!f[4], opts: f[5] || [] }))
+    .concat((r.formExtra || []).map((x) => ({ ...x, kind: 'per', req: true, opts: [], extra: true })));
+}
+function formVals(r) {
+  const o = (r.form ||= {}), ev = r.eventId ? getEvent(r.eventId) : null;
+  for (const f of formFields(r)) {
+    if (o[f.k]) continue;
+    if (f.kind === 'std' && db.prefs.formStd[f.k]) o[f.k] = db.prefs.formStd[f.k];
+    if (f.k === 'contact' && !o.contact) o.contact = db.prefs.myName || '';
+    if (f.k === 'today') o.today = new Date().toLocaleDateString('en-GB');
+    if (f.k === 'event' && (r.title || ev)) o.event = r.title || ev.titleEN || '';
+    if (f.k === 'date' && (r.needBy || ev?.date)) o.date = longDate(r.needBy || ev.date);
+    if (f.k === 'location' && ev?.place) o.location = ev.place;
+  }
+  return o;
+}
+const formMissing = (r) => { const o = formVals(r); return formFields(r).filter((f) => f.req && !String(o[f.k] || '').trim()); };
+function formHtml(r) {
+  const F = FORMS[reqType(r).form]; if (!F) return '';
+  const o = formVals(r), fs = formFields(r), miss = formMissing(r), filled = fs.filter((f) => String(o[f.k] || '').trim()).length;
+  return `<h3>Form: what it needs (${filled} of ${fs.length} filled)</h3>
+    <div class="card" id="formCard"><div class="hint" style="margin-top:0">${esc(F.name)}. Your standard answers are remembered for next time. ${miss.length ? `<b style="color:var(--red)">${miss.length} required still missing.</b>` : '<b>Everything required is filled.</b>'}</div>
+    ${fs.map((f) => `<div class="label" style="margin-top:8px">${esc(f.label)}${f.req ? '' : ' <span style="color:var(--text2)">(optional)</span>'} <span style="color:var(--text2);font-weight:400">· ${f.who === 'me' ? 'me' : esc(roleName(f.who))}</span>${f.extra ? ` <a href="#" data-fx="${esc(f.k)}">remove</a>` : ''}</div>
+      <input type="text" data-fk="${esc(f.k)}" value="${esc(o[f.k] || '')}" ${f.opts.length ? `list="fo_${esc(f.k)}"` : ''} placeholder="${f.req ? 'Missing' : ''}" style="${f.req && !o[f.k] ? 'border-color:var(--red)' : ''}">${f.opts.length ? `<datalist id="fo_${esc(f.k)}">${f.opts.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>` : ''}`).join('')}
+    <div class="row" style="margin-top:10px"><button class="btn primary" id="formAsk">Ask for the missing (${miss.filter((f) => f.who !== 'me' && f.kind !== 'std').length})</button><button class="btn" id="formCopy">Copy the answers</button></div>
+    <details class="more" style="margin-top:8px"><summary>Fill from emails with ${aiName()} (copy &amp; paste)</summary><div class="in">
+      <div class="hint" style="margin-top:0">Uses what you kept under “Information for this request”. Only empty boxes are filled; check them here.</div>
+      <button class="btn" id="formAI" style="width:100%">Copy prompt &amp; open ${aiName()}</button>
+      <textarea id="formAns" rows="3" placeholder="Paste the answer here" style="margin-top:6px"></textarea><button class="btn" id="formApply" style="width:100%;margin-top:6px">Fill the empty boxes</button></div></details>
+    <details class="more"><summary>+ Add a box (forms without fillable fields)</summary><div class="in">
+      <div class="hint" style="margin-top:0">If the document has a box or blank that is not listed, add it here. Not sure what a box needs? Add it and ask.</div>
+      <div class="pair"><input type="text" id="fxLabel" placeholder="e.g. Purpose of the event"><select id="fxWho">${[['me', 'Me']].concat(ROLES).map(([k, n]) => `<option value="${k}">${esc(n)}</option>`).join('')}</select></div>
+      <button class="btn" id="fxAdd" style="width:100%;margin-top:6px">Add the box</button></div></details></div>`;
+}
+function wireForm(v, r) {
+  if (!$('#formCard', v)) return;
+  const o = formVals(r), fs = formFields(r);
+  $$('[data-fk]', v).forEach((i) => (i.onchange = () => {
+    const f = fs.find((x) => x.k === i.dataset.fk); o[f.k] = i.value.trim();
+    if (f.kind === 'std' && o[f.k]) db.prefs.formStd[f.k] = o[f.k];
+    // An answered box closes its point to clarify.
+    const p = ptsOf(r).find((x) => x.formKey === f.k && x.status !== 'resolved'); if (p && o[f.k]) { p.status = 'resolved'; p.answer = o[f.k]; p.doneAt = Date.now(); }
+    save(); i.style.borderColor = f.req && !o[f.k] ? 'var(--red)' : '';
+  }));
+  $('#formAsk', v).onclick = () => {
+    const all = ptsOf(r); let n = 0;
+    for (const f of formMissing(r)) {
+      if (f.who === 'me' || f.kind === 'std' || all.some((p) => p.formKey === f.k && p.status !== 'resolved')) continue;
+      all.push({ id: uid('p'), section: 'Form', text: f.label, who: f.who, formKey: f.k, status: 'open', answer: '', at: Date.now() }); n++;
+    }
+    const mine = formMissing(r).filter((f) => f.who === 'me' || f.kind === 'std');
+    if (n) reqLog(r, `Form: ${n} missing item(s) added to “To clarify”`); save(); route();
+    toast(n ? `${n} added to “To clarify”: tap ✉︎ Ask there` : mine.length ? 'The rest is yours to fill' : 'Already asked', 3500);
+  };
+  $('#formCopy', v).onclick = async () => { const t = fs.map((f) => `${f.label}: ${o[f.k] || (f.req ? '—MISSING—' : '')}`).join('\n'); toast((await copyText(t)) ? 'Copied: paste into the form or an email' : 'Could not copy'); };
+  $('#formAI', v).onclick = () => {
+    const ctx = (r.context || []).map((c, i) => `--- Source ${i + 1}: ${c.title}\n${c.text}`).join('\n\n').slice(0, 12000);
+    const empty = fs.filter((f) => !o[f.k]);
+    const t = `You help a school PR officer fill the "${FORMS[reqType(r).form].name}" for: ${r.title || 'a request'}.\nFrom the sources below, find values for these empty fields. Use only what the sources say; leave a field out if unknown. Reply with JSON only, with the keys as given.\n\nFields:\n${empty.map((f) => `"${f.k}": ${f.label}${f.opts.length ? ' (one or more of: ' + f.opts.join(', ') + ')' : ''}`).join('\n')}\n\nSources:\n${ctx || '(none kept yet: paste the email below this line)'}`;
+    openAI(t);
+  };
+  $('#formApply', v).onclick = () => {
+    let j; try { j = JSON.parse(($('#formAns', v).value.match(/\{[\s\S]*\}/) || [''])[0]); } catch { return toast('No JSON found in the answer'); }
+    let n = 0; for (const f of fs) if (!o[f.k] && j[f.k] != null && String(j[f.k]).trim()) { o[f.k] = Array.isArray(j[f.k]) ? j[f.k].join(', ') : String(j[f.k]).trim(); n++; const p = ptsOf(r).find((x) => x.formKey === f.k && x.status !== 'resolved'); if (p) { p.status = 'resolved'; p.answer = o[f.k]; p.doneAt = Date.now(); } }
+    reqLog(r, `Form: ${n} box(es) filled from ${aiName()}`); save(); route(); toast(`${n} filled. Check them.`);
+  };
+  $$('[data-fx]', v).forEach((a) => (a.onclick = (e) => { e.preventDefault(); r.formExtra = (r.formExtra || []).filter((x) => x.k !== a.dataset.fx); delete o[a.dataset.fx]; save(); route(); }));
+  $('#fxAdd', v).onclick = () => { const label = $('#fxLabel', v).value.trim(); if (!label) return toast('Name the box first'); (r.formExtra ||= []).push({ k: uid('fx'), label, who: $('#fxWho', v).value }); save(); route(); };
+}
+
 function reqView(id) {
   const r = reqById(id); if (!r) return location.replace('#/track');
   const T = reqType(r), who = reqWho(r), nn = nextNudge(r), p = reqPerson(r);
@@ -2944,6 +3040,7 @@ function reqView(id) {
       <div class="label" style="margin-top:8px">Needed by</div><input type="date" data-k="needBy">
       <div class="label" style="margin-top:8px">Folder or file in Drive (link)</div><input type="url" data-k="folder" placeholder="https://drive.google.com/…">
       ${r.folder ? `<a class="btn" style="margin-top:6px;display:block;text-align:center" href="${esc(r.folder)}" target="_blank">Open the folder</a>` : ''}</div>
+    ${formHtml(r)}
     ${ptsHtml(r)}
     ${ctxHtml(r)}
 
@@ -2986,7 +3083,7 @@ function reqView(id) {
     if (k === 'eventId') { const ev = getEvent(r.eventId); if (ev?.school && !r.school) r.school = ev.school; save(); }
     if (['needBy', 'eventId'].includes(k)) route();
   });
-  wireCtx(v, r); wirePts(v, r);
+  wireCtx(v, r); wirePts(v, r); wireForm(v, r);
   if ($('#newSup', v)) $('#newSup', v).onclick = (e) => { e.preventDefault(); const en = { id: uid('new'), name: r.vendor || '', status: 'Not contacted', category: 'Supplier' }; (db.entities.rows ||= []).push(en); save(); detour('#/entity/' + en.id, { kind: 'supplier', reqId: r.id, entId: en.id, back: '#/req/' + r.id, label: `${T.label}: ${r.title || 'request'}` }); };
   $('#next', v).onclick = () => { if (r.closed) { r.closed = 0; reqLog(r, 'Reopened'); save(); } else { const wasStock = reqStage(r)[0] === 'stock'; moveStage(r, 1); if (wasStock && r.items.length && confirm('Add these items to Stock?')) addToStock(r); } route(); };
   $('#back', v).onclick = () => { moveStage(r, -1); route(); };
@@ -3842,6 +3939,7 @@ function reviewView(id) {
 }
 
 const VERSIONS = [
+  { v: '1.24', date: '2026-12-07', notes: ['Food & hospitality now follows Workflow 5: ask QF Hospitality for the menu and latest form, details from the event owner (1–2 days), cost account from Finance, Director approval, signed form at least 5 working days before, Hospitality confirmation', 'Form checklist on a request: every box the form needs, what is already known, and who provides the rest. Standard answers (name, department, approver) are remembered. “Ask for the missing” puts them under To clarify, ready to email each person. Fill empty boxes from emails with ChatGPT (copy & paste). Forms without fillable boxes: add the boxes yourself'] },
   { v: '1.23', date: '2026-12-07', notes: ['Review rounds (Content & publications → ✅ Review rounds): the Yearbook 2025–26 proof is already mapped class by class (PS3 to Grade 5, Grades 6–7). Choose the proof PDF and each class pair gets its own pack (a “For review by” page + its class pages), split on this phone. The homeroom teachers come from your staff list with classes; untick who has left and add the other teacher of the level. Email (attach the pack), WhatsApp reminder, status per class, and one list of fixes for the designer', 'Purchases: Drive folders are now named TBZP_, TBZM_ or TBZA_ (both schools) + the title, in Procurement Requests 2026-2027; each PRF item has a Remarks / justification line, which ChatGPT can fill too'] },
   { v: '1.22', date: '2026-12-07', notes: ['Inbox: “look again (last 3 days)” under Check now re-reads recent Gmail, and Check now says how many emails it found'] },
   { v: '1.21', date: '2026-12-07', notes: ['Inbox (home → 📥 Inbox): new emails from your work Gmail, including Outlook mail forwarded to it, Teams and Drive notifications, plus anything you send from the iPhone “Send to TBZ” shortcut (WhatsApp messages, call transcripts, links). Each one: the app suggests task, request, event, review… and files it with one tap, or Later, or done. Unclear subjects become a quick “Review” task for today', 'AI: Gemini is now the default (Copilot or ChatGPT in Settings → AI assistant). ChatGPT is not approved for school data', 'Needs the Google script v9'] },
