@@ -3636,6 +3636,7 @@ function importRequests(o) {
 
 // ---------- version history: one line per update, newest first. Add an entry with every release. ----------
 const VERSIONS = [
+  { v: '1.22', date: '2026-12-07', notes: ['Inbox: “look again (last 3 days)” under Check now re-reads recent Gmail, and Check now says how many emails it found'] },
   { v: '1.21', date: '2026-12-07', notes: ['Inbox (home → 📥 Inbox): new emails from your work Gmail, including Outlook mail forwarded to it, Teams and Drive notifications, plus anything you send from the iPhone “Send to TBZ” shortcut (WhatsApp messages, call transcripts, links). Each one: the app suggests task, request, event, review… and files it with one tap, or Later, or done. Unclear subjects become a quick “Review” task for today', 'AI: Gemini is now the default (Copilot or ChatGPT in Settings → AI assistant). ChatGPT is not approved for school data', 'Needs the Google script v9'] },
   { v: '1.20', date: '2026-12-07', notes: ['Photo triage (home → 📸 Photo triage): bring in the day’s photos, the app splits them into sets by the time they were taken, and walks you through each set: one event? → Primary or Middle → name → upload to Drive (folder like 2026.12.07_TBZP_Science fair) → checked in Drive → make content? → posted, scheduled (date optional) or later', 'When every file is confirmed in Drive it says “safe to delete”, and Mark in Photos runs a shortcut that puts exactly that set in the album “✅ Uploaded – safe to delete”, for you to delete from. The app never deletes anything', 'Needs the Google script v8 (it checks file names and sizes in Drive)'] },
   { v: '1.19', date: '2026-12-07', notes: ['Forward from WhatsApp: a “Send to TBZ PR” shortcut in the Share menu saves the photos to the PR Inbox – Athar or – Inspired album (set-up steps in the Photo sorter)', 'Batches know Athar (Primary) and Inspired (Middle); paste the teacher’s message in one tap', 'Upload a batch to Drive in a folder named like 2026.11.07_TBZP_Event name, all or only the picks (feed v7); set your Primary and Middle photo folders in Settings'] },
@@ -5534,7 +5535,7 @@ async function pullInbox(force = false) {
       for (const it of j.items || []) if (!have.has(it.id)) { db.mail.push({ ...it, st: 'new', got: Date.now() }); n++; }
       db.mail.sort((a, b) => b.at - a.at);
       if (db.mail.length > 800) db.mail = db.mail.filter((m, i) => i < 800 || m.st === 'new' || m.st === 'later');
-      db.prefs.mailSince = (j.now || Date.now()) - 2 * 60000; db.prefs.mailAt = Date.now(); delete db.prefs.mailErr; save();
+      db.prefs.mailSince = (j.now || Date.now()) - 2 * 60000; db.prefs.mailAt = Date.now(); db.prefs.mailSeen = (j.items || []).length; delete db.prefs.mailErr; save();
       return n;
     } catch (e) { db.prefs.mailErr = /Unknown action/.test(e.message) ? 'Update your Google script to v9 (setup doc) to fill the inbox.' : whyFailed(e); db.prefs.mailAt = Date.now(); save(); return 0; }
     finally { mailBusy = null; }
@@ -5575,12 +5576,13 @@ function mailView() {
     <div class="seg">${[['new', 'To sort'], ['later', 'Later'], ['done', 'Done']].map(([k, n]) => `<a class="${tab === k ? 'on' : ''}" href="${url({ t: k })}" style="text-align:center;text-decoration:none;color:inherit;padding:8px 0;flex:1">${n} ${cnt(k)}</a>`).join('')}</div>
     <div class="chips" style="margin-top:8px"><a href="${url({ s: '' })}" class="${src ? '' : 'on'}">All</a>${Object.entries(MSRC).filter(([k]) => db.mail.some((m) => m.src === k)).map(([k, [ic, n]]) => `<a href="${url({ s: k })}" class="${src === k ? 'on' : ''}">${ic} ${n}</a>`).join('')}</div>
     <div class="row" style="margin-top:8px"><button class="btn" id="pull">↻ Check now</button>${fyi.length > 1 ? `<button class="btn" id="fyiAll">👁 ${fyi.length} FYI → done</button>` : ''}</div>
-    <div class="hint" id="pullT">${db.prefs.mailAt ? 'Checked ' + agoText(db.prefs.mailAt) : feedBase() ? 'Not checked yet' : 'Link the people feed first (Settings → People lists).'}</div>
+    <div class="hint" id="pullT">${db.prefs.mailAt ? 'Checked ' + agoText(db.prefs.mailAt) + ` · <a href="javascript:void 0" id="again">look again (last 3 days)</a>` : feedBase() ? 'Not checked yet' : 'Link the people feed first (Settings → People lists).'}</div>
     <div id="mlist">${xs.slice(0, 60).map(mailCard).join('') || `<div class="hint" style="padding:12px 4px">${tab === 'new' ? 'Nothing to sort. ✓' : 'Nothing here.'}</div>`}</div>
     ${xs.length > 60 ? `<div class="hint">Showing 60 of ${xs.length}.</div>` : ''}
     <details class="more"><summary>Set up “Send to TBZ” on the iPhone (once)</summary><div class="in hint" style="margin:0">${shareSetupHtml()}</div></details>`);
   $$('[data-cp]', v).forEach((b) => (b.onclick = () => { copyText(b.dataset.cp); toast('Copied. Paste it into the shortcut.'); }));
-  $('#pull', v).onclick = async () => { $('#pullT', v).textContent = 'Checking…'; const n = await pullInbox(true); toast(db.prefs.mailErr ? db.prefs.mailErr : n ? `${n} new` : 'Nothing new', 3500); route(); };
+  $('#pull', v).onclick = async () => { $('#pullT', v).textContent = 'Checking…'; const n = await pullInbox(true); toast(db.prefs.mailErr ? db.prefs.mailErr : n ? `${n} new` : db.prefs.mailSeen ? `Nothing new (${db.prefs.mailSeen} already here)` : 'Nothing new: Gmail has no new email since the last check', 4500); route(); };
+  if ($('#again', v)) $('#again', v).onclick = async () => { delete db.prefs.mailSince; save(); $('#pullT', v).textContent = 'Looking back 3 days…'; const n = await pullInbox(true); toast(db.prefs.mailErr ? db.prefs.mailErr : `Found ${db.prefs.mailSeen || 0} in Gmail from the last 3 days · ${n} new here`, 5000); route(); };
   $('#fyiAll', v)?.addEventListener('click', () => { fyi.forEach((m) => (m.st = 'done')); save(); toast(`${fyi.length} marked done`); route(); });
   $$('[data-m]', v).forEach((card) => {
     const m = db.mail.find((x) => x.id === card.dataset.m); if (!m) return;
