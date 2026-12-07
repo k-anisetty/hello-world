@@ -2702,7 +2702,7 @@ db.prefs.nudgeGap ||= 2;
 
 const ROLES = [
   ['owner', 'Request owner (staff who needs it)'], ['slt', 'SLT approver'], ['admin', 'School procurement coordinator'], ['director', 'Director (approval email or DocuSign)'],
-  ['pue', 'PUE Procurement'], ['supplier', 'Supplier / service provider'], ['warehouse', 'QF Warehouse'], ['finance', 'Finance'], ['hospitality', 'QF Hospitality Services'],
+  ['pue', 'PUE Procurement'], ['supplier', 'Supplier / service provider'], ['warehouse', 'QF Warehouse'], ['finance', 'Finance'], ['hospitality', 'QF Hospitality Services'], ['sace', 'PUE Student Affairs (SACE)'],
   ['facilities', 'Facilities'], ['it', 'IT'], ['designer', 'Designer'], ['edunation', 'PUE Edunation team'], ['leadership', 'Leadership (escalation)'], ['other', 'Someone else'],
 ];
 const roleName = (k) => (ROLES.find((r) => r[0] === k) || [k, k])[1];
@@ -2754,6 +2754,60 @@ const REQ_TYPES = {
     ],
     docs: ['Hospitality menu / offer', 'Hospitality Services Event Request Form (QF-CO-GS-HS-01)', 'Director approval', 'Hospitality confirmation'],
     form: 'hospitality',
+  },
+  // PUE Student Affairs & Community Engagement (SACE): Workflows 7–9 in the Workflow Book (drafts).
+  // Contact: studentenrichmenthub@qf.org.qa. PR's role is limited unless the Director names PR as lead.
+  fundraising: {
+    label: 'Fundraising (SACE approval)', icon: '🤲',
+    stages: [
+      ['charity', 'Charity confirmed on the RACA list', 'owner', 'Non-RACA or international cause: email SACE at least 6 months ahead.'],
+      ['form', 'Fundraising Approval Form filled', 'owner', 'Purpose, goals, beneficiaries, success criteria, how the charity collects. No cash handled by the school.'],
+      ['sign', 'Signed by the Principal and Director (+ financial information)', 'director', ''],
+      ['apply', 'Online application submitted with 3 uploads', 'owner', 'Agenda, signed form, signed financial information. Uploads cannot be changed after submitting.'],
+      ['sace', 'Approved by SACE (monthly review)', 'sace', 'Less than a month to go: email SACE for emergency approval.'],
+      ['promo', 'Publicity: parents, posters, social posts', 'me', ''],
+      ['close', 'Done: photos, thank-you and results', 'me', ''],
+    ],
+    docs: ['Fundraising Approval Form (signed)', 'Agenda', 'Activity financial information (signed by Director)', 'Online application confirmation', 'SACE approval'],
+    form: 'fundraising',
+  },
+  enrichment: {
+    label: 'Trip or enrichment activity (SACE)', icon: '🚌',
+    stages: [
+      ['form', 'Student Enrichment Activity Application form', 'owner', 'Deadlines: local trip 3 months, enrichment activity 2 months, conference 6 months, international trips by the last Thursday of May for next year. Emergency: 3 days.'],
+      ['extra', 'International only: risk assessment and trip financial documentation', 'owner', 'Both approved by the Director. Skip for local trips and activities.'],
+      ['sign', 'Signed: Principal (and Director for international trips, conferences, forums)', 'director', ''],
+      ['apply', 'Uploaded to the SACE approval application', 'owner', ''],
+      ['sace', 'Approved by SACE', 'sace', ''],
+      ['ready', 'Logistics: gate, visitors, coverage', 'me', ''],
+      ['close', 'Post-activity report', 'owner', ''],
+    ],
+    docs: ['Student Enrichment Activity Application form (signed)', 'Risk assessment (international)', 'Trip financial documentation (international)', 'SACE approval', 'Post-activity report'],
+    form: 'enrichment',
+  },
+  partnership: {
+    label: 'Partnership or sponsorship (PUE)', icon: '🤝',
+    stages: [
+      ['check', 'Checked the Active Partnerships sheet', 'me', 'No existing QF agreement with this organisation?'],
+      ['fit', 'Partner fitness assessment', 'owner', 'Reputation, relevance, benefits, cost/risk/manpower, roles. Sponsorship: strategy alignment. HR partners: the 9 questions.'],
+      ['dir', 'Approved by the Director', 'director', ''],
+      ['pue', 'Approved by the PUE Partnership team', 'pue', ''],
+      ['pack', 'Sponsorship request / agreement prepared', 'me', 'Gold under 3M (e.g. 500k), Silver half of Gold, Bronze under 200k. Over 3M: QF strategic sponsorship team.'],
+      ['signed', 'Agreement signed', 'pue', ''],
+      ['close', 'Partner visibility delivered and reported', 'me', ''],
+    ],
+    docs: ['Partner fitness assessment', 'Director approval', 'Request for sponsorship', 'Agreement'],
+  },
+  theatre: {
+    label: 'PUE Theatre booking', icon: '🎭',
+    stages: [
+      ['cal', 'Checked the theatre calendar for the date', 'me', '596 seats (retractable for open layouts), sound, lights, video, lectern, green room and changing rooms. Priority: performing arts and whole-school events that need this space.'],
+      ['form', 'Booking request form sent (PUE centres)', 'me', 'Form and calendar are linked on the SACE site › PUE theatre & booking.'],
+      ['ok', 'Booking confirmed by the Theatre Manager', 'other', ''],
+      ['tech', 'Technical needs and rehearsal agreed', 'me', 'Sound, lights, video, follow spots, seating layout, access.'],
+      ['close', 'Event done: hand-back', 'me', ''],
+    ],
+    docs: ['Booking request', 'Theatre confirmation', 'Run sheet / technical rider'],
   },
   approval: {
     label: 'Event approval (PUE / NCC)', icon: '✅',
@@ -2952,6 +3006,25 @@ const FORMS = {
     ['setup', 'Setup (tables, chairs, cocktail tables)', 'per', 'owner', 1], ['others', 'Others (special requests)', 'per', 'owner', 0],
     ['flowers', 'Flowers (No / Yes + colour and quantity)', 'per', 'owner', 0, ['No']],
     ['cuisine', 'Cuisine preference', 'per', 'owner', 1, ['International', 'Arabic', 'Indian', 'Western', 'Asian']],
+  ] },
+  fundraising: { name: 'SACE Fundraising Approval Form + online application', fields: [
+    ['event', 'Fundraising event name', 'per', 'owner', 1], ['center', 'Center name (school)', 'std', 'me', 1], ['lead', 'Staff lead (name, ERP title)', 'per', 'owner', 1],
+    ['leadContact', 'Staff lead mobile and email', 'per', 'owner', 1], ['principalEmail', 'Principal email', 'std', 'me', 1], ['directorEmail', 'Director email', 'std', 'me', 1],
+    ['grades', 'Activity open to grades', 'per', 'owner', 1, ['EEC', 'Primary', 'Secondary']],
+    ['nature', 'Nature of activity', 'per', 'owner', 1, ['Auction', 'Bake sale', 'Crowd funding (online)', 'Direct appeal for donations', 'Merchandise sales', 'Raffle', 'School event (non-uniform day, sports…)']],
+    ['dates', 'Start and end dates, time', 'per', 'owner', 1], ['days', 'Number of days', 'per', 'owner', 1],
+    ['purpose', 'Description (purpose) and goals', 'per', 'owner', 1], ['beneficiaries', 'Target beneficiaries (number, gender, age groups)', 'per', 'owner', 1],
+    ['success', 'Success criteria and expected outcomes', 'per', 'owner', 1],
+    ['donations', 'Types of donations', 'per', 'owner', 1, ['Online payments – direct to charity', 'Clothing', 'Educational materials', 'Electronics', 'Food – purchased', 'Medical supplies', 'Personal hygiene supplies', 'In kind']],
+    ['charity', 'Charity (RACA approved) receiving the donations', 'per', 'owner', 1],
+    ['collection', 'How the charity collects: boxes / card machines, how many, who manages, how funds reach beneficiaries', 'per', 'owner', 1],
+    ['assist', 'Help needed from the school administration', 'per', 'owner', 0], ['halal', 'All food and drink halal (confirm)', 'per', 'owner', 1, ['Yes']],
+  ] },
+  enrichment: { name: 'SACE Student Enrichment Activity Application form', fields: [
+    ['activity', 'Name of activity', 'per', 'owner', 1], ['type', 'Type of activity', 'per', 'owner', 1, ['Local field trip', 'International field trip', 'ASA with guest lead', 'Conference / forum']],
+    ['desc', 'Description and cost of activity', 'per', 'owner', 1], ['start', 'Start date', 'per', 'owner', 1], ['end', 'End date', 'per', 'owner', 1],
+    ['lead', 'Lead staff: name, title, department', 'per', 'owner', 1], ['leadContact', 'Lead staff email and mobile', 'per', 'owner', 1],
+    ['before', 'Run before? Previous lead and MM/YYYY (or “First time”)', 'per', 'owner', 1],
   ] },
 };
 db.prefs.formStd ||= {};
@@ -3288,6 +3361,10 @@ const HUBS = {
     ['#/newreq?type=approval', '✅', 'Event approval', 'PUE / NCC'],
     ['#/newreq?type=procurement', '🛒', 'Buy for an event', 'Printables, activations, media'],
     ['#/newreq?type=food', '🍽', 'Food & hospitality', 'Request form, caterer'],
+    ['#/newreq?type=fundraising', '🤲', 'Fundraising', 'SACE approval, RACA charity'],
+    ['#/newreq?type=enrichment', '🚌', 'Trip or visitor activity', 'SACE enrichment approval'],
+    ['#/newreq?type=partnership', '🤝', 'Partnership or sponsorship', 'Fitness check, sponsorship pack'],
+    ['#/newreq?type=theatre', '🎭', 'PUE Theatre booking', 'Calendar, booking form'],
     ['#/newreq?type=imprest', '💵', 'Cash imprest', 'Petty cash for the day'],
   ], links: ['Events calendar', 'Events folder (this year)', 'PUE events & NCC approval', 'Food services price lists'] },
   content: { title: 'Content & publications', parent: '#/', tiles: () => [
@@ -3939,6 +4016,7 @@ function reviewView(id) {
 }
 
 const VERSIONS = [
+  { v: '1.25', date: '2026-12-07', notes: ['PUE Student Affairs (SACE) requests: Fundraising (RACA charity, signed form, online application, monthly review), Trip or visitor activity (local 3 months, activity 2 months, conference 6 months, international by the last Thursday of May), Partnership or sponsorship (fitness check, Director and PUE approval, Gold/Silver/Bronze packs), and PUE Theatre booking. Fundraising and trips have their form checklists, so missing answers go to the staff lead in one email. Templates are in Drive › 03 Templates › SACE'] },
   { v: '1.24', date: '2026-12-07', notes: ['Food & hospitality now follows Workflow 5: ask QF Hospitality for the menu and latest form, details from the event owner (1–2 days), cost account from Finance, Director approval, signed form at least 5 working days before, Hospitality confirmation', 'Form checklist on a request: every box the form needs, what is already known, and who provides the rest. Standard answers (name, department, approver) are remembered. “Ask for the missing” puts them under To clarify, ready to email each person. Fill empty boxes from emails with ChatGPT (copy & paste). Forms without fillable boxes: add the boxes yourself'] },
   { v: '1.23', date: '2026-12-07', notes: ['Review rounds (Content & publications → ✅ Review rounds): the Yearbook 2025–26 proof is already mapped class by class (PS3 to Grade 5, Grades 6–7). Choose the proof PDF and each class pair gets its own pack (a “For review by” page + its class pages), split on this phone. The homeroom teachers come from your staff list with classes; untick who has left and add the other teacher of the level. Email (attach the pack), WhatsApp reminder, status per class, and one list of fixes for the designer', 'Purchases: Drive folders are now named TBZP_, TBZM_ or TBZA_ (both schools) + the title, in Procurement Requests 2026-2027; each PRF item has a Remarks / justification line, which ChatGPT can fill too'] },
   { v: '1.22', date: '2026-12-07', notes: ['Inbox: “look again (last 3 days)” under Check now re-reads recent Gmail, and Check now says how many emails it found'] },
@@ -4828,7 +4906,7 @@ function capKinds(text) {
   for (const k of ranked.length ? ['task', 'note'] : ['note', 'task']) if (!ranked.includes(k)) ranked.push(k);
   return ranked.concat(Object.keys(CAP).filter((k) => !ranked.includes(k)));
 }
-const capReqType = (s) => (/\b(imprest|petty cash)\b/i.test(s) ? 'imprest' : /\b(approval|approve|ncc|permit)\b/i.test(s) ? 'approval' : /\b(food|cater\w*|lunch|breakfast|coffee|snacks?|hospitality)\b/i.test(s) ? 'food' : /\b(design|artwork|logo|branding)\b/i.test(s) && !/\b(buy|order|purchas)/i.test(s) ? 'design' : /\b(buy|order|purchas\w*|quot\w*|prf|print\w*|banners?|roll-?ups?|backdrops?|merch\w*|giveaways?|suppliers?)\b/i.test(s) ? 'procurement' : 'general');
+const capReqType = (s) => (/\b(fundrais\w*|donations?|charity|bake sale|raffle)\b/i.test(s) ? 'fundraising' : /\b(field trip|trip|excursion|guest speaker|workshop by|enrichment)\b/i.test(s) ? 'enrichment' : /\b(sponsor\w*|partnership|partner with)\b/i.test(s) ? 'partnership' : /\b(imprest|petty cash)\b/i.test(s) ? 'imprest' : /\b(approval|approve|ncc|permit)\b/i.test(s) ? 'approval' : /\b(food|cater\w*|lunch|breakfast|coffee|snacks?|hospitality)\b/i.test(s) ? 'food' : /\b(design|artwork|logo|branding)\b/i.test(s) && !/\b(buy|order|purchas)/i.test(s) ? 'design' : /\b(buy|order|purchas\w*|quot\w*|prf|print\w*|banners?|roll-?ups?|backdrops?|merch\w*|giveaways?|suppliers?)\b/i.test(s) ? 'procurement' : 'general');
 const capOccType = (s) => (/married|wedding|engaged/i.test(s) ? 'wedding' : /baby|newborn|birth/i.test(s) ? 'newborn' : /condolence|passed away|died|funeral/i.test(s) ? 'condolence' : /sick|hospital|surgery|get well/i.test(s) ? 'getwell' : /graduat/i.test(s) ? 'graduation' : /promot/i.test(s) ? 'promotion' : /hajj|umrah/i.test(s) ? 'hajj' : /farewell|retir|leaving/i.test(s) ? 'farewell' : /joiner|joined|welcome/i.test(s) ? 'welcome' : 'other');
 const MONS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 function capDate(s) {
