@@ -369,6 +369,7 @@ const ROUTES = [
   [/^#\/sizes$/, sizesView],
   [/^#\/settings$/, settingsView],
   [/^#\/tasks$/, tasksView],
+  [/^#\/plan$/, dayPlanView],
   [/^#\/tasks\/done$/, doneTasksView],
   [/^#\/task\/(\w+)$/, taskView],
   [/^#\/engage$/, engageListView],
@@ -887,6 +888,7 @@ function tasksView() {
   for (const t of db.tasks.filter((x) => x.forOthers)) { const k = t.requestedBy || 'Someone'; (support[k] ||= { open: 0, done: 0 }); support[k][t.status === 'done' ? 'done' : 'open']++; }
   const doneToday = db.tasks.filter((t) => t.status === 'done' && t.doneAt && new Date(t.doneAt).toISOString().slice(0, 10) === today());
   const v = show('Tasks & notes', '#/track', `
+    ${(() => { const n = planToSort().length; return `<a class="btn${n ? ' primary' : ''}" href="#/plan" style="width:100%;display:block;text-align:center">☀️ Plan today${n ? ` · ${n} to sort` : ' · all sorted'}</a>`; })()}
     ${capBoxHtml()}
     <h3>Today · ${open.length} open${doneToday.length ? ` · ${doneToday.length} done today` : ''}</h3>
     <div class="seg" id="method"><button data-v="eisenhower">Eisenhower</button><button data-v="135">1-3-5</button><button data-v="due">By date</button></div>
@@ -898,6 +900,113 @@ function tasksView() {
   bindTaskRows(v);
   wireCapBox(v);
   $('#newTask', v).onclick = () => { const t = newTask(); db.tasks.push(t); save(); go('#/task/' + t.id); };
+}
+
+// ---------- Plan today: one card per open task, sorted on the Eisenhower matrix (v1.28) ----------
+// Swipe right = Do (today), left = Schedule (another day), up = Delegate (someone else does it), down = Skip (drop it).
+// A task moved to a later day a second time asks why: on me → it becomes a Do for today; on someone else → a chase message.
+const PLAN_SWIPES = { do: ['→', 'Do', 'Today'], schedule: ['←', 'Schedule', 'Not today'], delegate: ['↑', 'Delegate', 'Someone else'], skip: ['↓', 'Skip', 'Drop it'] };
+const SKIP_WHY = ['Not needed any more', 'Done by someone else', 'Not my role', 'Duplicate'];
+const planOpen = () => db.tasks.filter((t) => t.status !== 'done');
+const planToSort = () => planOpen().filter((t) => t.planDay !== today() && !(t.due && t.due > today() && t.planDay)).sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999') || (b.pushes?.length || 0) - (a.pushes?.length || 0));
+const nextWorkday = () => new Date(addWorkdays(Date.now(), 1)).toISOString().slice(0, 10);
+function planPeople() {
+  const out = new Map();
+  for (const [k, n] of ROLES) { const p = db.prefs.roles?.[k]; if (p?.name) out.set(p.name, { name: p.name, to: p.email || p.phone || '', role: n }); }
+  for (const l of db.lists || []) for (const p of l.people || []) if (p.email && out.size < 400) out.set(p.name, { name: p.name, to: p.email, role: p.position || '' });
+  return [...out.values()];
+}
+function planPushLine(t) {
+  const n = t.pushes?.length || 0; if (!n) return '';
+  const last = t.pushes[n - 1];
+  return `Moved ${n}× · last: ${last.on === 'me' ? 'on me' : last.on === 'other' ? 'waiting on ' + (last.who || 'someone') : 'no reason asked'}${last.why ? ' – ' + last.why : ''}`;
+}
+function dayPlanView() {
+  const queue = planToSort(), t = queue[0], doneToday = planOpen().filter((x) => x.planDay === today() && x.plan === 'do');
+  if (!t) {
+    const v = show('Plan today', '#/tasks', `<div class="card"><div class="label">All sorted for ${esc(fmtDay(Date.now()))}</div>
+      <div class="hint">${doneToday.length} to do today. Delegated and scheduled items come back on their date.</div></div>
+      <h3>Today</h3><div class="list">${doneToday.map(taskRow).join('') || '<div class="hint">Nothing marked Do.</div>'}</div>
+      <button class="btn" id="again" style="width:100%;margin-top:12px">Sort again from the start</button>`);
+    bindTaskRows(v);
+    $('#again', v).onclick = () => { planOpen().forEach((x) => { if (x.planDay === today()) x.planDay = ''; }); save(); route(); };
+    return;
+  }
+  const pl = planPushLine(t);
+  const v = show('Plan today', '#/tasks', `
+    <div class="hint">${queue.length} to sort · swipe or tap. → Do · ← Schedule · ↑ Delegate · ↓ Skip</div>
+    <div class="card" id="pcard" style="touch-action:none;user-select:none;min-height:180px;transition:transform .2s">
+      <div class="label">${t.due ? (t.due < today() ? `<span style="color:var(--red)">Was due ${esc(t.due)}</span>` : 'Due ' + esc(t.due)) : 'No date'}${t.delegatedTo ? ' · with ' + esc(t.delegatedTo) : ''}</div>
+      <div style="font-size:19px;font-weight:600;margin:6px 0">${esc(t.title || 'Untitled')}</div>
+      ${t.notes ? `<div class="hint" style="margin:0">${esc(t.notes.slice(0, 280))}</div>` : ''}
+      ${pl ? `<div class="hint" style="color:var(--orange);margin-top:8px"><b>${esc(pl)}</b></div>` : ''}
+    </div>
+    <div class="quads" id="pbtns" style="margin-top:10px">${Object.entries(PLAN_SWIPES).map(([k, [ar, n, s]]) => `<button class="btn${k === 'do' ? ' primary' : ''}" data-pa="${k}">${ar} ${n}<br><small>${s}</small></button>`).join('')}</div>
+    <div id="pask"></div>
+    <a class="btn ghost" href="#/task/${t.id}" style="width:100%;margin-top:8px">Open the task</a>`);
+  const ask = $('#pask', v);
+  const act = (k) => {
+    if (k === 'do') { Object.assign(t, { urgent: true, important: true, plan: 'do', planDay: today() }); if (!t.due || t.due < today()) t.due = today(); save(); return route(); }
+    if (k === 'skip') {
+      ask.innerHTML = `<div class="card"><div class="label">Why drop it?</div>${SKIP_WHY.map((w, i) => `<button class="btn" data-sk="${i}" style="width:100%;margin-top:6px">${esc(w)}</button>`).join('')}</div>`;
+      return $$('[data-sk]', ask).forEach((b) => (b.onclick = () => { Object.assign(t, { status: 'done', doneAt: Date.now(), skipped: SKIP_WHY[+b.dataset.sk], plan: 'skip', planDay: today() }); save(); route(); }));
+    }
+    if (k === 'delegate') {
+      const ppl = planPeople();
+      ask.innerHTML = `<div class="card"><div class="label">Who does it?</div>
+        <input type="text" id="dWho" list="dPpl" placeholder="Name"><datalist id="dPpl">${ppl.map((p) => `<option value="${esc(p.name)}">${esc(p.role)}</option>`).join('')}</datalist>
+        <input type="text" id="dTo" placeholder="Their email or phone" style="margin-top:6px">
+        <div class="label" style="margin-top:8px">Check back on</div><input type="date" id="dWhen" value="${nextWorkday()}">
+        <button class="btn primary" id="dGo" style="width:100%;margin-top:8px">Hand it over</button></div>`;
+      $('#dWho', ask).onchange = (e) => { const p = ppl.find((x) => x.name === e.target.value); if (p) $('#dTo', ask).value = p.to; };
+      return ($('#dGo', ask).onclick = () => {
+        const who = $('#dWho', ask).value.trim(), to = $('#dTo', ask).value.trim(); if (!who) return toast('Who does it?');
+        const body = `Dear ${who.split(' ')[0]},\n\nCould you please take care of the following: ${t.title}.${t.notes ? '\n\n' + t.notes : ''}${t.due ? `\n\nIt is needed by ${t.due}.` : ''}\n\nThank you,\n${db.prefs.myName || ''}`;
+        Object.assign(t, { delegatedTo: who, emailTo: to, urgent: true, important: false, due: $('#dWhen', ask).value || nextWorkday(), plan: 'delegate', planDay: today(), draftSubject: 'Request: ' + t.title, draftBody: body });
+        (t.log ||= []).push({ at: Date.now(), text: 'Delegated to ' + who }); save();
+        if (to) location.href = to.includes('@') ? mailHref(to, t.draftSubject, body) : waHref(to, body);
+        setTimeout(route, 300);
+      });
+    }
+    // schedule
+    const pushed = t.due && t.due <= today(), n = (t.pushes?.length || 0) + (pushed ? 1 : 0);
+    ask.innerHTML = `<div class="card"><div class="label">Which day?</div><input type="date" id="sWhen" value="${nextWorkday()}">
+      ${pushed && n >= 2 ? `<div class="label" style="margin-top:10px">This is move ${n}. What is holding it?</div>
+        <div class="seg" id="sOn"><button data-v="me">On me</button><button data-v="other">On someone else</button></div>
+        <input type="text" id="sWho" list="sPpl" placeholder="Who (if someone else)" style="margin-top:6px" hidden><datalist id="sPpl">${planPeople().map((p) => `<option value="${esc(p.name)}">`).join('')}</datalist>
+        <input type="text" id="sWhy" placeholder="Why (one line)" style="margin-top:6px">` : ''}
+      <button class="btn primary" id="sGo" style="width:100%;margin-top:8px">Schedule</button></div>`;
+    let on = '';
+    $$('#sOn button', ask).forEach((b) => (b.onclick = () => { on = b.dataset.v; $$('#sOn button', ask).forEach((x) => x.classList.toggle('on', x === b)); $('#sWho', ask).hidden = on !== 'other'; $('#sGo', ask).textContent = on === 'me' ? 'Then do it today' : on === 'other' ? 'Schedule and chase them' : 'Schedule'; }));
+    $('#sGo', ask).onclick = () => {
+      const when = $('#sWhen', ask).value || nextWorkday(), why = $('#sWhy', ask)?.value.trim() || '', who = $('#sWho', ask)?.value.trim() || '';
+      if (pushed && n >= 2 && !on) return toast('On you or on someone else?');
+      if (on === 'other' && !who) return toast('Who is it waiting on?');
+      if (pushed) (t.pushes ||= []).push({ at: Date.now(), from: t.due, to: on === 'me' ? today() : when, on: on || '', who, why });
+      if (on === 'me') { Object.assign(t, { urgent: true, important: true, plan: 'do', planDay: today(), due: today() }); save(); toast('It is on you: it is in today’s Do list'); return route(); }
+      Object.assign(t, { urgent: false, important: true, due: when, plan: 'schedule', planDay: today() });
+      if (on === 'other') {
+        const p = planPeople().find((x) => x.name === who), to = p?.to || '';
+        const body = `Dear ${who.split(' ')[0]},\n\nI am following up on: ${t.title}. Could you let me know where it stands and when I can expect it?${why ? '\n\n' + why : ''}\n\nThank you,\n${db.prefs.myName || ''}`;
+        Object.assign(t, { waitingOn: who, emailTo: to || t.emailTo, draftSubject: 'Follow-up: ' + t.title, draftBody: body });
+        (t.log ||= []).push({ at: Date.now(), text: `Chased ${who}` }); save();
+        location.href = (to || '').includes('@') || !to ? mailHref(to, 'Follow-up: ' + t.title, body) : waHref(to, body);
+        return setTimeout(route, 300);
+      }
+      save(); route();
+    };
+  };
+  $$('[data-pa]', v).forEach((b) => (b.onclick = () => act(b.dataset.pa)));
+  // swipe
+  const c = $('#pcard', v); let x0 = 0, y0 = 0, on = false;
+  c.addEventListener('pointerdown', (e) => { on = true; x0 = e.clientX; y0 = e.clientY; c.setPointerCapture(e.pointerId); c.style.transition = 'none'; });
+  c.addEventListener('pointermove', (e) => { if (on) c.style.transform = `translate(${e.clientX - x0}px,${e.clientY - y0}px) rotate(${(e.clientX - x0) / 25}deg)`; });
+  c.addEventListener('pointerup', (e) => {
+    if (!on) return; on = false; c.style.transition = ''; c.style.transform = '';
+    const dx = e.clientX - x0, dy = e.clientY - y0, ax = Math.abs(dx), ay = Math.abs(dy);
+    if (Math.max(ax, ay) < 70) return;
+    act(ax > ay ? (dx > 0 ? 'do' : 'schedule') : dy < 0 ? 'delegate' : 'skip');
+  });
 }
 
 function doneTasksView() {
@@ -941,6 +1050,8 @@ function taskView(id) {
       <textarea id="aiAns" rows="3" placeholder="Paste the draft answer here" hidden></textarea>
       <button class="btn" id="aiUse" hidden style="width:100%">Use this draft</button>
     </div>
+    ${t.pushes?.length ? `<h3>Moved ${t.pushes.length}×</h3><div class="list">${t.pushes.map((x) => `<div class="item"><div class="main"><div class="t">${esc(x.from || '')} → ${esc(x.to || '')}</div><div class="s">${x.on === 'me' ? 'On me' : x.on === 'other' ? 'Waiting on ' + esc(x.who) : 'First move'}${x.why ? ' · ' + esc(x.why) : ''}</div></div></div>`).join('')}</div>` : ''}
+    ${t.skipped ? `<div class="hint">Dropped: ${esc(t.skipped)}</div>` : ''}
     <label class="check" style="margin:16px"><input type="checkbox" id="done" ${t.status === 'done' ? 'checked' : ''}> Done</label>
     <button class="btn danger" id="del" style="width:100%">Delete task</button>`);
   const upd = () => {
@@ -4250,6 +4361,7 @@ function reviewView(id) {
 }
 
 const VERSIONS = [
+  { v: '1.28', date: '2026-12-07', notes: ['Plan today (Tasks → ☀️ Plan today): one card per open task. Swipe right = Do today, left = Schedule another day, up = Delegate (pick the person, the hand-over message is drafted), down = Skip (one tap for why)', 'A task moved to a later day for the second time asks what is holding it: on me → it goes into today’s Do list; on someone else → a follow-up message to them is drafted and logged', 'Each task keeps its moves and reasons, shown on the task and on its card'] },
   { v: '1.27', date: '2026-12-07', notes: ['Same on all your devices: the home-screen app, Safari and your laptop now share one copy of your work, kept in your Drive next to the Master Register. Each device loads it when it opens and saves your changes a few seconds later; if two devices changed things at once, they are merged', 'On a new device, paste the feed link once in My work → Drive card', 'Stays on each device only: the AI key, photos in the sorter, parent emails from photo rosters, signatures and fonts', 'Needs the people feed v11 (setup doc)'] },
   { v: '1.26', date: '2026-12-07', notes: ['Master Register: one Google Sheet in Drive (Claude work folder) now holds activities, requests, their files, open points, tasks and approvals. My work → Sync now brings in what is already in Drive (National Day 2026 is there: 5 requests with their PRF, SOW and form) and sends your changes back; after that it syncs quietly as you move around the app', 'Each request shows its files in Drive (folder, PRF, SOW, form, plans), whoever made them', 'Make PRF / SOW: asking again gives back the same file instead of a second copy', 'Needs the people feed v10 (setup doc). If the feed isn’t linked on this phone yet, paste its link (…/exec?key=…) right in the Master Register card'] },
   { v: '1.25', date: '2026-12-07', notes: ['PUE Student Affairs (SACE) requests: Fundraising (RACA charity, signed form, online application, monthly review), Trip or visitor activity (local 3 months, activity 2 months, conference 6 months, international by the last Thursday of May), Partnership or sponsorship (fitness check, Director and PUE approval, Gold/Silver/Bronze packs), and PUE Theatre booking. Fundraising and trips have their form checklists, so missing answers go to the staff lead in one email. Templates are in Drive › 03 Templates › SACE'] },
