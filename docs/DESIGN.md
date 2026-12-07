@@ -342,3 +342,16 @@ The existing designs (Kafu, Quran, Math Day, Appreciation, QF generic) are kept 
   - Story and carousel screens load `mediaRef` from IndexedDB when opened.
   - "Save the picks to Photos" shares the originals.
 - **Bringing media in:** WhatsApp → Media → Select → Share → Save, then pick them in the app. On a laptop, drag and drop.
+
+## v1.19: WhatsApp shortcut, groups and Drive folders
+
+- **Groups.** The batch source can be "Athar (Primary teachers)" or "Inspired (Middle teachers)". Choosing one sets the batch's school to Primary or Middle.
+- **Teacher's message.** "📋 Paste the teacher's message" puts the clipboard into the batch note in one tap. The note feeds the captions.
+- **Getting photos in from WhatsApp.** An iPhone web app cannot appear in the share sheet. The sorter screen therefore has set-up steps for an iOS shortcut, "Send to TBZ PR". It asks Athar or Inspired, saves the media to the album "PR Inbox – Athar" or "PR Inbox – Inspired", and shows a notification. The user then adds that album in the sorter. Media stay on the phone.
+- **Drive upload (only when asked).** Each batch has a "Save to Google Drive" card.
+  - The folder name is `YYYY.MM.DD_TBZP|TBZM|TBZ_<event or batch name>` (`driveName`). The date is the event date, otherwise the batch date. The name can be edited.
+  - Scope is all items or only the picks. Files are named `<folder>_NNN.<ext>`.
+  - Uploads are sequential, through feed v7 (`mediaFolder`, then `upload`), with base64 bodies. Files over 35 MB are skipped.
+  - An item that is already uploaded (`i.up`) is not sent again. The script also skips a file name that already exists in the folder.
+  - The parent folder comes from Settings → "Drive folders for photos": one each for Primary and Middle. Without it, the script uses its `MEDIA_ROOT` property, or creates "TBZ PR – Event photos".
+- **No automatic posting.** Posting to Instagram stays manual, by decision.

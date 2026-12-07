@@ -716,6 +716,9 @@ function settingsView() {
     <h3>ChatGPT</h3>
     <div class="hint">Without a key, “✨” buttons open ChatGPT with the prompt and you tap “Paste the answer” when you come back. With an OpenAI API key (from platform.openai.com, paid by use, usually cents a day), the text comes straight back into the app, no copy and paste. The key stays on this device only.</div>
     <div class="pair"><input type="password" id="aiKey" placeholder="OpenAI API key (optional)" value="${esc(db.prefs.aiKey || '')}" autocomplete="off"><input type="text" id="aiModel" placeholder="Model" value="${esc(db.prefs.aiModel || 'gpt-4o-mini')}"></div>
+    <h3>Drive folders for photos</h3>
+    <div class="hint">Where photo batches are uploaded. Each batch gets its own folder inside, named like 2026.11.07_TBZP_Event name. Empty: a folder “TBZ PR – Event photos” is made in your Drive.</div>
+    <div class="pair"><input type="url" id="mpP" placeholder="Primary photos folder (Drive link)" value="${esc(db.prefs.mediaParent?.Primary || '')}"><input type="url" id="mpM" placeholder="Middle photos folder (Drive link)" value="${esc(db.prefs.mediaParent?.Middle || '')}"></div>
     <h3>Move to another device</h3>
     <div class="hint">Your work is kept in this browser only. To continue on your laptop (or a new phone): save everything to a file here, put it in your Drive, then on the other device open the portal and load that file. It replaces what is there, so always continue on the device you loaded last.</div>
     <div class="row"><button class="btn primary" id="hoSave">Save everything to a file</button><label class="btn">Load from a file<input type="file" id="hoLoad" accept=".json,application/json" hidden></label></div>
@@ -746,6 +749,7 @@ function settingsView() {
     toast(e.target.checked ? 'Linked lists are no longer stored on this phone' : 'A copy will be kept for offline use');
     if (!e.target.checked) await syncAll(true);
   };
+  [['#mpP', 'Primary'], ['#mpM', 'Middle']].forEach(([sel, k]) => ($(sel, v).onchange = (e) => { db.prefs.mediaParent ||= {}; db.prefs.mediaParent[k] = e.target.value.trim(); save(); toast('Saved'); }));
   $('#aiKey', v).onchange = (e) => { db.prefs.aiKey = e.target.value.trim(); save(); toast(db.prefs.aiKey ? 'Key saved on this device' : 'Key removed'); };
   $('#aiModel', v).onchange = (e) => { db.prefs.aiModel = e.target.value.trim() || 'gpt-4o-mini'; save(); };
   $('#hoSave', v).onclick = () => { db.prefs.handoverAt = Date.now(); save(); shareFiles([new File([JSON.stringify(handoverData())], `TBZ PR handover ${today()}.json`, { type: 'application/json' })]); };
@@ -2243,9 +2247,9 @@ async function feedGet(params) {
   return j;
 }
 // POST as text/plain: Google scripts accept it without a CORS preflight.
-async function feedPost(body) {
+async function feedPost(body, ms = SYNC_TIMEOUT * 3) {
   const u = feedBase(); if (!u) throw new Error('Link the people feed first (People lists)');
-  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), SYNC_TIMEOUT * 3);
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), ms);
   try {
     const r = await fetch(u.href, { method: 'POST', body: JSON.stringify({ key: u.searchParams.get('key'), ...body }), headers: { 'Content-Type': 'text/plain;charset=utf-8' }, signal: ctl.signal });
     const j = JSON.parse(await r.text());
@@ -3623,6 +3627,7 @@ function importRequests(o) {
 
 // ---------- version history: one line per update, newest first. Add an entry with every release. ----------
 const VERSIONS = [
+  { v: '1.19', date: '2026-12-07', notes: ['Forward from WhatsApp: a “Send to TBZ PR” shortcut in the Share menu saves the photos to the PR Inbox – Athar or – Inspired album (set-up steps in the Photo sorter)', 'Batches know Athar (Primary) and Inspired (Middle); paste the teacher’s message in one tap', 'Upload a batch to Drive in a folder named like 2026.11.07_TBZP_Event name, all or only the picks (feed v7); set your Primary and Middle photo folders in Settings'] },
   { v: '1.18', date: '2026-12-07', notes: ['Photo sorter (Content & publications, and “Photos received” in each event): add the photos and videos you received on WhatsApp, from parents or Instagram; they are grouped by how they look, duplicates hidden, the sharpest of each group starred. All on this phone: nothing is uploaded', 'Pick for a carousel (up to 20), stories, posts or reels by tapping, or ✨ Auto-pick; then Make: the pieces appear in the event with the photos already in, and the WhatsApp message ready for ✨ to write the text', 'Save the picks to Photos in one go'] },
   { v: '1.17', date: '2026-12-07', notes: ['Stories by voice: in an event, “Describe it → stories”: say what happens (or happened), pick how many (1, 3, 5, 8, 10, 15) and, if you like, one part to focus on; the stories come back with Arabic and English text, caption and what to film', 'In each story: “Say what happened” at the top writes the text for that story; in a carousel, “Say what it is about” writes all the slides (3, 5, 7 or 10)', 'Without an event: Social posts → “Describe it → several pieces”', '🎤 Speak English / تحدّث بالعربية buttons where the phone allows it (the keyboard microphone always works)', 'One tap “Paste the answer” after ChatGPT, no long-press; or add an OpenAI key in Settings and the text comes straight back'] },
   { v: '1.16', date: '2026-12-06', notes: ['Laptop: a wider layout with three columns on big screens', 'Move to another device (Settings): save everything to a file, load it on your laptop or another phone and carry on'] },
@@ -4908,7 +4913,7 @@ function applyCarousel(st, o) {
 // You then nominate pictures for a carousel (up to 20), stories, posts and reels, and make them.
 db.batches ||= [];
 const PICKS = { carousel: ['🖼', 'Carousel', 'C', 20], story: ['⬚', 'Stories', 'S', 0], post: ['▢', 'Posts', 'P', 0], reel: ['▶︎', 'Reels', 'R', 0], skip: ['✕', 'Skip', '✕', 0] };
-const SOURCES_M = ['Primary teachers WhatsApp', 'Middle teachers WhatsApp', 'Parents', 'Instagram', 'Staff (other)', 'Other'];
+const SOURCES_M = ['Athar (Primary teachers)', 'Inspired (Middle teachers)', 'Parents', 'Instagram', 'Staff (other)', 'Other'];
 const GROUP_T = { tight: 0.22, normal: 0.3, loose: 0.4 };
 const newBatch = (o = {}) => ({ id: uid('mb'), name: '', eventId: '', school: '', source: SOURCES_M[0], note: '', items: [], tight: 'normal', created: Date.now(), ...o });
 const isVideoFile = (f) => (f.type || '').startsWith('video/') || /\.(mov|mp4|m4v|3gp)$/i.test(f.name || '');
@@ -5012,9 +5017,20 @@ function sorterView() {
     <button class="btn primary big" id="nb">+ New batch</button>
     <div class="list">${xs.map((b) => { const ev = b.eventId && getEvent(b.eventId); return `<a class="item" href="#/sort/${b.id}"><span style="font-size:22px">📸</span><div class="main"><div class="t">${esc(b.name || (ev ? t2(ev) : 'Untitled batch'))}</div><div class="s">${b.items.length} items · ${esc(b.source)}${b.school ? ' · ' + esc(b.school) : ''} · ${Object.keys(PICKS).filter((k) => k !== 'skip').map((k) => pickCount(b, k) ? pickCount(b, k) + ' ' + PICKS[k][1].toLowerCase() : '').filter(Boolean).join(', ') || 'nothing picked'}</div></div><span class="chev">›</span></a>`; }).join('') || '<div class="hint">No batches yet.</div>'}</div>
     <h3>How to bring photos in</h3>
-    <div class="hint"><b>iPhone, from WhatsApp:</b> open the group → tap its name → Media → Select → tap the photos and videos → Share → <b>Save</b> (they go to Photos). Then here: New batch → Add photos &amp; videos → pick them (drag across to pick many).<br>
+    <div class="hint"><b>iPhone, from WhatsApp (Athar, Inspired):</b> select the photos and videos → Share → <b>Send to TBZ PR</b> (the shortcut, set up once below) → choose Athar or Inspired. They land in the album <b>PR Inbox – Athar</b> or <b>PR Inbox – Inspired</b>. Then here: New batch → Add photos &amp; videos → Albums → that album → Select → drag across to pick them all.<br>
+    <b>The teacher’s message:</b> long-press it → Copy, then in the batch tap “Paste the message I copied”.<br>
     <b>Laptop:</b> in WhatsApp Desktop or Web select the media → Download, then drag the files onto the batch.<br>
     <b>Instagram:</b> save the photo or video to Photos first, then add it the same way.</div>
+    <details class="more"><summary>Set up the WhatsApp shortcut (once)</summary><div class="in hint" style="margin:0">
+      <b>1.</b> In Photos: Albums → + → New Album → <b>PR Inbox – Athar</b>. Again for <b>PR Inbox – Inspired</b>.<br>
+      <b>2.</b> Open the Shortcuts app → + (new shortcut) → name it <b>Send to TBZ PR</b>.<br>
+      <b>3.</b> Tap ⓘ (or the name at the top) → turn on <b>Show in Share Sheet</b>. Where it says “Receive … from Share Sheet”, keep only <b>Images</b> and <b>Media</b>.<br>
+      <b>4.</b> Add action <b>Choose from Menu</b>. Prompt: “Which group?”. Items: <b>Athar</b> and <b>Inspired</b>.<br>
+      <b>5.</b> Under Athar add <b>Save to Photo Album</b>: Shortcut Input → album PR Inbox – Athar. Under Inspired the same, album PR Inbox – Inspired.<br>
+      <b>6.</b> After “End Menu” add <b>Show Notification</b>: “Saved. Open TBZ PR to sort.” Tap Done.<br>
+      <b>Test:</b> in WhatsApp select two photos → Share → scroll the apps row → More → add Send to TBZ PR to favourites. Next time it is one tap.<br>
+      <b>Optional, to empty the album later:</b> new shortcut <b>Clear PR Inbox</b>: Find Photos where Album is PR Inbox – Athar → Delete Photos (it asks before deleting). Deleting from an album you made removes the photos from the phone, so only do it once they are sorted or in Drive.
+    </div></details>
     <div class="hint" id="quota"></div>`);
   $('#nb', v).onclick = () => { const qs = new URLSearchParams(location.hash.split('?')[1] || ''); const b = newBatch({ eventId: qs.get('event') || '' }); db.batches.push(b); save(); go('#/sort/' + b.id); };
   navigator.storage?.estimate?.().then((e) => { if (e?.usage) $('#quota', v).textContent = `Using ${(e.usage / 1048576).toFixed(0)} MB on this device${e.quota ? ' of about ' + (e.quota / 1073741824).toFixed(1) + ' GB available' : ''}. Delete a batch when its posts are done to free space.`; });
@@ -5029,13 +5045,21 @@ function sortView(id) {
       <div class="pair" style="margin-top:8px"><select data-k="eventId"><option value="">No event</option>${evs.map((e) => `<option value="${e.id}">${esc(t2(e))} · ${esc(e.date)}</option>`).join('')}${B.eventId && !evs.some((e) => e.id === B.eventId) && getEvent(B.eventId) ? `<option value="${B.eventId}">${esc(t2(getEvent(B.eventId)))}</option>` : ''}</select>
       <select data-k="source">${SOURCES_M.map((s) => `<option>${s}</option>`).join('')}</select></div>
       <select data-k="school" style="margin-top:8px"><option value="">School: both / not set</option><option>Primary</option><option>Middle</option></select>
-      <textarea data-k="note" rows="2" style="margin-top:8px" placeholder="What they wrote (paste the WhatsApp message): used later to write the captions"></textarea></div>
+      <textarea data-k="note" rows="2" style="margin-top:8px" placeholder="What they wrote (the WhatsApp message): used later to write the captions"></textarea>
+      <button class="btn" id="pasteNote" style="width:100%;margin-top:6px">📋 Paste the message I copied</button></div>
     <div class="dropzone" id="drop"><label class="btn primary big" style="margin:0">+ Add photos &amp; videos<input type="file" id="add" accept="image/*,video/*" multiple hidden></label><div class="hint" style="margin:6px 0 0">Or drop files here on a laptop. Read on this device only.</div></div>
     <div id="prog" hidden><div class="bar-p"><div></div></div><div class="hint center" id="progT"></div></div>
     <div id="body"></div>
+    <h3>Google Drive</h3><div class="card" id="drv"></div>
     <button class="btn danger" id="delB" style="width:100%;margin-top:18px">Delete this batch (frees space)</button>`);
+  const drv = () => driveCard(B, $('#drv', v));
   $('#delB', v).onclick = async () => { if (!confirm('Delete these photos and videos from this device? Stories already made from them lose their picture.')) return; await deleteBatch(B); go('#/sorter'); };
-  bind($('.field', v), B, (k) => { if (k === 'name') $('#barTitle').textContent = B.name || 'Photo batch'; });
+  bind($('.field', v), B, (k) => {
+    if (k === 'name') $('#barTitle').textContent = B.name || 'Photo batch';
+    if (k === 'source' && /Athar|Inspired/.test(B.source)) { B.school = /Athar/.test(B.source) ? 'Primary' : 'Middle'; $('[data-k=school]', v).value = B.school; save(); drv(); }
+    if (['school', 'eventId', 'name'].includes(k)) drv();
+  });
+  $('#pasteNote', v).onclick = async () => { let t = ''; try { t = await navigator.clipboard.readText(); } catch { /* not allowed */ } if (!t) { $('[data-k=note]', v).focus(); return toast('Long-press the box and tap Paste', 3000); } B.note = (B.note ? B.note + '\n' : '') + t.trim(); $('[data-k=note]', v).value = B.note; save(); toast('Message added'); };
   const counts = () => Object.entries(PICKS).filter(([k]) => k !== 'skip').map(([k, p]) => `<span class="cons ${k === 'carousel' && pickCount(B, k) > 20 ? 'bad' : pickCount(B, k) ? 'ok' : ''}">${p[0]} ${p[1]} ${pickCount(B, k)}${p[3] ? '/' + p[3] : ''}</span>`).join(' ');
   const render = async () => {
     const items = B.items.filter((i) => (!hideDup || !i.dup) && (!only || (only === 'none' ? !i.pick : i.pick === only)));
@@ -5090,7 +5114,48 @@ function sortView(id) {
   dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('over'); });
   dz.addEventListener('dragleave', () => dz.classList.remove('over'));
   dz.addEventListener('drop', (e) => { e.preventDefault(); dz.classList.remove('over'); addFiles(e.dataTransfer.files); });
-  render();
+  render(); drv();
+}
+
+// ---------- upload a batch to Drive (feed v7), in a folder named like 2026.11.07_TBZP_Event name ----------
+db.prefs.mediaParent ||= {};
+function driveName(B) {
+  const ev = B.eventId && getEvent(B.eventId), d = (ev?.date || new Date(B.created).toISOString().slice(0, 10)).replace(/-/g, '.');
+  return `${d}_${schoolCode(B.school || (ev && evOwner(ev) === 'middle' ? 'Middle' : ev && evOwner(ev) === 'primary' ? 'Primary' : ''))}_${(ev ? t2(ev) : B.name || 'Photos').replace(/[\/:*?"<>|]/g, '-').trim()}`;
+}
+const blobB64 = (b) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = () => rej(r.error); r.readAsDataURL(b); });
+const extOf = (b, i) => ((b.name || i.name || '').match(/\.(\w{2,4})$/)?.[1] || (/png/.test(b.type) ? 'png' : /quicktime/.test(b.type) ? 'mov' : /video/.test(b.type) ? 'mp4' : /heic/.test(b.type) ? 'heic' : 'jpg')).toLowerCase();
+function driveCard(B, box) {
+  if (!box) return;
+  const all = B.items.filter((i) => !i.dup), picks = all.filter((i) => i.pick && i.pick !== 'skip'), up = all.filter((i) => i.up).length;
+  B.driveScope ||= 'all';
+  box.innerHTML = !feedBase() ? '<div class="hint" style="margin:0">Link the people feed (Settings → People lists) to upload batches to Drive.</div>' : `
+    ${B.drive ? `<div class="label"><a href="${esc(B.drive.url)}" target="_blank">📁 ${esc(B.drive.name)}</a></div><div class="hint" style="margin:2px 0 8px">${up} of ${all.length} uploaded</div>` : ''}
+    <div class="label">Folder name</div><input type="text" id="dName" value="${esc(B.drive?.name || driveName(B))}">
+    <div class="seg" id="dScope" style="margin-top:8px"><button data-v="all">All ${all.length}</button><button data-v="picks">Picks only ${picks.length}</button></div>
+    <button class="btn primary" id="dGo" style="width:100%;margin-top:8px">${B.drive ? 'Upload the rest' : 'Upload to Drive'}</button>
+    <div class="hint" style="margin:6px 0 0">Goes into ${db.prefs.mediaParent[B.school] ? 'your ' + esc(B.school) + ' photos folder' : '“TBZ PR – Event photos” in your Drive'} (Settings → Drive folders for photos). Files over 35 MB (long videos) are listed for you to add by hand.</div>`;
+  $$('#dScope button', box).forEach((b) => { b.classList.toggle('on', b.dataset.v === B.driveScope); b.onclick = () => { B.driveScope = b.dataset.v; save(); driveCard(B, box); }; });
+  $('#dGo', box)?.addEventListener('click', async () => {
+    const btn = $('#dGo', box), name = $('#dName', box).value.trim() || driveName(B);
+    const xs = (B.driveScope === 'picks' ? picks : all).filter((i) => !i.up);
+    if (!xs.length) return toast('Nothing left to upload');
+    btn.disabled = true; const big = []; let n = 0, failed = 0;
+    try {
+      if (!B.drive || B.drive.name !== name) { btn.textContent = 'Making the folder…'; B.drive = await feedPost({ action: 'mediaFolder', name, parent: db.prefs.mediaParent[B.school] || '' }); save(); }
+      const order = B.items.filter((i) => !i.dup); let k = 0;
+      for (const i of xs) {
+        n++; btn.textContent = `Uploading ${n} of ${xs.length}…`;
+        const bl = await mediaGet('or_' + i.id); if (!bl) { failed++; continue; }
+        if (bl.size > 35 * 1048576) { big.push(i.name || i.id); continue; }
+        k = order.indexOf(i) + 1;
+        try { const j = await feedPost({ action: 'upload', folder: B.drive.id, name: `${B.drive.name}_${String(k).padStart(3, '0')}.${extOf(bl, i)}`, mime: bl.type || 'application/octet-stream', data: await blobB64(bl) }, 180000); i.up = j.id; save(); }
+        catch (e) { if (/Unknown action/.test(e.message)) throw e; failed++; }
+      }
+      toast(`${n - failed - big.length} uploaded${failed ? `, ${failed} failed (tap again to retry)` : ''}${big.length ? `. Too big, add by hand: ${big.join(', ')}` : ''}`, 6000);
+    } catch (e) { toast(/Unknown action/.test(e.message) ? 'Update your Google script to v7 first (see the setup doc).' : 'Upload stopped: ' + whyFailed(e), 6000); }
+    driveCard(B, box);
+  });
 }
 
 // Turn the picks into pieces in the event (or under Social posts when there is no event).
