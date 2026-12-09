@@ -6611,7 +6611,10 @@ async function pullInbox(force = false) {
     try {
       const j = await feedPost({ action: 'inbox', since: db.prefs.mailSince || Date.now() - 3 * 864e5 }, 90000);
       const have = new Set(db.mail.map((m) => m.id)); let n = 0;
-      for (const it of j.items || []) if (!have.has(it.id)) { db.mail.push({ ...it, st: 'new', got: Date.now() }); n++; }
+      for (const it of j.items || []) {
+        if (!have.has(it.id)) { db.mail.push({ ...it, st: 'new', got: Date.now() }); n++; continue; }
+        const old = db.mail.find((m) => m.id === it.id); if (it.text && !old.text) Object.assign(old, { text: it.text, link: it.link || old.link }); // fills in whole messages after the v12 update
+      }
       db.mail.sort((a, b) => b.at - a.at);
       if (db.mail.length > 800) db.mail = db.mail.filter((m, i) => i < 800 || m.st === 'new' || m.st === 'later');
       db.prefs.mailSince = (j.now || Date.now()) - 2 * 60000; db.prefs.mailAt = Date.now(); db.prefs.mailSeen = (j.items || []).length; delete db.prefs.mailErr; save();
