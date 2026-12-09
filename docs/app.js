@@ -352,6 +352,10 @@ $('#homeBtn').addEventListener('click', () => go('#/'));
 
 const ROUTES = [
   [/^#\/?$/, homeView],
+  [/^#\/decide(?:\?.*)?$/, decideView],
+  [/^#\/rt\/([\w-]+)$/, rtView],
+  [/^#\/draft\/([\w-]+)$/, draftView],
+  [/^#\/playbooks$/, playbooksView],
   [/^#\/social$/, socialView],
   [/^#\/events$/, eventsView],
   [/^#\/event\/(\w+)$/, eventView],
@@ -437,6 +441,7 @@ function homeView() {
   const v = show('TBZ PR Portal', null, `
     <div class="hero"><img src="icons/icon-192.png" alt="" style="border-radius:12px"><div><h1>PR Portal</h1><div class="hint">Tariq Bin Ziad School</div></div>${verBadge()}</div>
     ${whatsNew()}
+    ${decideHtml()}
     ${capBoxHtml()}
     ${todayHtml()}
     ${offlineNote()}
@@ -2478,8 +2483,17 @@ async function regSync({ quiet = true } = {}) {
     }
     for (const id of acts) { const e = getEvent(id); if (e) rows.Activities.push({ id: evRegId(e), name: e.titleEN || e.titleAR || '', school: SCHOOL_CODE[e.school] || '', dates: e.date || '', owner: 'PR', status: 'Active' }); }
     for (const t of T.Tasks || []) { const mine = db.tasks.find((x) => x.id === t.id); if (mine && mine.status === 'done' && t.status !== 'done') rows.Tasks.push({ id: t.id, status: 'done' }); }
+    // v2.0: your decisions from Decide (task status and review, reply sent / change / not needed, playbook feedback).
+    const pend = JSON.parse(JSON.stringify(db.reg.pend)), v12 = !!T.Drafts;
+    for (const [id, p] of Object.entries(pend.Tasks)) { const i = rows.Tasks.findIndex((x) => x.id === id); i >= 0 ? Object.assign(rows.Tasks[i], p) : rows.Tasks.push({ id, ...p }); }
+    if (v12) { rows.Drafts = Object.entries(pend.Drafts).map(([id, p]) => ({ id, ...p })); rows.Playbooks = Object.entries(pend.Playbooks).map(([id, p]) => ({ id, ...p })); }
     Object.keys(rows).forEach((k) => { if (!rows[k].length) delete rows[k]; });
     if (Object.keys(rows).length) await feedPost({ action: 'regSave', who: 'App', rows });
+    // Sent: the register now holds them. Keep them on top of the fresh copy until the next read confirms.
+    const sentNow = { Tasks: pend.Tasks, Drafts: v12 ? pend.Drafts : {}, Playbooks: v12 ? pend.Playbooks : {} };
+    db.reg.board = { tasks: (T.Tasks || []).map((t) => ({ ...t, ...(sentNow.Tasks[t.id] || {}) })), drafts: (T.Drafts || []).map((d) => ({ ...d, ...(sentNow.Drafts[d.id] || {}) })), playbooks: T.Playbooks || [], v12 };
+    // Clear what was sent, but keep any tap made while this sync was running.
+    for (const tab of Object.keys(sentNow)) for (const [id, p] of Object.entries(sentNow[tab])) if (JSON.stringify(db.reg.pend[tab][id]) === JSON.stringify(p)) delete db.reg.pend[tab][id];
     Object.assign(db.reg, { at: Date.now(), url: j.url || db.reg.url, err: '' }); save();
     return { added: log, sent: Object.values(rows).reduce((s, x) => s + x.length, 0) };
   })();
@@ -2493,6 +2507,176 @@ function regSoon() {
   if (!db.reg.url || !feedBase() || !navigator.onLine) return;
   clearTimeout(regTimer);
   regTimer = setTimeout(() => { if (Date.now() - (db.reg.at || 0) > 60000) regSync(); }, 4000);
+}
+// ================= v2.0: Decide =================
+// The phone is where you decide; Claude does the rest. The Master Register (Drive) holds three things for this:
+//   Tasks      – scored by Claude's scans: why it matters, what breaks if not done, who, best time, channel.
+//   Drafts     – replies and messages Claude has written for you, ready to copy into Outlook or Gmail.
+//   Playbooks  – how each kind of request is answered (e.g. a filming request); your corrections make them better.
+// Your taps are saved here first and sent to the register on the next sync, so it works offline too.
+db.reg.board ||= { tasks: [], drafts: [], playbooks: [] };
+db.reg.pend ||= { Tasks: {}, Drafts: {}, Playbooks: {} };
+const DK = {
+  status: { open: 'To decide', doing: 'You’re on it', claude: 'With Claude', waiting: 'Waiting on others', redirect: 'Redirected', done: 'Done', dropped: 'Dropped' },
+  mode: { Do: '✋', Schedule: '🗓', Enable: '🤝', Redirect: '↪︎', Drop: '🗑', 'Automated (scans)': '🤖', Done: '✓' },
+};
+const dkNum = (x) => Number(String(x ?? '').replace(/[^\d.]/g, '')) || 0;
+// The register rows with your not-yet-synced taps applied on top.
+function dkTasks() {
+  const p = db.reg.pend.Tasks;
+  return (db.reg.board.tasks || []).map((t) => ({ ...t, ...(p[t.id] || {}) })).map((t) => ({ ...t, status: String(t.status || 'open').trim().toLowerCase() }));
+}
+function dkDrafts() {
+  const p = db.reg.pend.Drafts;
+  return (db.reg.board.drafts || []).map((d) => ({ ...d, ...(p[d.id] || {}) })).map((d) => ({ ...d, status: String(d.status || 'ready').trim().toLowerCase(), kind: String(d.kind || '').trim().toLowerCase() }));
+}
+const dkOpen = (t) => !['done', 'dropped', 'redirect'].includes(t.status) && t.mode !== 'Done' && t.mode !== 'Automated (scans)';
+const dkToDecide = () => dkTasks().filter((t) => dkOpen(t) && !['waiting', 'claude', 'doing'].includes(t.status)).sort((a, b) => dkNum(b.score) - dkNum(a.score));
+const dkReady = () => dkDrafts().filter((d) => d.kind !== 'brief' && ['ready', 'redo'].includes(d.status || 'ready'));
+const dkBrief = () => dkDrafts().filter((d) => d.kind === 'brief').sort((a, b) => String(b.updated).localeCompare(String(a.updated)))[0];
+// Save a decision: shown at once on the phone, sent to the register on the next sync.
+function dkSet(tab, id, patch) {
+  db.reg.pend[tab][id] = { ...(db.reg.pend[tab][id] || {}), ...patch };
+  save(); clearTimeout(dkSet._t); dkSet._t = setTimeout(() => regSync(), 1500);
+}
+const dkPri = (t) => { const s = dkNum(t.score); return s >= 75 ? 'p1' : s >= 50 ? 'p2' : s >= 25 ? 'p3' : 'p4'; };
+const DK_PRI = { p1: ['P1', 'var(--red)'], p2: ['P2', 'var(--orange)'], p3: ['P3', 'var(--tint)'], p4: ['P4', 'var(--text2)'] };
+const dkBadge = (t) => { const [l, c] = DK_PRI[dkPri(t)]; return `<span class="badge" style="color:#fff;background:${c}">${l}</span>`; };
+const dkTaskRow = (t) => `<a class="item" href="#/rt/${esc(t.id)}">${dkBadge(t)}<div class="main"><div class="t">${esc(dkShort(t.what))}</div><div class="s">${esc(t.reason || t.why || '')}${t.whom ? ' · ' + esc(t.whom) : ''}</div></div><span class="chev">›</span></a>`;
+const dkDraftRow = (d) => `<a class="item" href="#/draft/${esc(d.id)}"><span style="font-size:22px">${d.status === 'redo' ? '⏳' : '✉️'}</span><div class="main"><div class="t">${esc(d.subject || 'Message')}</div><div class="s">${d.status === 'redo' ? 'Claude is redrafting' : 'To ' + esc(dkWho(d.to))}${d.playbook ? ' · ' + esc(d.playbook) : ''}</div></div><span class="chev">›</span></a>`;
+const dkShort = (s) => String(s || '').replace(/^\[[^\]]+\]\s*/, '').replace(/ — next:.*$/, '');
+const dkWho = (s) => String(s || '').split(/[;,]/).map((x) => x.replace(/<.*?>/g, '').trim()).filter(Boolean).slice(0, 2).join(', ') || '—';
+
+function decideHtml() {
+  const ready = dkReady(), todo = dkToDecide(), waiting = dkTasks().filter((t) => dkOpen(t) && t.status === 'waiting'), withC = dkTasks().filter((t) => dkOpen(t) && t.status === 'claude');
+  const b = dkBrief();
+  if (!db.reg.at) return `<div class="card"><div class="label">Decide</div><div class="hint" style="margin:0">Sync with the Master Register to see the replies Claude has drafted and the tasks to decide. Settings → Drive.</div><a class="btn" href="#/hub/work" style="margin-top:8px">Open My work</a></div>`;
+  return `${b ? `<div class="card"><div class="label">${esc(b.subject || 'Brief')}</div><div class="hint" style="margin:0;white-space:pre-wrap">${esc(b.body || '')}</div></div>` : ''}
+    <h3>Replies ready${ready.length ? ' · ' + ready.length : ''}</h3>
+    <div class="list">${ready.slice(0, 4).map(dkDraftRow).join('') || '<div class="hint" style="padding:10px 4px">No replies waiting. Claude drafts them at each scan.</div>'}
+    ${ready.length > 4 ? `<a class="item" href="#/decide?v=drafts"><div class="main"><div class="t">All ${ready.length} replies</div></div><span class="chev">›</span></a>` : ''}</div>
+    <h3>Decide now${todo.length ? ' · ' + todo.length : ''}</h3>
+    <div class="list">${todo.slice(0, 5).map(dkTaskRow).join('') || '<div class="hint" style="padding:10px 4px">Nothing to decide.</div>'}
+    <a class="item" href="#/decide"><div class="main"><div class="t">Everything by priority</div><div class="s">${waiting.length} waiting on others · ${withC.length} with Claude</div></div><span class="chev">›</span></a></div>`;
+}
+
+function decideView() {
+  const q = new URLSearchParams(location.hash.split('?')[1] || ''), tab = q.get('v') || 'tasks';
+  const all = dkTasks().filter(dkOpen), drafts = dkReady();
+  const groups = [['To decide', dkToDecide()], ['You’re on it', all.filter((t) => t.status === 'doing')], ['Waiting on others', all.filter((t) => t.status === 'waiting')], ['With Claude', all.filter((t) => t.status === 'claude')]];
+  const v = show('Decide', '#/', `
+    <div class="seg" style="margin:4px 0 12px"><button data-v="tasks" class="${tab === 'tasks' ? 'on' : ''}">Tasks<small>${all.length}</small></button><button data-v="drafts" class="${tab === 'drafts' ? 'on' : ''}">Replies<small>${drafts.length}</small></button><button data-v="done" class="${tab === 'done' ? 'on' : ''}">Closed</button></div>
+    ${tab === 'drafts' ? `<div class="list">${drafts.map(dkDraftRow).join('') || '<div class="hint">No replies waiting.</div>'}</div>`
+      : tab === 'done' ? `<div class="list">${dkTasks().filter((t) => !dkOpen(t)).slice(-40).reverse().map((t) => `<a class="item done" href="#/rt/${esc(t.id)}"><div class="main"><div class="t">${esc(dkShort(t.what))}</div><div class="s">${esc(DK.status[t.status] || t.status || t.mode)}</div></div></a>`).join('') || '<div class="hint">Nothing closed yet.</div>'}</div>`
+      : groups.filter((g) => g[1].length).map(([h, xs]) => `<h3>${h} · ${xs.length}</h3><div class="list">${xs.map(dkTaskRow).join('')}</div>`).join('') || '<div class="hint">No tasks. Sync with the register.</div>'}
+    <div class="row"><button class="btn" id="dkSync">Sync now</button><a class="btn ghost" href="#/playbooks">Playbooks</a></div>
+    <div class="hint">Scores: impact × urgency × fit with your role. P1 today, P2 this week, P3 schedule it, P4 later or drop. Change any score on the task; Claude learns from it.</div>`);
+  $$('[data-v]', v).forEach((b) => (b.onclick = () => go('#/decide?v=' + b.dataset.v)));
+  $('#dkSync', v).onclick = async () => { const j = await regSync({ quiet: false }); if (j) { toast('Synced'); route(); } };
+}
+
+// One task: what it is, why, and four ways to decide.
+function rtView(id) {
+  const t = dkTasks().find((x) => x.id === id);
+  if (!t) return show('Task', '#/decide', '<div class="hint">Not found. Sync with the register.</div>');
+  const kv = (k, val) => (val ? `<div class="hint" style="margin:4px 0"><b>${k}</b> ${esc(val)}</div>` : '');
+  const v = show('Task', '#/decide', `
+    <div class="card"><div class="row" style="margin:0 0 6px;align-items:center">${dkBadge(t)}<span class="badge">${esc(DK.mode[t.mode] || '')} ${esc(t.mode || '')}</span><span class="badge">${esc(DK.status[t.status] || t.status || 'open')}</span>${t.due ? `<span class="badge">due ${esc(t.due)}</span>` : ''}</div>
+      <div class="label" style="font-size:17px">${esc(t.what)}</div>
+      ${kv('Why:', t.why)}${kv('If not done:', t.ifNot)}${kv('Reason:', t.reason)}${kv('With:', t.whom)}${kv('Best time / channel:', t.when)}${kv('Campus:', t.campus)}${kv('Source:', t.source)}
+      <div class="hint" style="margin:4px 0">Score ${esc(t.score || '–')} = impact ${esc(t.impact || '–')} × urgency ${esc(t.urgency || '–')} × fit (${esc(t.align || '–')})</div></div>
+    ${dkDrafts().filter((d) => d.taskId === t.id && d.kind !== 'brief').map(dkDraftRow).join('') ? `<div class="list">${dkDrafts().filter((d) => d.taskId === t.id && d.kind !== 'brief').map(dkDraftRow).join('')}</div>` : ''}
+    <h3>Decide</h3>
+    <div class="list">
+      <button class="item" data-s="doing" style="width:100%;border:0;text-align:left"><span style="font-size:22px">✋</span><div class="main"><div class="t">I’ll do it</div><div class="s">Moves to “You’re on it”</div></div></button>
+      <button class="item" data-s="claude" style="width:100%;border:0;text-align:left"><span style="font-size:22px">🤖</span><div class="main"><div class="t">Hand to Claude</div><div class="s">Claude drafts, prepares or finishes it and puts the result in Replies</div></div></button>
+      <button class="item" data-s="waiting" style="width:100%;border:0;text-align:left"><span style="font-size:22px">👥</span><div class="main"><div class="t">Needs someone else</div><div class="s">Claude prepares what they need to see or approve</div></div></button>
+      <button class="item" data-s="redirect" style="width:100%;border:0;text-align:left"><span style="font-size:22px">↪︎</span><div class="main"><div class="t">Not mine: redirect</div><div class="s">Claude drafts a short hand-off to the right owner</div></div></button>
+      <button class="item" data-s="done" style="width:100%;border:0;text-align:left"><span style="font-size:22px">✅</span><div class="main"><div class="t">Done</div></div></button>
+      <button class="item" data-s="dropped" style="width:100%;border:0;text-align:left"><span style="font-size:22px">🗑</span><div class="main"><div class="t">Drop it</div></div></button>
+    </div>
+    <div class="card" style="margin-top:12px"><div class="label">Note for Claude (optional)</div>
+      <textarea id="dkNote" rows="3" placeholder="Speak or type: who, what to say, what you decided. e.g. “Yes they can film in their own slots, no TBZ logo, ask facilities to confirm the venue”">${esc(t.review || '')}</textarea>${micHtml('dkNote')}
+      <div class="label" style="margin-top:10px">Priority is wrong?</div>
+      <div class="seg">${['p1', 'p2', 'p3', 'p4'].map((p) => `<button data-p="${p}" class="${dkPri(t) === p ? 'on' : ''}">${DK_PRI[p][0]}</button>`).join('')}</div>
+      <div class="hint" style="margin:6px 0 0">Your note and priority go in the register’s “Your review” column. Claude reads them at the next scan and adjusts how it scores similar tasks.</div></div>`);
+  wireMic?.(v);
+  let pri = '';
+  const note = () => $('#dkNote', v).value.trim();
+  const review = () => [pri && `Change to ${pri}`, note()].filter(Boolean).join(': ');
+  $$('[data-s]', v).forEach((b) => (b.onclick = () => {
+    const s = b.dataset.s;
+    if (s === 'waiting' && !note()) { $('#dkNote', v).focus(); return toast('Say who it’s waiting on (and what they need)'); }
+    dkSet('Tasks', t.id, { status: s, review: review() || t.review || '' });
+    const mine = db.tasks.find((x) => x.id === t.id); if (mine && (s === 'done' || s === 'dropped')) mine.status = 'done';
+    save(); toast(DK.status[s]); go('#/decide');
+  }));
+  $$('[data-p]', v).forEach((b) => (b.onclick = () => {
+    const p = (pri = DK_PRI[b.dataset.p][0]);
+    dkSet('Tasks', t.id, { review: review() });
+    $$('[data-p]', v).forEach((x) => x.classList.toggle('on', x === b)); toast(`Noted: ${p}. Claude will re-score.`);
+  }));
+  $('#dkNote', v).addEventListener('change', () => dkSet('Tasks', t.id, { review: review() }));
+}
+
+// One drafted reply: check it, copy it, open Outlook or Gmail, paste, send. Then tell the app it went.
+function draftView(id) {
+  const d = dkDrafts().find((x) => x.id === id);
+  if (!d) return show('Reply', '#/decide?v=drafts', '<div class="hint">Not found. Sync with the register.</div>');
+  const body = () => $('#dkBody', v).value;
+  const addr = (s) => String(s || '').split(/[;,]/).map((x) => (x.match(/[\w.+-]+@[\w.-]+/) || [''])[0]).filter(Boolean).join(',');
+  const olCompose = () => `ms-outlook://compose?to=${encodeURIComponent(addr(d.to))}${d.cc ? '&cc=' + encodeURIComponent(addr(d.cc)) : ''}&subject=${encodeURIComponent(d.subject || '')}&body=${encodeURIComponent(body())}`;
+  const v = show('Reply', '#/decide?v=drafts', `
+    <div class="card">
+      ${d.playbook ? `<span class="badge">Playbook: ${esc(d.playbook)}</span>` : ''}
+      <div class="hint" style="margin:8px 0 2px"><b>To</b> ${esc(d.to || '—')}</div>
+      ${d.cc ? `<div class="hint" style="margin:2px 0"><b>Cc</b> ${esc(d.cc)}</div>` : ''}
+      <div class="hint" style="margin:2px 0 8px"><b>Subject</b> ${esc(d.subject || '')}</div>
+      <textarea id="dkBody" rows="14" style="width:100%;font-size:15px">${esc(d.body || '')}</textarea>
+      ${d.note ? `<div class="verify" style="margin:8px 0 0"><div class="hint" style="margin:0">${esc(d.note)}</div></div>` : ''}
+    </div>
+    <div class="row">
+      <button class="btn primary" id="dkCopyOl">Copy &amp; open Outlook</button>
+      <button class="btn" id="dkCopy">Copy</button>
+    </div>
+    <div class="row" style="margin-top:0">
+      <a class="btn" id="dkNew" href="#">New email in Outlook (filled in)</a>
+      ${d.threadLink ? `<a class="btn ghost" href="${esc(d.threadLink)}" target="_blank">Original in Gmail</a>` : ''}
+      <a class="btn ghost" id="dkMail" href="#">Mail app</a>
+    </div>
+    <div class="hint">To reply in the same thread: tap “Copy &amp; open Outlook”, open the email, Reply all, paste. Check the To and Cc above.</div>
+    <h3>After sending</h3>
+    <div class="list">
+      <button class="item" id="dkSent" style="width:100%;border:0;text-align:left"><span style="font-size:22px">✅</span><div class="main"><div class="t">Sent</div><div class="s">Closes the reply; the task moves on</div></div></button>
+      <button class="item" id="dkRedo" style="width:100%;border:0;text-align:left"><span style="font-size:22px">✏️</span><div class="main"><div class="t">Change it</div><div class="s">Tell Claude what to change; the playbook learns</div></div></button>
+      <button class="item" id="dkNo" style="width:100%;border:0;text-align:left"><span style="font-size:22px">🚫</span><div class="main"><div class="t">Not needed</div><div class="s">Say why, so Claude doesn’t draft this kind again</div></div></button>
+    </div>
+    <div class="card" style="margin-top:10px"><textarea id="dkWhy" rows="2" placeholder="What to change, or why not (speak or type)"></textarea>${micHtml('dkWhy')}</div>`);
+  wireMic?.(v);
+  const edited = () => body() !== (d.body || '');
+  const keep = () => { if (edited()) dkSet('Drafts', d.id, { body: body(), decision: 'edited by you' }); };
+  $('#dkCopy', v).onclick = async () => { keep(); toast((await copyText(body())) ? 'Copied' : 'Select the text and copy'); };
+  $('#dkCopyOl', v).onclick = async () => { keep(); await copyText(body()); location.href = 'ms-outlook://emails'; setTimeout(() => toast('Copied. Open the email, Reply all, paste.', 5000), 400); };
+  $('#dkNew', v).onclick = (e) => { e.preventDefault(); keep(); location.href = olCompose(); };
+  $('#dkMail', v).onclick = (e) => { e.preventDefault(); keep(); location.href = mailHref(addr(d.to), d.subject || '', body()); };
+  const why = () => $('#dkWhy', v).value.trim();
+  $('#dkSent', v).onclick = () => { dkSet('Drafts', d.id, { status: 'sent', decision: edited() ? 'sent after your edits' : 'sent as drafted', ...(edited() ? { body: body() } : {}) }); if (d.taskId) dkSet('Tasks', d.taskId, { status: 'waiting', review: (dkTasks().find((t) => t.id === d.taskId)?.review || '') }); toast('Marked sent'); go('#/'); };
+  $('#dkRedo', v).onclick = () => { if (!why()) { $('#dkWhy', v).focus(); return toast('Say what to change'); } dkSet('Drafts', d.id, { status: 'redo', decision: 'change: ' + why() }); toast('Claude will redraft'); go('#/'); };
+  $('#dkNo', v).onclick = () => { if (!why()) { $('#dkWhy', v).focus(); return toast('Say why (one line)'); } dkSet('Drafts', d.id, { status: 'rejected', decision: 'not needed: ' + why() }); toast('Noted'); go('#/'); };
+}
+
+// How each kind of request is handled. Claude writes them; your corrections are added as lessons.
+function playbooksView() {
+  const pb = db.reg.board.playbooks || [];
+  const v = show('Playbooks', '#/decide', `
+    <div class="hint">How Claude answers each kind of request. When you change a draft or say a draft wasn’t needed, the lesson is added here, so the next draft is closer to what you would send.</div>
+    ${pb.map((p) => `<div class="card"><div class="label">${esc(p.name)}</div>
+      ${p.when ? `<div class="hint" style="margin:4px 0"><b>When:</b> ${esc(p.when)}</div>` : ''}
+      <div class="hint" style="margin:4px 0;white-space:pre-wrap"><b>Rule:</b> ${esc(p.rule || '')}</div>
+      ${p.approver ? `<div class="hint" style="margin:4px 0"><b>Who approves:</b> ${esc(p.approver)}</div>` : ''}
+      ${p.lessons ? `<div class="hint" style="margin:4px 0;white-space:pre-wrap"><b>Lessons:</b> ${esc(p.lessons)}</div>` : ''}
+      <textarea rows="2" data-pb="${esc(p.id)}" placeholder="Change this rule (speak or type)"></textarea></div>`).join('') || '<div class="hint">None yet. Sync with the register.</div>'}`);
+  $$('[data-pb]', v).forEach((ta) => ta.addEventListener('change', () => { if (ta.value.trim()) { dkSet('Playbooks', ta.dataset.pb, { feedback: ta.value.trim() }); toast('Sent to Claude'); } }));
 }
 function regCardHtml() {
   const t = db.reg.at ? new Date(db.reg.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
@@ -4363,6 +4547,7 @@ function reviewView(id) {
 }
 
 const VERSIONS = [
+  { v: '2.0', date: '2026-12-09', notes: ['Home starts with Decide: the replies Claude has drafted for you and the tasks to decide, by priority (P1 today, P2 this week, P3 schedule, P4 later or drop), each with why it matters, what breaks if not done, who and the best time', 'Replies ready: check the draft, edit it if you like, tap “Copy & open Outlook”, then Reply all and paste. Mark it Sent, ask for a change, or say it is not needed; Claude learns from each', 'Each task has one-tap decisions: I’ll do it, Hand to Claude, Needs someone else, Not mine (redirect), Done, Drop. Speak or type a note; change a priority you disagree with', 'Playbooks: how each kind of request is answered (e.g. a filming request at the school). Your corrections are added as lessons', 'Needs the people feed v12 (setup doc in Drive) for replies and playbooks; tasks work with v11'] },
   { v: '1.30', date: '2026-12-09', notes: ['Updates arrive by themselves: the app checks for a new version each time you come back to it and reloads into it (no more being stuck on an older version)', 'Version history (tap the version number on Home) has “Check for an update now”'] },
   { v: '1.29', date: '2026-12-09', notes: ['Photo pickup (School services → 🖼 Photo pickup): choose a class, tap a student, and see their Pret-a-Portrait sitting code with a link to the sitting', 'One tap drafts the WhatsApp or email to the parent (English and Arabic): open the sitting, verify the email, order with the right name and grade, wait for the SMS, collect and sign at reception', 'Marks per student: steps sent, order arrived, collected. Load the sitting list from Drive (the CSV in the Claude work folder, or the company sheet as .xlsx)'] },
   { v: '1.28', date: '2026-12-07', notes: ['Plan today (Tasks → ☀️ Plan today): one card per open task. Swipe right = Do today, left = Schedule another day, up = Delegate (pick the person, the hand-over message is drafted), down = Skip (one tap for why)', 'A task moved to a later day for the second time asks what is holding it: on me → it goes into today’s Do list; on someone else → a follow-up message to them is drafted and logged', 'Each task keeps its moves and reasons, shown on the task and on its card'] },
