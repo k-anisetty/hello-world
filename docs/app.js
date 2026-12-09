@@ -356,6 +356,7 @@ const ROUTES = [
   [/^#\/rt\/([\w-]+)$/, rtView],
   [/^#\/draft\/([\w-]+)$/, draftView],
   [/^#\/playbooks$/, playbooksView],
+  [/^#\/asks$/, asksView],
   [/^#\/flow$/, flowView],
   [/^#\/in\/([\w-]+)$/, mailOneView],
   [/^#\/social$/, socialView],
@@ -2603,7 +2604,7 @@ async function dkDraftNow(kind, m, note) {
 const dkPri = (t) => { const s = dkNum(t.score); return s >= 75 ? 'p1' : s >= 50 ? 'p2' : s >= 25 ? 'p3' : 'p4'; };
 const DK_PRI = { p1: ['P1', 'var(--red)'], p2: ['P2', 'var(--orange)'], p3: ['P3', 'var(--tint)'], p4: ['P4', 'var(--text2)'] };
 const dkBadge = (t) => { const [l, c] = DK_PRI[dkPri(t)]; return `<span class="badge" style="color:#fff;background:${c}">${l}</span>`; };
-const dkTaskRow = (t) => `<a class="item" href="#/rt/${esc(t.id)}">${dkBadge(t)}<div class="main"><div class="t">${esc(dkShort(t.what))}</div><div class="s">${(() => { const st = dkSteps(t.id); if (!st.length) return ''; const nx = st.find((d) => d.status !== 'done'); return `${st.filter((d) => d.status === 'done').length}/${st.length} steps${nx ? ' · next: ' + esc(nx.subject.replace(/^\d+\.\s*/, '')) + ' (' + esc(dkOwn(nx.channel)) + ')' : ''} · `; })()}${esc(t.reason || t.why || '')}${t.whom ? ' · ' + esc(t.whom) : ''}</div></div><span class="chev">›</span></a>`;
+const dkTaskRow = (t) => `<a class="item" href="#/rt/${esc(t.id)}">${dkBadge(t)}<div class="main"><div class="t">${esc(dkShort(t.what))}</div><div class="s">${(() => { const st = dkSteps(t.id); if (!st.length) return ''; const nx = st.find((d) => d.status !== 'done'); return `${dkAsks(t.id).length ? '❓ ' + dkAsks(t.id).length + ' to answer · ' : ''}${st.filter((d) => d.status === 'done').length}/${st.length} steps${nx ? ' · next: ' + esc(nx.subject.replace(/^\d+\.\s*/, '')) + ' (' + esc(dkOwn(nx.channel)) + ')' : ''} · `; })()}${esc(t.reason || t.why || '')}${t.whom ? ' · ' + esc(t.whom) : ''}</div></div><span class="chev">›</span></a>`;
 const dkDraftRow = (d) => `<a class="item" href="#/draft/${esc(d.id)}"><span style="font-size:22px">${d.status === 'redo' ? '⏳' : '✉️'}</span><div class="main"><div class="t">${esc(d.subject || 'Message')}</div><div class="s">${d.status === 'redo' ? 'Claude is redrafting' : 'To ' + esc(dkWho(d.to))}${d.playbook ? ' · ' + esc(d.playbook) : ''}</div></div><span class="chev">›</span></a>`;
 const dkShort = (s) => String(s || '').replace(/^\[[^\]]+\]\s*/, '').replace(/ — next:.*$/, '');
 const dkWho = (s) => String(s || '').split(/[;,]/).map((x) => x.replace(/<.*?>/g, '').trim()).filter(Boolean).slice(0, 2).join(', ') || '—';
@@ -2614,6 +2615,7 @@ function decideHtml() {
   if (!db.reg.at) return `<div class="card"><div class="label">Decide</div><div class="hint" style="margin:0">Sync with the Master Register to see the replies Claude has drafted and the tasks to decide. Settings → Drive.</div><a class="btn" href="#/hub/work" style="margin-top:8px">Open My work</a></div>`;
   const fl = dkFlowOpen().length, sort = mailNew().length;
   return `${b ? `<div class="card"><div class="label">${esc(b.subject || 'Brief')}</div><div class="hint" style="margin:0;white-space:pre-wrap">${esc(b.body || '')}</div></div>` : ''}
+    ${dkAsks().length ? `<div class="list"><a class="item" href="#/asks"><span style="font-size:22px">❓</span><div class="main"><div class="t">Claude asks · ${dkAsks().length}</div><div class="s">${esc(dkAsks()[0].subject || '')}</div></div><span class="chev">›</span></a></div>` : ''}
     <h3>Key work${todo.length ? ' · ' + todo.length : ''}</h3>
     <div class="list">${todo.slice(0, 5).map(dkTaskRow).join('') || '<div class="hint" style="padding:10px 4px">No key work open.</div>'}
     <a class="item" href="#/decide"><div class="main"><div class="t">All projects and deliverables</div><div class="s">${waiting.length} waiting on others · ${withC.length} with Claude</div></div><span class="chev">›</span></a></div>
@@ -2634,6 +2636,39 @@ function decideView() {
     <div class="hint">Scores: impact × urgency × fit with your role. P1 today, P2 this week, P3 schedule it, P4 later or drop. Change any score on the task; Claude learns from it.</div>`);
   $$('[data-v]', v).forEach((b) => (b.onclick = () => go('#/decide?v=' + b.dataset.v)));
   $('#dkSync', v).onclick = async () => { const j = await regSync({ quiet: false }); if (j) { toast('Synced'); route(); } };
+}
+
+// ================= v2.5: Claude asks =================
+// When an email starts a play, Claude launches it itself (task, steps, drafts) and asks you only what it can't decide.
+// Questions are Drafts rows of kind "ask": Subject = the question, Body = choices (lines starting "- ") and context.
+// Your answer is saved at once (status answered, column L); Claude acts on it within the hour.
+const dkAsks = (tid) => dkDrafts().filter((d) => d.kind === 'ask' && d.status === 'open' && (!tid || d.taskId === tid));
+function dkAskHtml(d, i) {
+  const lines = String(d.body || '').split('\n').map((x) => x.trim()).filter(Boolean);
+  const opts = lines.filter((x) => /^[-•]/.test(x)).map((x) => x.replace(/^[-•]\s*/, ''));
+  const info = lines.filter((x) => !/^[-•]/.test(x)).join(' ');
+  const task = dkTasks().find((t) => t.id === d.taskId);
+  return `<div class="card" data-ask="${esc(d.id)}"><div class="label" style="font-size:16px">❓ ${esc(d.subject || '')}</div>
+    ${task && !location.hash.startsWith('#/rt/') ? `<div class="hint" style="margin:2px 0"><a href="#/rt/${esc(task.id)}">${esc(dkShort(task.what))} ›</a></div>` : ''}
+    ${info ? `<div class="hint" style="margin:4px 0">${esc(info)}</div>` : ''}
+    ${opts.length ? `<div class="list" style="margin:8px 0">${opts.map((o, k) => `<button class="item" data-opt="${k}" style="width:100%;border:0;text-align:left"><div class="main"><div class="t">${esc(o)}</div></div><span class="chev">›</span></button>`).join('')}</div>` : ''}
+    <textarea id="ask_${i}" data-ans rows="2" placeholder="${opts.length ? 'Or your own answer' : 'Your answer'} (speak or type)"></textarea>${micHtml('ask_' + i)}
+    <button class="btn primary" data-send style="width:100%;margin-top:8px">Answer</button></div>`;
+}
+function dkAsksWire(v) {
+  $$('[data-ask]', v).forEach((el) => {
+    const id = el.dataset.ask, d = dkDrafts().find((x) => x.id === id); if (!d) return;
+    const opts = String(d.body || '').split('\n').map((x) => x.trim()).filter((x) => /^[-•]/.test(x)).map((x) => x.replace(/^[-•]\s*/, ''));
+    const answer = (a) => { if (!a) { $('[data-ans]', el).focus(); return toast('Choose or say your answer'); } dkSet('Drafts', id, { status: 'answered', decision: a, updated: dkStamp() }); toast('Answered. Claude acts on it within the hour'); route(); };
+    $$('[data-opt]', el).forEach((b) => (b.onclick = () => { const extra = $('[data-ans]', el).value.trim(); answer(opts[+b.dataset.opt] + (extra ? ' – ' + extra : '')); }));
+    $('[data-send]', el).onclick = () => answer($('[data-ans]', el).value.trim());
+  });
+}
+function asksView() {
+  const xs = dkAsks();
+  const v = show('Claude asks', '#/', `<div class="hint">Claude has started these from your emails and needs your call on a few points. Answer in a tap; Claude does the rest within the hour.</div>
+    ${xs.map(dkAskHtml).join('') || '<div class="hint">No questions waiting.</div>'}`);
+  wireMic?.(v); dkAsksWire(v);
 }
 
 // ================= v2.4: Plans =================
@@ -2739,6 +2774,8 @@ function rtView(id) {
       <div class="label" style="font-size:17px">${esc(t.what)}</div>
       ${kv('Why:', t.why)}${kv('If not done:', t.ifNot)}${kv('Reason:', t.reason)}${kv('With:', t.whom)}${kv('Best time / channel:', t.when)}${kv('Campus:', t.campus)}${kv('Source:', t.source)}
       ${!t.score ? '' : `<div class="hint" style="margin:4px 0">Score ${esc(t.score || '–')} = impact ${esc(t.impact || '–')} × urgency ${esc(t.urgency || '–')} × fit (${esc(t.align || '–')})</div>`}</div>
+    ${dkAsks(t.id).length ? `<h3>Claude asks</h3>${dkAsks(t.id).map(dkAskHtml).join('')}` : ''}
+    ${dkDrafts().filter((d) => d.kind === 'ask' && d.taskId === t.id && d.status === 'answered').map((d) => `<div class="hint" style="margin:6px 16px">✔︎ ${esc(d.subject)} <b>${esc(d.decision || '')}</b> · Claude acts on it within the hour</div>`).join('')}
     ${dkSteps(t.id).length || t.status === 'doing' ? dkStepsCard(t) : ''}
     ${dkDrafts().filter((d) => d.taskId === t.id && !['brief', 'update', 'step'].includes(d.kind)).map(dkDraftRow).join('') ? `<h3>Drafts</h3><div class="list">${dkDrafts().filter((d) => d.taskId === t.id && !['brief', 'update', 'step'].includes(d.kind)).map(dkDraftRow).join('')}</div>` : ''}
     ${dkDrafts().filter((d) => d.taskId === t.id && d.kind === 'update').map((d) => `<div class="hint" style="margin:6px 16px">📁 <b>${esc(d.updated || '')}</b> ${esc(d.subject || '')} · ${esc(dkWho(d.to))}${d.decision ? ' · ' + esc(d.decision) : ''}${d.threadLink ? ` · <a href="${esc(d.threadLink)}" target="_blank">email</a>` : ''}</div>`).join('')}
@@ -2756,7 +2793,7 @@ function rtView(id) {
       <div class="label" style="margin-top:10px">Priority is wrong?</div>
       <div class="seg">${['p1', 'p2', 'p3', 'p4'].map((p) => `<button data-p="${p}" class="${dkPri(t) === p ? 'on' : ''}">${DK_PRI[p][0]}</button>`).join('')}</div>
       <div class="hint" style="margin:6px 0 0">Your note and priority go in the register’s “Your review” column. Claude reads them at the next scan and adjusts how it scores similar tasks.</div></div>`);
-  wireMic?.(v); dkStepsWire(v, t);
+  wireMic?.(v); dkStepsWire(v, t); dkAsksWire(v);
   let pri = '';
   const note = () => $('#dkNote', v).value.trim();
   const review = () => [pri && `Change to ${pri}`, note()].filter(Boolean).join(': ');
@@ -4726,6 +4763,7 @@ function reviewView(id) {
 }
 
 const VERSIONS = [
+  { v: '2.5', date: '2026-12-09', notes: ['Claude launches plays itself: when an email starts work with several steps, the scans make the key-work item, its steps and the drafts, and do Claude’s steps (e.g. compile from Drive)', '“Claude asks” on the home screen: the few points only you can decide, with one-tap choices or your own answer (speak or type). Saved at once; Claude acts within the hour'] },
   { v: '2.4', date: '2026-12-09', notes: ['Plans: a message that needs several steps becomes key work with its steps, each with an owner (me, Claude or someone else) and a date. Inbox → “It needs several steps (a plan)”', 'On any key-work item: tick steps as you go, add a step, or hand one to Claude with 🤖. Saved at once', 'Lists show how far each plan is and the next step', 'With an OpenAI key, the steps are suggested from the email; without it, from your note (one step per line, start with “Claude:” or a name to set the owner) or the matching playbook'] },
   { v: '2.3', date: '2026-12-09', notes: ['Your choices act at once. “It needs a reply” and “It’s unclear” open the drafted reply straight away: from your note and the matching playbook, or written in full by ChatGPT in seconds if an OpenAI key is set in Settings', '“Rewrite it” on a reply rewrites it on the spot (with the key); without it, edit the text yourself or Claude rewrites it within the hour', 'Updates you add to a project show on that project at once', 'Only “Hand to Claude” waits for Claude (within the hour)'] },
   { v: '2.2', date: '2026-12-09', notes: ['“Open in Gmail” opens the Gmail app on the iPhone (the subject is copied: tap Search in Gmail and paste) and the email itself in Gmail on the web on a computer. Emails forwarded from Outlook also offer “Open Outlook”'] },
