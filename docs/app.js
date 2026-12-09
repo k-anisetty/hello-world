@@ -356,6 +356,8 @@ const ROUTES = [
   [/^#\/rt\/([\w-]+)$/, rtView],
   [/^#\/draft\/([\w-]+)$/, draftView],
   [/^#\/playbooks$/, playbooksView],
+  [/^#\/flow$/, flowView],
+  [/^#\/in\/([\w-]+)$/, mailOneView],
   [/^#\/social$/, socialView],
   [/^#\/events$/, eventsView],
   [/^#\/event\/(\w+)$/, eventView],
@@ -2531,7 +2533,11 @@ function dkDrafts() {
   return (db.reg.board.drafts || []).map((d) => ({ ...d, ...(p[d.id] || {}) })).map((d) => ({ ...d, status: String(d.status || 'ready').trim().toLowerCase(), kind: String(d.kind || '').trim().toLowerCase() }));
 }
 const dkOpen = (t) => !['done', 'dropped', 'redirect'].includes(t.status) && t.mode !== 'Done' && t.mode !== 'Automated (scans)';
-const dkToDecide = () => dkTasks().filter((t) => dkOpen(t) && !['waiting', 'claude', 'doing'].includes(t.status)).sort((a, b) => dkNum(b.score) - dkNum(a.score));
+// Flow (emails, messages, quick checks and replies) is kept apart from key work (projects and deliverables):
+// an email is a trigger, not a task. Flow is cleared in a few batches a day; key work gets the protected time.
+const dkFlowT = (t) => /^flow/i.test(t.mode || '');
+const dkToDecide = () => dkTasks().filter((t) => dkOpen(t) && !dkFlowT(t) && !['waiting', 'claude', 'doing'].includes(t.status)).sort((a, b) => dkNum(b.score) - dkNum(a.score));
+const dkFlowOpen = () => dkTasks().filter((t) => dkOpen(t) && dkFlowT(t) && !['waiting', 'claude', 'doing'].includes(t.status)).sort((a, b) => dkNum(b.score) - dkNum(a.score));
 const dkReady = () => dkDrafts().filter((d) => d.kind !== 'brief' && ['ready', 'redo'].includes(d.status || 'ready'));
 const dkBrief = () => dkDrafts().filter((d) => d.kind === 'brief').sort((a, b) => String(b.updated).localeCompare(String(a.updated)))[0];
 // Save a decision: shown at once on the phone, sent to the register on the next sync.
@@ -2551,21 +2557,21 @@ function decideHtml() {
   const ready = dkReady(), todo = dkToDecide(), waiting = dkTasks().filter((t) => dkOpen(t) && t.status === 'waiting'), withC = dkTasks().filter((t) => dkOpen(t) && t.status === 'claude');
   const b = dkBrief();
   if (!db.reg.at) return `<div class="card"><div class="label">Decide</div><div class="hint" style="margin:0">Sync with the Master Register to see the replies Claude has drafted and the tasks to decide. Settings → Drive.</div><a class="btn" href="#/hub/work" style="margin-top:8px">Open My work</a></div>`;
+  const fl = dkFlowOpen().length, sort = mailNew().length;
   return `${b ? `<div class="card"><div class="label">${esc(b.subject || 'Brief')}</div><div class="hint" style="margin:0;white-space:pre-wrap">${esc(b.body || '')}</div></div>` : ''}
-    <h3>Replies ready${ready.length ? ' · ' + ready.length : ''}</h3>
-    <div class="list">${ready.slice(0, 4).map(dkDraftRow).join('') || '<div class="hint" style="padding:10px 4px">No replies waiting. Claude drafts them at each scan.</div>'}
-    ${ready.length > 4 ? `<a class="item" href="#/decide?v=drafts"><div class="main"><div class="t">All ${ready.length} replies</div></div><span class="chev">›</span></a>` : ''}</div>
-    <h3>Decide now${todo.length ? ' · ' + todo.length : ''}</h3>
-    <div class="list">${todo.slice(0, 5).map(dkTaskRow).join('') || '<div class="hint" style="padding:10px 4px">Nothing to decide.</div>'}
-    <a class="item" href="#/decide"><div class="main"><div class="t">Everything by priority</div><div class="s">${waiting.length} waiting on others · ${withC.length} with Claude</div></div><span class="chev">›</span></a></div>`;
+    <h3>Key work${todo.length ? ' · ' + todo.length : ''}</h3>
+    <div class="list">${todo.slice(0, 5).map(dkTaskRow).join('') || '<div class="hint" style="padding:10px 4px">No key work open.</div>'}
+    <a class="item" href="#/decide"><div class="main"><div class="t">All projects and deliverables</div><div class="s">${waiting.length} waiting on others · ${withC.length} with Claude</div></div><span class="chev">›</span></a></div>
+    <h3>Flow</h3>
+    <div class="list"><a class="item" href="#/flow"><span style="font-size:22px">📥</span><div class="main"><div class="t">${ready.length} ${ready.length === 1 ? "reply" : "replies"} ready · ${sort} to sort · ${fl} quick ${fl === 1 ? 'check' : 'checks'}</div><div class="s">Emails and messages. Clear them in two or three sittings, not all day.</div></div><span class="chev">›</span></a></div>`;
 }
 
 function decideView() {
   const q = new URLSearchParams(location.hash.split('?')[1] || ''), tab = q.get('v') || 'tasks';
-  const all = dkTasks().filter(dkOpen), drafts = dkReady();
+  const all = dkTasks().filter((t) => dkOpen(t) && !dkFlowT(t)), drafts = dkReady();
   const groups = [['To decide', dkToDecide()], ['You’re on it', all.filter((t) => t.status === 'doing')], ['Waiting on others', all.filter((t) => t.status === 'waiting')], ['With Claude', all.filter((t) => t.status === 'claude')]];
-  const v = show('Decide', '#/', `
-    <div class="seg" style="margin:4px 0 12px"><button data-v="tasks" class="${tab === 'tasks' ? 'on' : ''}">Tasks<small>${all.length}</small></button><button data-v="drafts" class="${tab === 'drafts' ? 'on' : ''}">Replies<small>${drafts.length}</small></button><button data-v="done" class="${tab === 'done' ? 'on' : ''}">Closed</button></div>
+  const v = show('Key work', '#/', `
+    <div class="seg" style="margin:4px 0 12px"><button data-v="tasks" class="${tab === 'tasks' ? 'on' : ''}">Open<small>${all.length}</small></button><button data-v="drafts" class="${tab === 'drafts' ? 'on' : ''}">Replies<small>${drafts.length}</small></button><button data-v="done" class="${tab === 'done' ? 'on' : ''}">Closed</button></div>
     ${tab === 'drafts' ? `<div class="list">${drafts.map(dkDraftRow).join('') || '<div class="hint">No replies waiting.</div>'}</div>`
       : tab === 'done' ? `<div class="list">${dkTasks().filter((t) => !dkOpen(t)).slice(-40).reverse().map((t) => `<a class="item done" href="#/rt/${esc(t.id)}"><div class="main"><div class="t">${esc(dkShort(t.what))}</div><div class="s">${esc(DK.status[t.status] || t.status || t.mode)}</div></div></a>`).join('') || '<div class="hint">Nothing closed yet.</div>'}</div>`
       : groups.filter((g) => g[1].length).map(([h, xs]) => `<h3>${h} · ${xs.length}</h3><div class="list">${xs.map(dkTaskRow).join('')}</div>`).join('') || '<div class="hint">No tasks. Sync with the register.</div>'}
@@ -2663,6 +2669,22 @@ function draftView(id) {
   $('#dkSent', v).onclick = () => { dkSet('Drafts', d.id, { status: 'sent', decision: edited() ? 'sent after your edits' : 'sent as drafted', ...(edited() ? { body: body() } : {}) }); if (d.taskId) dkSet('Tasks', d.taskId, { status: 'waiting', review: (dkTasks().find((t) => t.id === d.taskId)?.review || '') }); toast('Marked sent'); go('#/'); };
   $('#dkRedo', v).onclick = () => { if (!why()) { $('#dkWhy', v).focus(); return toast('Say what to change'); } dkSet('Drafts', d.id, { status: 'redo', decision: 'change: ' + why() }); toast('Claude will redraft'); go('#/'); };
   $('#dkNo', v).onclick = () => { if (!why()) { $('#dkWhy', v).focus(); return toast('Say why (one line)'); } dkSet('Drafts', d.id, { status: 'rejected', decision: 'not needed: ' + why() }); toast('Noted'); go('#/'); };
+}
+
+// Flow: everything that arrives (replies Claude drafted, messages to sort, quick checks). One place, cleared in batches.
+function flowView() {
+  const ready = dkReady(), quick = dkFlowOpen(), sort = mailNew();
+  const v = show('Flow', '#/', `
+    <div class="hint">Emails and messages are triggers, not tasks. Each one becomes a reply, an update on a project you already have, a new project, a reminder, a question, or nothing. Clear this two or three times a day.</div>
+    <h3>Replies ready · ${ready.length}</h3>
+    <div class="list">${ready.map(dkDraftRow).join('') || '<div class="hint" style="padding:10px 4px">None waiting.</div>'}</div>
+    <h3>To sort · ${sort.length}</h3>
+    <div class="list">${sort.slice(0, 5).map((m) => `<a class="item" href="#/in/${esc(m.id)}"><span style="font-size:20px">${MSRC[m.src]?.[0] || '•'}</span><div class="main"><div class="t">${esc(m.subject || '(no subject)')}</div><div class="s">${esc(mailWho(m))} · ${esc(mailWhen(m))}</div></div><span class="chev">›</span></a>`).join('') || '<div class="hint" style="padding:10px 4px">Nothing to sort.</div>'}
+    <a class="item" href="#/in"><div class="main"><div class="t">Open the inbox</div></div><span class="chev">›</span></a></div>
+    <h3>Quick checks and messages · ${quick.length}</h3>
+    <div class="list">${quick.map((t) => `<div class="item" data-q="${esc(t.id)}">${dkBadge(t)}<div class="main"><a href="#/rt/${esc(t.id)}" style="color:inherit;text-decoration:none"><div class="t">${esc(dkShort(t.what))}</div><div class="s">${esc(t.whom || t.reason || '')}</div></a></div><button class="btn" data-qs="claude" style="flex:none;padding:6px 10px;font-size:14px">🤖</button><button class="btn" data-qs="done" style="flex:none;padding:6px 10px;font-size:14px">✓</button></div>`).join('') || '<div class="hint" style="padding:10px 4px">None.</div>'}</div>
+    <div class="hint">🤖 = Claude writes it for you (it appears in Replies). ✓ = done.</div>`);
+  $$('[data-qs]', v).forEach((b) => (b.onclick = () => { const id = b.closest('[data-q]').dataset.q; dkSet('Tasks', id, { status: b.dataset.qs }); toast(b.dataset.qs === 'done' ? 'Done' : 'Claude will draft it'); route(); }));
 }
 
 // How each kind of request is handled. Claude writes them; your corrections are added as lessons.
@@ -4547,6 +4569,7 @@ function reviewView(id) {
 }
 
 const VERSIONS = [
+  { v: '2.1', date: '2026-12-09', notes: ['Key work and flow are now apart. Home shows your key work (projects and deliverables) first; emails, messages, replies and quick checks sit in one Flow screen you clear two or three times a day', 'An email is a trigger, not a task: open a message to read all of it, then choose what it needs. A reply (Claude drafts it), an update to something you already have, new work, a question back, a reminder on a day, a task only you can do, or nothing. Each choice says what it does', 'Needs the people feed v12 for whole messages and for Claude to draft replies'] },
   { v: '2.0', date: '2026-12-09', notes: ['Home starts with Decide: the replies Claude has drafted for you and the tasks to decide, by priority (P1 today, P2 this week, P3 schedule, P4 later or drop), each with why it matters, what breaks if not done, who and the best time', 'Replies ready: check the draft, edit it if you like, tap “Copy & open Outlook”, then Reply all and paste. Mark it Sent, ask for a change, or say it is not needed; Claude learns from each', 'Each task has one-tap decisions: I’ll do it, Hand to Claude, Needs someone else, Not mine (redirect), Done, Drop. Speak or type a note; change a priority you disagree with', 'Playbooks: how each kind of request is answered (e.g. a filming request at the school). Your corrections are added as lessons', 'Needs the people feed v12 (setup doc in Drive) for replies and playbooks; tasks work with v11'] },
   { v: '1.30', date: '2026-12-09', notes: ['Updates arrive by themselves: the app checks for a new version each time you come back to it and reloads into it (no more being stuck on an older version)', 'Version history (tap the version number on Home) has “Check for an update now”'] },
   { v: '1.29', date: '2026-12-09', notes: ['Photo pickup (School services → 🖼 Photo pickup): choose a class, tap a student, and see their Pret-a-Portrait sitting code with a link to the sitting', 'One tap drafts the WhatsApp or email to the parent (English and Arabic): open the sitting, verify the email, order with the right name and grade, wait for the SMS, collect and sign at reception', 'Marks per student: steps sent, order arrived, collected. Load the sitting list from Drive (the CSV in the Claude work folder, or the company sheet as .xlsx)'] },
@@ -6576,7 +6599,10 @@ function triCheckHtml(B) {
 // kept for later, or marked done. Unclear ones become a quick "review" task.
 db.mail ||= [];
 const MSRC = { Gmail: ['✉️', 'Gmail'], Microsoft: ['📨', 'Outlook'], Teams: ['💬', 'Teams'], Drive: ['📄', 'Drive'], Calendar: ['📅', 'Calendar'], Shared: ['📲', 'Shared'] };
-const mailNew = () => db.mail.filter((m) => m.st === 'new');
+// To sort: new ones, and reminders whose day has come.
+const mailNew = () => db.mail.filter((m) => m.st === 'new' || (m.st === 'later' && m.remind && m.remind <= today()));
+const mailWho = (m) => (m.from || '').replace(/<[^>]*>/, '').replace(/"/g, '').trim() || '—';
+const mailWhen = (m) => (localDay(m.at) === localDay(Date.now()) ? hm(m.at) : new Date(m.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }));
 let mailBusy = null;
 async function pullInbox(force = false) {
   if (!feedBase() || mailBusy) return mailBusy;
@@ -6620,11 +6646,13 @@ function mailFile(m, kind) {
 
 function mailView() {
   const qs = new URLSearchParams(location.hash.split('?')[1] || ''); const tab = qs.get('t') || 'new', src = qs.get('s') || '';
-  const xs = db.mail.filter((m) => (tab === 'new' ? m.st === 'new' : tab === 'later' ? m.st === 'later' : ['done', 'filed'].includes(m.st)) && (!src || m.src === src));
-  const cnt = (t) => db.mail.filter((m) => (t === 'new' ? m.st === 'new' : t === 'later' ? m.st === 'later' : ['done', 'filed'].includes(m.st))).length;
+  const inTab = (m, t) => (t === 'new' ? mailNew().includes(m) : t === 'later' ? m.st === 'later' && !mailNew().includes(m) : ['done', 'filed'].includes(m.st));
+  const xs = db.mail.filter((m) => inTab(m, tab) && (!src || m.src === src));
+  const cnt = (t) => db.mail.filter((m) => inTab(m, t)).length;
   const fyi = tab === 'new' ? xs.filter((m) => mailKind(m) === 'fyi') : [];
   const url = (o) => '#/in?' + new URLSearchParams({ t: tab, ...(src ? { s: src } : {}), ...o }).toString();
-  const v = show('Inbox', '#/', `
+  const v = show('Inbox', '#/flow', `
+    <div class="hint">Tap a message to read all of it and say what it needs. Most need a reply or nothing; few are new work.</div>
     ${db.prefs.mailErr ? `<div class="verify"><div class="hint" style="margin:0">${esc(db.prefs.mailErr)}</div></div>` : ''}
     <div class="seg">${[['new', 'To sort'], ['later', 'Later'], ['done', 'Done']].map(([k, n]) => `<a class="${tab === k ? 'on' : ''}" href="${url({ t: k })}" style="text-align:center;text-decoration:none;color:inherit;padding:8px 0;flex:1">${n} ${cnt(k)}</a>`).join('')}</div>
     <div class="chips" style="margin-top:8px"><a href="${url({ s: '' })}" class="${src ? '' : 'on'}">All</a>${Object.entries(MSRC).filter(([k]) => db.mail.some((m) => m.src === k)).map(([k, [ic, n]]) => `<a href="${url({ s: k })}" class="${src === k ? 'on' : ''}">${ic} ${n}</a>`).join('')}</div>
@@ -6637,29 +6665,73 @@ function mailView() {
   $('#pull', v).onclick = async () => { $('#pullT', v).textContent = 'Checking…'; const n = await pullInbox(true); toast(db.prefs.mailErr ? db.prefs.mailErr : n ? `${n} new` : db.prefs.mailSeen ? `Nothing new (${db.prefs.mailSeen} already here)` : 'Nothing new: Gmail has no new email since the last check', 4500); route(); };
   if ($('#again', v)) $('#again', v).onclick = async () => { delete db.prefs.mailSince; save(); $('#pullT', v).textContent = 'Looking back 3 days…'; const n = await pullInbox(true); toast(db.prefs.mailErr ? db.prefs.mailErr : `Found ${db.prefs.mailSeen || 0} in Gmail from the last 3 days · ${n} new here`, 5000); route(); };
   $('#fyiAll', v)?.addEventListener('click', () => { fyi.forEach((m) => (m.st = 'done')); save(); toast(`${fyi.length} marked done`); route(); });
-  $$('[data-m]', v).forEach((card) => {
-    const m = db.mail.find((x) => x.id === card.dataset.m); if (!m) return;
-    $$('[data-k]', card).forEach((b) => (b.onclick = () => { const l = mailFile(m, b.dataset.k); toast(l ? `Saved as ${MKIND[b.dataset.k][1].toLowerCase()} ✓` : 'Done ✓', 2500); route(); }));
-    $('[data-more]', card)?.addEventListener('click', (e) => { e.target.hidden = true; $('.mk', card).hidden = false; });
-    $('[data-later]', card)?.addEventListener('click', () => { m.st = 'later'; save(); route(); });
-    $('[data-back2]', card)?.addEventListener('click', () => { m.st = 'new'; save(); route(); });
-    $('[data-copy]', card)?.addEventListener('click', () => { copyText(m.text || `${m.subject}\n${m.snip}`); toast('Copied'); });
-  });
   pullInbox().then((n) => { if (n && location.hash.startsWith('#/in')) route(); });
 }
 function mailCard(m) {
-  const k = mailKind(m), alts = ['task', 'review', 'request', 'event', 'post', 'engage', 'occasion', 'talent', 'note', 'fyi'].filter((x) => x !== k);
-  const d = new Date(m.at), when = localDay(m.at) === localDay(Date.now()) ? hm(m.at) : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-  const filed = m.st === 'filed' ? `<a href="${m.href || '#/log'}">${MKIND[m.kind]?.[0] || ''} Saved as ${esc(MKIND[m.kind]?.[1]?.toLowerCase() || m.kind)} ›</a>` : '';
-  return `<div class="card" data-m="${esc(m.id)}" style="padding:12px 14px">
-    <div class="hint" style="margin:0">${MSRC[m.src]?.[0] || '•'} ${esc(MSRC[m.src]?.[1] || m.src)} · ${esc((m.from || '').replace(/<[^>]*>/, '').trim() || '—')} · ${when}</div>
+  const sorted = m.st === 'filed' ? `${MKIND[m.kind]?.[0] || '✓'} ${esc(MAIL_DONE[m.kind] || 'Saved as ' + (MKIND[m.kind]?.[1] || m.kind || '').toLowerCase())}` : m.st === 'done' ? 'Done' : m.st === 'later' ? `⏰ ${m.remind ? 'Back on ' + esc(fmtDay(m.remind)) : 'Later'}` : '';
+  return `<a class="card" href="#/in/${esc(m.id)}" data-m="${esc(m.id)}" style="display:block;padding:12px 14px;text-decoration:none;color:inherit">
+    <div class="hint" style="margin:0">${MSRC[m.src]?.[0] || '•'} ${esc(MSRC[m.src]?.[1] || m.src)} · ${esc(mailWho(m))} · ${esc(mailWhen(m))}</div>
     <div class="label" style="margin:4px 0 2px">${esc(m.subject || '(no subject)')}</div>
-    ${m.snip ? `<div class="hint" style="margin:0 0 6px">${esc(m.snip.slice(0, 220))}${m.snip.length > 220 ? '…' : ''}</div>` : ''}
-    ${m.st === 'new' || m.st === 'later' ? `
-    <div class="row" style="margin:0"><button class="btn primary" data-k="${k}">${MKIND[k][0]} ${MKIND[k][1]}</button><button class="btn" data-more>Other…</button>${m.st === 'new' ? '<button class="btn ghost" data-later>Later</button>' : ''}${m.link ? `<a class="btn ghost" href="${esc(m.link)}" target="_blank">Open ↗</a>` : '<button class="btn ghost" data-copy>Copy</button>'}</div>
-    <div class="mk chips" hidden style="margin-top:6px">${alts.map((x) => `<button data-k="${x}">${MKIND[x][0]} ${MKIND[x][1]}</button>`).join('')}</div>`
-    : `<div class="row" style="margin:0">${filed || '<span class="hint" style="margin:0">Done</span>'}<button class="btn ghost" data-back2>Back to sort</button>${m.link ? `<a class="btn ghost" href="${esc(m.link)}" target="_blank">Open ↗</a>` : ''}</div>`}
-  </div>`;
+    ${m.snip ? `<div class="hint" style="margin:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${esc(m.snip)}</div>` : ''}
+    <div class="hint" style="margin:6px 0 0;color:var(--tint)">${sorted ? sorted + ' · ' : ''}Read and decide ›</div></a>`;
+}
+const MAIL_DONE = { reply: 'Claude drafts the reply', clarify: 'Claude drafts a question back', update: 'Added to a project' };
+// One message: read all of it, then say what it needs. An email is a trigger: most need a reply or nothing.
+const MAIL_ACT = [
+  ['reply', '✉️', 'It needs a reply', 'Claude drafts the reply; it shows up in Replies ready for you to check, copy and send. No task is made.'],
+  ['update', '📁', 'It’s about something I’m already working on', 'Adds it to that project or request as an update. Nothing new is made.'],
+  ['request', '🆕', 'It starts new work', 'Something with steps, a budget, approvals or a deadline. It becomes a request you track, with its own checklist.'],
+  ['clarify', '❓', 'It’s unclear', 'Claude drafts a short question back to the sender, so they tell you what they actually need.'],
+  ['later', '⏰', 'Remind me on a day', 'Hides it until the day you pick, then it comes back to To sort.'],
+  ['task', '✋', 'Only I can do it, and it’s more than a reply', 'Use rarely: real work for you, e.g. prepare a document or go somewhere. It becomes a task.'],
+  ['fyi', '👁', 'Just for information', 'Nothing to do. It moves to Done.'],
+];
+function mailOneView(id) {
+  const m = db.mail.find((x) => x.id === id);
+  if (!m) return show('Message', '#/in', '<div class="hint">Not found.</div>');
+  const subj = (m.subject || '').replace(/^(re|fw|fwd)\s*:\s*/gi, '').trim() || '(no subject)';
+  const full = m.text || m.snip || '';
+  const proj = [...dkTasks().filter((t) => dkOpen(t) && !dkFlowT(t)).map((t) => ['t:' + t.id, dkShort(t.what)]), ...db.requests.filter((r) => !r.closed).map((r) => ['r:' + r.id, 'Request: ' + (r.title || 'Untitled')])];
+  const v = show('Message', '#/in', `
+    <div class="card">
+      <div class="hint" style="margin:0">${MSRC[m.src]?.[0] || '•'} ${esc(MSRC[m.src]?.[1] || m.src)} · ${esc(mailWhen(m))}</div>
+      <div class="hint" style="margin:4px 0 0"><b>From</b> ${esc(mailWho(m))}</div>
+      <div class="label" style="font-size:17px;margin:6px 0">${esc(m.subject || '(no subject)')}</div>
+      <div style="white-space:pre-wrap;font-size:15px;line-height:1.45;max-height:60vh;overflow:auto">${esc(full) || '<span class="hint">No text.</span>'}</div>
+      ${!m.text ? '<div class="hint" style="margin:8px 0 0">Only the start of the message is here. Open it in Gmail to read the rest. (After the feed update to v12, whole messages come through.)</div>' : ''}
+      ${m.link ? `<a class="btn" href="${esc(m.link)}" target="_blank" style="display:block;text-align:center;margin-top:10px">Open in Gmail ↗</a>` : ''}
+    </div>
+    ${m.st === 'filed' || m.st === 'done' ? `<div class="verify ok"><div class="hint" style="margin:0">${m.st === 'done' ? 'Done.' : esc(MAIL_DONE[m.kind] || 'Saved')}${m.href ? ` <a href="${esc(m.href)}">Open ›</a>` : ''} <a href="#" id="undo">Undo</a></div></div>` : ''}
+    <h3>What does it need?</h3>
+    <div class="card" style="margin-bottom:8px"><textarea id="mNote" rows="2" placeholder="Optional: tell Claude what to say or what you decided (speak or type)">${esc(m.note || '')}</textarea>${micHtml('mNote')}</div>
+    <div class="list">${MAIL_ACT.map(([k, ic, t, d]) => `<button class="item" data-a="${k}" style="width:100%;border:0;text-align:left;align-items:flex-start"><span style="font-size:22px">${ic}</span><div class="main"><div class="t">${t}</div><div class="s">${d}</div></div></button>`).join('')}</div>
+    <div class="card" id="pickProj" hidden><div class="label">Which one?</div><select id="proj"><option value="">Choose…</option>${proj.map(([k, n]) => `<option value="${esc(k)}">${esc(String(n).slice(0, 90))}</option>`).join('')}</select><button class="btn primary" id="projGo" style="width:100%;margin-top:8px">Add as an update</button></div>
+    <div class="card" id="pickDay" hidden><div class="label">Bring it back on</div><input type="date" id="day" value="${esc(m.remind || '')}"><button class="btn primary" id="dayGo" style="width:100%;margin-top:8px">Remind me</button></div>
+    <details class="more"><summary>Other: a post idea, event, opportunity, occasion or talent</summary><div class="in">
+      <div class="list">${[['post', 'A content idea: becomes a post in the content planner'], ['event', 'An event or date: goes in the calendar'], ['engage', 'An opportunity with an outside organisation'], ['occasion', 'An occasion to mark (a day, a win, a farewell)'], ['talent', 'A student or staff talent to feature']].map(([k, d]) => `<button class="item" data-a="${k}" style="width:100%;border:0;text-align:left"><span style="font-size:20px">${MKIND[k]?.[0] || ''}</span><div class="main"><div class="t">${esc(MKIND[k]?.[1] || k)}</div><div class="s">${d}</div></div></button>`).join('')}</div></div></details>
+    ${db.reg.board?.v12 ? '' : '<div class="hint">Replies, questions and updates reach Claude once the feed is updated to v12. Until then they wait on this phone.</div>'}`);
+  wireMic(v);
+  const note = () => $('#mNote', v).value.trim();
+  const toClaude = (kind, extra = {}) => dkSet('Drafts', 'd_' + m.id, { kind, channel: 'Outlook (reply)', to: m.from || '', subject: 'RE: ' + subj, threadLink: m.link || '', status: 'todo', decision: note() || (kind === 'clarify' ? 'Ask what they need' : 'Draft a reply'), body: full.slice(0, 1500), ...extra });
+  const next = () => go(mailNew().length ? '#/in' : '#/flow');
+  const finish = (kind, msg) => { m.st = 'filed'; m.kind = kind; m.note = note(); save(); toast(msg); next(); };
+  $$('[data-a]', v).forEach((b) => (b.onclick = () => {
+    const k = b.dataset.a;
+    if (k === 'reply' || k === 'clarify') { toClaude(k); return finish(k, k === 'reply' ? 'Claude will draft the reply' : 'Claude will draft a question'); }
+    if (k === 'update') { $('#pickProj', v).hidden = false; $('#pickProj', v).scrollIntoView({ behavior: 'smooth' }); return; }
+    if (k === 'later') { $('#pickDay', v).hidden = false; $('#pickDay', v).scrollIntoView({ behavior: 'smooth' }); return; }
+    if (k === 'fyi') { m.st = 'done'; m.note = note(); save(); toast('Done'); return next(); }
+    const l = mailFile(m, k); toast(l ? `Saved as ${MKIND[k][1].toLowerCase()}` : 'Done'); if (l?.href) go(l.href); else next();
+  }));
+  $('#projGo', v).onclick = () => {
+    const val = $('#proj', v).value; if (!val) return toast('Choose one');
+    const t = val.slice(0, 1), pid = val.slice(2);
+    if (t === 'r') { const r = reqById(pid); if (r) { reqLog(r, `Update from ${mailWho(m)}: ${subj}${note() ? ' · ' + note() : ''}${m.link ? ' · ' + m.link : ''}`); m.href = '#/req/' + pid; } }
+    else toClaude('update', { taskId: pid, decision: note() || 'Update the task with this' });
+    finish('update', 'Added as an update');
+  };
+  $('#dayGo', v).onclick = () => { const d = $('#day', v).value; if (!d) return toast('Pick a day'); m.st = 'later'; m.remind = d; m.note = note(); save(); toast('Back on ' + fmtDay(d)); go('#/in'); };
+  $('#undo', v)?.addEventListener('click', (e) => { e.preventDefault(); m.st = 'new'; delete m.remind; save(); route(); });
 }
 const agoText = (t) => { const s = (Date.now() - t) / 1000; return s < 90 ? 'just now' : s < 5400 ? Math.round(s / 60) + ' min ago' : s < 86400 * 1.5 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' days ago'; };
 function shareSetupHtml() {
