@@ -370,6 +370,7 @@ const ROUTES = [
   [/^#\/settings$/, settingsView],
   [/^#\/tasks$/, tasksView],
   [/^#\/plan$/, dayPlanView],
+  [/^#\/pickup$/, pickupView],
   [/^#\/tasks\/done$/, doneTasksView],
   [/^#\/task\/(\w+)$/, taskView],
   [/^#\/engage$/, engageListView],
@@ -3732,6 +3733,7 @@ const HUBS = {
 };
 HUBS.services = { title: 'School services', parent: '#/', tiles: () => [
   ['#/photos', '📷', 'Official school photography', (() => { const sh = (db.shoots || [])[db.shoots.length - 1]; if (!sh) return 'Photo days, absentees, parent notices'; const g = shootGroups(); let d = 0, t = 0; for (const k of Object.keys(sh.classes)) { const c = classCount(sh, k, g); d += c.done; t += c.total; } return `${esc(sh.name || 'Photo day')}: ${d}/${t}`; })()],
+  ['#/pickup', '🖼', 'Photo pickup', db.pickup?.rows?.length ? `${db.pickup.rows.filter((r) => r.pw).length} sitting codes · ${Object.keys(db.pickup.sent).length} sent` : 'Sitting code and how to order, per student'],
   ['#/certs', '🎖', 'Certificates', (() => { const n = (db.certs?.campaigns || []).reduce((a, c) => a + (c.issued || []).length, 0); return n ? n + ' issued' : 'Appreciation, Kafu, Akhlaquna…'; })()],
   ['#/people', '👥', 'People lists', db.lists.length ? db.lists.reduce((n, l) => n + l.people.length, 0) + ' people · ' + listsAge() : 'Staff and students'],
   ['#/consent', '✅', 'Media consent', consentLists().length ? (() => { const c = consentStats(consentStudents()); return `${c.public} of ${c.total} cleared · ${c.pending} no reply`; })() : 'Before anything goes out'],
@@ -4361,6 +4363,7 @@ function reviewView(id) {
 }
 
 const VERSIONS = [
+  { v: '1.29', date: '2026-12-09', notes: ['Photo pickup (School services → 🖼 Photo pickup): choose a class, tap a student, and see their Pret-a-Portrait sitting code with a link to the sitting', 'One tap drafts the WhatsApp or email to the parent (English and Arabic): open the sitting, verify the email, order with the right name and grade, wait for the SMS, collect and sign at reception', 'Marks per student: steps sent, order arrived, collected. Load the sitting list from Drive (the CSV in the Claude work folder, or the company sheet as .xlsx)'] },
   { v: '1.28', date: '2026-12-07', notes: ['Plan today (Tasks → ☀️ Plan today): one card per open task. Swipe right = Do today, left = Schedule another day, up = Delegate (pick the person, the hand-over message is drafted), down = Skip (one tap for why)', 'A task moved to a later day for the second time asks what is holding it: on me → it goes into today’s Do list; on someone else → a follow-up message to them is drafted and logged', 'Each task keeps its moves and reasons, shown on the task and on its card'] },
   { v: '1.27', date: '2026-12-07', notes: ['Same on all your devices: the home-screen app, Safari and your laptop now share one copy of your work, kept in your Drive next to the Master Register. Each device loads it when it opens and saves your changes a few seconds later; if two devices changed things at once, they are merged', 'On a new device, paste the feed link once in My work → Drive card', 'Stays on each device only: the AI key, photos in the sorter, parent emails from photo rosters, signatures and fonts', 'Needs the people feed v11 (setup doc)'] },
   { v: '1.26', date: '2026-12-07', notes: ['Master Register: one Google Sheet in Drive (Claude work folder) now holds activities, requests, their files, open points, tasks and approvals. My work → Sync now brings in what is already in Drive (National Day 2026 is there: 5 requests with their PRF, SOW and form) and sends your changes back; after that it syncs quietly as you move around the app', 'Each request shows its files in Drive (folder, PRF, SOW, form, plans), whoever made them', 'Make PRF / SOW: asking again gives back the same file instead of a second copy', 'Needs the people feed v10 (setup doc). If the feed isn’t linked on this phone yet, paste its link (…/exec?key=…) right in the Master Register card'] },
@@ -4775,6 +4778,128 @@ function handOver(s, x, done) {
     pk.col = { at: Date.now(), by, rel: $('#hRel', box).value, how, staff: db.prefs.deskName || '', sig: sigId };
     save(); box.remove(); toast('Collected ✓'); done();
   };
+}
+
+// ================= photo pickup: sitting codes from the photo company, order instructions to parents =================
+// The sitting list (class, student, sitting code) is imported from the company's list in Drive. It is never in the code.
+db.pickup ||= { rows: [], sent: {}, ready: {}, got: {} };
+db.prefs.puLang ||= 'both';
+const PU_SITE = 'https://pret-a-portrait.net';
+const puGrade = (c) => { const k = String(c || '').trim(); const m = k.match(/^(\d+)/); if (m) return 'Grade ' + m[1]; return k.replace(/\s*[A-Z]$/, '') || k; };
+const puGradeAR = (c) => { const k = String(c || '').trim(); const m = k.match(/^(\d+)/); return m ? 'الصف ' + m[1] : k.replace(/\s*[A-Z]$/, '') || k; };
+const puOrder = (c) => { const k = String(c || ''); const m = k.match(/^(\d+)/); return (m ? 100 + +m[1] : /^PS3/i.test(k) ? 1 : /^PS4/i.test(k) ? 2 : /^KG/i.test(k) ? 3 : 99) + k.slice(-1).charCodeAt(0) / 1000; };
+const puClasses = () => [...new Set(db.pickup.rows.map((r) => r.c))].sort((a, b) => puOrder(a) - puOrder(b));
+const puUrl = (r) => `${PU_SITE}/?sittingPassword=${encodeURIComponent(r.pw)}`;
+const puKey = (r) => r.id || r.pw || r.n;
+function puImport(rows) {
+  rows = rows.filter((r) => r.some((c) => String(c ?? '').trim()));
+  const hi = rows.findIndex((r) => r.some((c) => /sitting password/i.test(String(c ?? '')))); if (hi < 0) throw new Error('No "Sitting Password" column');
+  const head = rows[hi].map((h) => String(h ?? '').trim().toLowerCase()), at = (...ns) => head.findIndex((h) => ns.includes(h));
+  const ix = { c: at('class', 'class / role'), id: at('student id', 'id'), n: at('name'), sur: at('surname'), first: at('first name'), pw: at('sitting password', 'sitting password / status'), t: at('type', 'group') };
+  const g = (r, k) => (ix[k] >= 0 ? String(r[ix[k]] ?? '').trim().replace(/\s+/g, ' ') : '');
+  const out = [];
+  for (const r of rows.slice(hi + 1)) {
+    const id = g(r, 'id'), fam = /FAM/i.test(id), pwRaw = g(r, 'pw'), pw = /^QTBZ\w+$/i.test(pwRaw) ? pwRaw : '';
+    const n = g(r, 'n') || (fam ? g(r, 'first') : [g(r, 'first'), g(r, 'sur')].filter(Boolean).join(' '));
+    if (!n || !g(r, 'c')) continue;
+    out.push({ c: g(r, 'c'), id, n, pw, t: g(r, 't') && !/^student$/i.test(g(r, 't')) ? g(r, 't') : fam ? 'Family' : /SPARE/i.test(id) ? 'Extra' : pw ? 'Student' : 'Absent' });
+  }
+  if (!out.length) throw new Error('No students found');
+  db.pickup.rows = out; db.pickup.at = Date.now(); save();
+  return out;
+}
+function puText(r, lang) {
+  const P = db.prefs, place = P.puPlace || 'the school reception', placeAR = P.puPlaceAR || 'استقبال المدرسة';
+  const en = `Dear Parent,
+
+Here is how to order ${r.n}'s official school photos from Pret-a-Portrait:
+
+1. Open ${puUrl(r)}
+   (or go to ${PU_SITE.replace('https://', '')} and enter the sitting code: ${r.pw})
+2. Enter your email address when asked, then verify it from the email they send you. This links the sitting to your email, and you can order from there.
+3. Place your order. Please enter the student’s name and grade correctly: ${r.n}, ${puGrade(r.c)} (class ${r.c}).
+4. Pret-a-Portrait will deliver the order to the school. You will get an SMS when your order is ready.
+5. When it is ready, please pass by ${place}, sign the collection form and collect the photos.
+
+Thank you,
+Tariq Bin Ziad School`;
+  const ar = `ولي الأمر الكريم،
+
+طريقة طلب الصور المدرسية الرسمية للطالب/ة ${r.n} من Pret-a-Portrait:
+
+١. افتحوا الرابط ${puUrl(r)}
+   (أو ادخلوا إلى ${PU_SITE.replace('https://', '')} وأدخلوا رمز الجلسة: ${r.pw})
+٢. أدخلوا بريدكم الإلكتروني عند الطلب، ثم أكّدوه من الرسالة التي تصلكم. بذلك ترتبط الجلسة ببريدكم ويمكنكم الطلب.
+٣. قدّموا الطلب، مع إدخال اسم الطالب/ة والصف بشكل صحيح: ${r.n}، ${puGradeAR(r.c)} (الشعبة ${r.c}).
+٤. تُسلَّم الطلبات إلى المدرسة، وتصلكم رسالة نصية (SMS) عندما يكون طلبكم جاهزًا.
+٥. عند جاهزيته، يُرجى التفضل إلى ${placeAR} والتوقيع على نموذج الاستلام واستلام الصور.
+
+شكرًا لكم،
+مدرسة طارق بن زياد`;
+  return lang === 'en' ? en : lang === 'ar' ? ar : en + '\n\n' + ar;
+}
+function pickupView() {
+  const P = db.pickup, cls = puClasses();
+  const sel = db.prefs.puClass && cls.includes(db.prefs.puClass) ? db.prefs.puClass : '';
+  const v = show('Photo pickup', '#/hub/services', `
+    ${P.rows.length ? `<div class="card"><div class="label">${P.rows.filter((r) => r.pw).length} sitting codes · ${cls.length} classes · ${P.rows.filter((r) => !r.pw).length} absent or refused · ${Object.keys(P.sent).length} parents sent the steps · list loaded ${fmtDay(P.at)}</div></div>` : `<div class="card"><div class="label">Load the sitting list first</div><div class="hint">Use “TBZ Photo pickup – sitting list (import into portal).csv” in your Claude work folder in Drive, or download the company sheet “TBZ Photoshoot Order ID and Absentees List” (Students &amp; Family Order IDs tab) as .xlsx or .csv.</div></div>`}
+    <div class="field"><div class="label">Class</div><select id="puC"><option value="">Choose a class…</option>${cls.map((c) => `<option${c === sel ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></div>
+    <input type="text" id="puQ" placeholder="Or search: name, student ID or sitting code" autocomplete="off">
+    <div class="list" id="puL" style="margin-top:8px"></div>
+    <div id="puD"></div>
+    <h3>Settings</h3>
+    <div class="pair"><div><div class="label">Collect from</div><input type="text" data-k="puPlace" placeholder="the school reception"></div><div><div class="label">بالعربية</div><input type="text" data-k="puPlaceAR" placeholder="استقبال المدرسة" dir="rtl"></div></div>
+    <div class="field"><div class="label">Message language</div><select data-k="puLang"><option value="both">English + Arabic</option><option value="en">English</option><option value="ar">Arabic</option></select></div>
+    <div class="row"><label class="btn">${P.rows.length ? 'Load a newer sitting list' : 'Load the sitting list'}<input type="file" id="puF" accept=".csv,.txt,.xlsx,.xls" hidden></label></div>
+    <div class="hint">Names and sitting codes come from the company’s list. They stay on your devices and your Drive.</div>`);
+  bind(v, db.prefs);
+  const row = (r) => { const k = puKey(r), s = P.sent[k], got = P.got[k];
+    return `<div class="item" data-pu="${esc(k)}"><div class="main"><div class="t">${esc(r.n)}</div><div class="s">${esc([r.c, r.t !== 'Student' && r.t, r.pw || 'No sitting'].filter(Boolean).join(' · '))}${got ? ' · <span class="cons ok">Collected</span>' : P.ready[k] ? ' · <span class="cons warn">Ready at reception</span>' : s ? ` · <span class="cons ok">Steps sent ${fmtDay(s.at)}</span>` : ''}</div></div></div>`; };
+  const detail = (r) => {
+    const k = puKey(r), s = P.sent[k];
+    if (!r.pw) return `<div class="card"><div class="label">${esc(r.n)} · ${esc(r.c)}</div><div class="hint">No sitting code: absent or refused on photo day. Ask the photo company about a make-up sitting.</div></div>`;
+    return `<div class="card" id="puCard"><div class="label">${esc(r.n)} · ${esc(puGrade(r.c))} · class ${esc(r.c)}${r.id && !/QTBZ/.test(r.id) ? ' · ID ' + esc(r.id) : ''}${r.t !== 'Student' ? ' · ' + esc(r.t) + ' sitting' : ''}</div>
+      <div style="font-size:26px;font-weight:700;letter-spacing:1px;margin:8px 0">${esc(r.pw)}</div>
+      <div class="row"><button class="btn" id="puCopy">Copy code</button><a class="btn" href="${esc(puUrl(r))}" target="_blank" rel="noopener">Open the sitting</a></div>
+      <div class="field"><div class="label">Parent email or mobile (optional, not saved)</div><input type="text" id="puTo" placeholder="name@… or 974…" autocomplete="off"></div>
+      <div class="row"><button class="btn primary" id="puWa">WhatsApp</button><button class="btn primary" id="puMail">Email</button><button class="btn" id="puMsg">Copy message</button></div>
+      <div class="row"><button class="btn" id="puReady">${P.ready[k] ? '✓ Ready at reception' : 'Order arrived at school'}</button><button class="btn" id="puGot">${P.got[k] ? '✓ Collected ' + fmtDay(P.got[k].at) : 'Collected (signed)'}</button></div>
+      ${s ? `<div class="hint">Steps sent ${fmtDay(s.at)} by ${esc(s.how)}.</div>` : ''}
+      <details style="margin-top:8px"><summary>Preview the message</summary><pre style="white-space:pre-wrap;font:inherit;font-size:14px">${esc(puText(r, db.prefs.puLang))}</pre></details></div>`;
+  };
+  let cur = null;
+  const open = (r) => {
+    cur = r; $('#puD', v).innerHTML = detail(r); const k = puKey(r);
+    const mark = (how) => { P.sent[k] = { at: Date.now(), how }; save(); };
+    const to = () => ($('#puTo', v)?.value || '').trim();
+    if (!r.pw) return;
+    $('#puCopy', v).onclick = async () => toast((await copyText(r.pw)) ? 'Code copied' : 'Could not copy');
+    $('#puWa', v).onclick = () => { const t = to(); mark('WhatsApp'); window.open(waHref(/@/.test(t) ? '' : t, puText(r, db.prefs.puLang)), '_blank'); render(); };
+    $('#puMail', v).onclick = () => { const t = to(); mark('email'); location.href = mailHref(/@/.test(t) ? t : '', 'School photos: how to order · طريقة طلب الصور المدرسية', puText(r, db.prefs.puLang)); render(); };
+    $('#puMsg', v).onclick = async () => { mark('copied message'); toast((await copyText(puText(r, db.prefs.puLang))) ? 'Message copied' : 'Could not copy'); render(); };
+    $('#puReady', v).onclick = () => { if (P.ready[k]) delete P.ready[k]; else P.ready[k] = Date.now(); save(); render(); };
+    $('#puGot', v).onclick = () => { if (P.got[k]) { if (!confirm('Undo collected?')) return; delete P.got[k]; } else P.got[k] = { at: Date.now(), staff: db.prefs.deskName || '' }; save(); render(); };
+    $('#puD', v).scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+  const render = () => {
+    const c = $('#puC', v).value, q = $('#puQ', v).value.trim().toLowerCase();
+    const xs = q ? P.rows.filter((r) => (r.n + ' ' + r.id + ' ' + r.pw).toLowerCase().includes(q)).slice(0, 30) : c ? P.rows.filter((r) => r.c === c) : [];
+    $('#puL', v).innerHTML = xs.map(row).join('') || (q || c ? '<div class="hint">No match.</div>' : '');
+    $$('[data-pu]', v).forEach((el) => (el.onclick = () => open(xs.find((r) => puKey(r) === el.dataset.pu))));
+    if (cur) open(cur);
+  };
+  $('#puC', v).onchange = (e) => { db.prefs.puClass = e.target.value; $('#puQ', v).value = ''; cur = null; $('#puD', v).innerHTML = ''; save(); render(); };
+  $('#puQ', v).oninput = () => { cur = null; $('#puD', v).innerHTML = ''; render(); };
+  $('#puF', v).onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      let rows;
+      if (/\.(xlsx|xls|xlsm)$/i.test(f.name)) { const X = await loadXLSX(); const wb = X.read(await f.arrayBuffer(), { type: 'array' }); const name = wb.SheetNames.find((n) => /order id/i.test(n) && /student/i.test(n)) || wb.SheetNames.find((n) => X.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: false }).slice(0, 5).some((r) => r.some((c) => /sitting password/i.test(String(c ?? ''))))) || wb.SheetNames[0]; rows = X.utils.sheet_to_json(wb.Sheets[name], { header: 1, raw: false }); }
+      else rows = splitRows(await f.text());
+      const out = puImport(rows); toast(`Sitting list: ${out.filter((r) => r.pw).length} codes in ${puClasses().length} classes`, 4000); route();
+    } catch (err) { toast('Could not read the list: ' + err.message, 5000); }
+  };
+  render();
 }
 
 // ================= strategic projects: yearbook, annual report, newsletters, media, partnerships, alumni, inventories =================
