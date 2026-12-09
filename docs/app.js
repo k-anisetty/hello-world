@@ -4363,6 +4363,7 @@ function reviewView(id) {
 }
 
 const VERSIONS = [
+  { v: '1.30', date: '2026-12-09', notes: ['Updates arrive by themselves: the app checks for a new version each time you come back to it and reloads into it (no more being stuck on an older version)', 'Version history (tap the version number on Home) has “Check for an update now”'] },
   { v: '1.29', date: '2026-12-09', notes: ['Photo pickup (School services → 🖼 Photo pickup): choose a class, tap a student, and see their Pret-a-Portrait sitting code with a link to the sitting', 'One tap drafts the WhatsApp or email to the parent (English and Arabic): open the sitting, verify the email, order with the right name and grade, wait for the SMS, collect and sign at reception', 'Marks per student: steps sent, order arrived, collected. Load the sitting list from Drive (the CSV in the Claude work folder, or the company sheet as .xlsx)'] },
   { v: '1.28', date: '2026-12-07', notes: ['Plan today (Tasks → ☀️ Plan today): one card per open task. Swipe right = Do today, left = Schedule another day, up = Delegate (pick the person, the hand-over message is drafted), down = Skip (one tap for why)', 'A task moved to a later day for the second time asks what is holding it: on me → it goes into today’s Do list; on someone else → a follow-up message to them is drafted and logged', 'Each task keeps its moves and reasons, shown on the task and on its card'] },
   { v: '1.27', date: '2026-12-07', notes: ['Same on all your devices: the home-screen app, Safari and your laptop now share one copy of your work, kept in your Drive next to the Master Register. Each device loads it when it opens and saves your changes a few seconds later; if two devices changed things at once, they are merged', 'On a new device, paste the feed link once in My work → Drive card', 'Stays on each device only: the AI key, photos in the sorter, parent emails from photo rosters, signatures and fonts', 'Needs the people feed v11 (setup doc)'] },
@@ -4407,7 +4408,18 @@ function whatsNew() {
 function versionsView() {
   db.prefs.seenVersion = APP_VERSION; save();
   show('Version history', '#/', `<div class="hint">This phone is on <b>v${APP_VERSION}</b>, updated ${esc(VERSIONS[0].date)}. The app updates itself when you open it online.</div>
+    <button class="btn" id="upNow" style="width:100%;margin-top:8px">Check for an update now</button>
     ${VERSIONS.map((x, i) => `<h3>v${esc(x.v)} · ${esc(x.date)}${i === 0 ? ' · current' : ''}</h3><div class="card"><div class="hint" style="margin:0">${x.notes.map((n) => '• ' + esc(n)).join('<br>')}</div></div>`).join('')}`);
+  $('#upNow').onclick = async () => {
+    toast('Checking…');
+    try {
+      const t = await (await fetch('app.js?check=' + Date.now(), { cache: 'no-store' })).text(), m = t.match(/\{ v: '([\d.]+)'/);
+      if (m && m[1] === APP_VERSION) return toast('You are on the latest version (v' + APP_VERSION + ')');
+      for (const r of (await navigator.serviceWorker?.getRegistrations?.()) || []) await r.update().catch(() => {});
+      for (const k of (await caches?.keys?.()) || []) await caches.delete(k);
+      toast('Updating to v' + (m ? m[1] : 'latest') + '…'); setTimeout(() => location.reload(), 600);
+    } catch { toast('Could not reach the site. Try again when online.'); }
+  };
 }
 
 // ---------- school photos: photo days, by class ----------
@@ -6501,7 +6513,16 @@ function shareSetupHtml() {
   window.addEventListener('online', () => { if (db.lists.some((l) => l.sourceUrl && l.error)) syncAll(true); flushCertQueue().catch(() => {}); flushEntityQueue().catch(() => {}); flushLog().catch(() => {}); });
   flushCertQueue().catch(() => {}); flushEntityQueue().catch(() => {}); flushLog().catch(() => {}); pullInbox().catch(() => {});
   document.fonts.addEventListener?.('loadingdone', () => { thumbCache.clear(); cur?.draw(); });
-  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    // Look for a new version each time the app comes back to the screen; switch to it as soon as it is installed.
+    const had = !!navigator.serviceWorker.controller; let reloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (!had || reloading) return; reloading = true; location.reload(); });
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
+      const up = () => reg.update().catch(() => {});
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') up(); });
+      setInterval(up, 30 * 60e3);
+    }).catch(() => {});
+  }
 })();
 
 // For automated checks.

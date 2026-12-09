@@ -1,5 +1,5 @@
 // Offline support: event venues often have poor signal.
-const CACHE = 'tbz-portal-v31';
+const CACHE = 'tbz-portal-v32';
 const SHELL = [
   './', 'index.html', 'styles.css', 'app.js', 'render.js', 'cert.js', 'submit.html', 'sample-pack.json', 'calendar-2026-27.json', 'manifest.webmanifest',
   'assets/logo-disc.png', 'assets/logo-disc-whitetext.png', 'assets/logo-white.png', 'assets/logo-color.png',
@@ -19,7 +19,9 @@ self.addEventListener('activate', (e) => {
 // Network first (so updates arrive), cache as fallback.
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
-  e.respondWith(fetch(e.request).then((r) => {
+  // Ask the server every time (no stale browser copy); the cache is only for offline.
+  const req = e.request.mode === 'navigate' ? new Request(e.request.url, { cache: 'no-cache', credentials: 'same-origin' }) : new Request(e.request, { cache: 'no-cache' });
+  e.respondWith(fetch(req).then((r) => {
     if (r.ok) { const copy = r.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy)); }
     return r;
   }).catch(() => caches.match(e.request, { ignoreSearch: true })));
