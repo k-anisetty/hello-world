@@ -2508,7 +2508,7 @@ async function regSync({ quiet = true } = {}) {
     if (Object.keys(rows).length) await feedPost({ action: 'regSave', who: 'App', rows });
     // Sent: the register now holds them. Keep them on top of the fresh copy until the next read confirms.
     const sentNow = { Tasks: pend.Tasks, Drafts: v12 ? pend.Drafts : {}, Playbooks: v12 ? pend.Playbooks : {} };
-    db.reg.board = { tasks: (T.Tasks || []).map((t) => ({ ...t, ...(sentNow.Tasks[t.id] || {}) })), drafts: (T.Drafts || []).map((d) => ({ ...d, ...(sentNow.Drafts[d.id] || {}) })), playbooks: T.Playbooks || [], v12 };
+    db.reg.board = { tasks: (T.Tasks || []).map((t) => ({ ...t, ...(sentNow.Tasks[t.id] || {}) })), drafts: [...(T.Drafts || []).map((d) => ({ ...d, ...(sentNow.Drafts[d.id] || {}) })), ...(db.reg.board.drafts || []).filter((d) => d.local && !(T.Drafts || []).some((x) => x.id === d.id))], playbooks: T.Playbooks || [], v12 };
     // Clear what was sent, but keep any tap made while this sync was running.
     for (const tab of Object.keys(sentNow)) for (const [id, p] of Object.entries(sentNow[tab])) if (JSON.stringify(db.reg.pend[tab][id]) === JSON.stringify(p)) delete db.reg.pend[tab][id];
     Object.assign(db.reg, { at: Date.now(), url: j.url || db.reg.url, err: '' }); save();
@@ -2560,6 +2560,46 @@ function dkSet(tab, id, patch) {
   db.reg.pend[tab][id] = { ...(db.reg.pend[tab][id] || {}), ...patch };
   save(); clearTimeout(dkSet._t); dkSet._t = setTimeout(() => regSync(), 1500);
 }
+// Instant replies, made on the phone the moment you choose: from the matching playbook and your note, or written by
+// ChatGPT straight away if an OpenAI key is set (Settings). Nothing waits for a scan; Claude only steps in if you ask.
+function dkPlaybookFor(text) {
+  const t = String(text || '').toLowerCase();
+  const words = (p) => `${p.name} ${p.when}`.toLowerCase().match(/[a-z]{5,}/g) || [];
+  let best = null, top = 0;
+  for (const p of db.reg.board.playbooks || []) { const n = words(p).filter((w) => t.includes(w)).length; if (n > top) { top = n; best = p; } }
+  if (/film|filming|shoot|photograph|record|media|camera/.test(t)) best = (db.reg.board.playbooks || []).find((p) => /film|media/i.test(p.name)) || best;
+  return top >= 2 || best ? best : null;
+}
+const dkFirst = (from) => { const n = String(from || '').replace(/<.*?>/g, '').replace(/"/g, '').trim().split(/[\s,]+/)[0]; return /^[A-Za-z؀-ۿ'-]{2,}$/.test(n) && !/@/.test(n) ? n : ''; };
+function dkTemplate(kind, m, note, pb) {
+  const hi = `Dear ${dkFirst(m.from) || '[name]'},`, me = db.prefs.myName ? '\n' + db.prefs.myName : '';
+  if (kind === 'clarify') return `${hi}\n\nThank you for your email. So I can help, could you please let me know ${note || 'what exactly you need from PR, by when, and who else is involved'}?\n\nKind regards,${me}`;
+  const said = note ? note.replace(/\s+/g, ' ').trim().replace(/^./, (c) => c.toUpperCase()).replace(/([^.!?])$/, '$1.') : '[your answer]';
+  return `${hi}\n\nThank you for your email.\n\n${said}${pb?.rule ? '\n\n[Playbook “' + pb.name + '”: ' + pb.rule.split('\n').slice(0, 3).join(' ') + ']' : ''}\n\nKind regards,${me}`;
+}
+async function dkWrite(kind, m, note, pb, current = '') {
+  if (!db.prefs.aiKey || aiApp() !== 'chatgpt') return null;
+  const prompt = `You write short, warm, professional emails for the PR coordinator of Tariq Bin Ziad School (Qatar Foundation). ${kind === 'clarify' ? 'Write a brief reply asking the sender what exactly they need.' : current ? 'Rewrite the draft below following the instruction.' : 'Write the reply.'}
+Follow the instruction exactly. Do not invent names, dates, numbers or commitments; where something is unknown write [square brackets]. Keep it under 150 words. Same language as the email. Sign off "Kind regards," and the name "${db.prefs.myName || ''}".
+${pb ? `House rule for this kind of request (${pb.name}): ${pb.rule}${pb.lessons ? '\nLessons: ' + pb.lessons : ''}` : ''}
+Instruction from the coordinator: ${note || '(none: a polite, useful reply)'}
+${current ? 'Current draft:\n' + current + '\n' : ''}Email from ${String(m.from || '').replace(/<.*?>/g, '')} — subject "${m.subject || ''}":
+${String(m.text || m.snip || m.body || '').slice(0, 3000)}
+Answer only with JSON: {"body":"..."}`;
+  try { const a = await askAI(prompt); return a ? String(parseAnswer(a).body || '').trim() || null : null; } catch (e) { toast('ChatGPT: ' + e.message, 4000); return null; }
+}
+// Make the draft now, show it, and save it to the register (as ready: no scan needed).
+async function dkDraftNow(kind, m, note) {
+  const subj = (m.subject || '').replace(/^(re|fw|fwd)\s*:\s*/gi, '').trim() || '(no subject)';
+  const pb = kind === 'reply' ? dkPlaybookFor(`${m.subject} ${m.text || m.snip || ''}`) : null;
+  toast(db.prefs.aiKey && aiApp() === 'chatgpt' ? 'Writing the reply…' : 'Draft ready', 2000);
+  const body = (await dkWrite(kind, m, note, pb)) || dkTemplate(kind, m, note, pb);
+  const row = { id: 'd_' + m.id, taskId: '', kind, channel: 'Outlook (reply)', to: m.from || '', cc: '', subject: 'RE: ' + subj, body, threadLink: m.link || '', playbook: pb?.name || '', status: 'ready', decision: note || '', note: /\[[^\]]+\]/.test(body) ? 'Fill in what is in [square brackets] before sending.' : '', updated: new Date().toISOString().slice(0, 16).replace('T', ' ') };
+  const b = db.reg.board.drafts; const i = b.findIndex((d) => d.id === row.id);
+  i >= 0 ? (b[i] = { ...b[i], ...row, local: true }) : b.push({ ...row, local: true });
+  dkSet('Drafts', row.id, row);
+  return row.id;
+}
 const dkPri = (t) => { const s = dkNum(t.score); return s >= 75 ? 'p1' : s >= 50 ? 'p2' : s >= 25 ? 'p3' : 'p4'; };
 const DK_PRI = { p1: ['P1', 'var(--red)'], p2: ['P2', 'var(--orange)'], p3: ['P3', 'var(--tint)'], p4: ['P4', 'var(--text2)'] };
 const dkBadge = (t) => { const [l, c] = DK_PRI[dkPri(t)]; return `<span class="badge" style="color:#fff;background:${c}">${l}</span>`; };
@@ -2606,11 +2646,12 @@ function rtView(id) {
       <div class="label" style="font-size:17px">${esc(t.what)}</div>
       ${kv('Why:', t.why)}${kv('If not done:', t.ifNot)}${kv('Reason:', t.reason)}${kv('With:', t.whom)}${kv('Best time / channel:', t.when)}${kv('Campus:', t.campus)}${kv('Source:', t.source)}
       <div class="hint" style="margin:4px 0">Score ${esc(t.score || '–')} = impact ${esc(t.impact || '–')} × urgency ${esc(t.urgency || '–')} × fit (${esc(t.align || '–')})</div></div>
-    ${dkDrafts().filter((d) => d.taskId === t.id && d.kind !== 'brief').map(dkDraftRow).join('') ? `<div class="list">${dkDrafts().filter((d) => d.taskId === t.id && d.kind !== 'brief').map(dkDraftRow).join('')}</div>` : ''}
+    ${dkDrafts().filter((d) => d.taskId === t.id && !['brief', 'update'].includes(d.kind)).map(dkDraftRow).join('') ? `<div class="list">${dkDrafts().filter((d) => d.taskId === t.id && !['brief', 'update'].includes(d.kind)).map(dkDraftRow).join('')}</div>` : ''}
+    ${dkDrafts().filter((d) => d.taskId === t.id && d.kind === 'update').map((d) => `<div class="hint" style="margin:6px 16px">📁 <b>${esc(d.updated || '')}</b> ${esc(d.subject || '')} · ${esc(dkWho(d.to))}${d.decision ? ' · ' + esc(d.decision) : ''}${d.threadLink ? ` · <a href="${esc(d.threadLink)}" target="_blank">email</a>` : ''}</div>`).join('')}
     <h3>Decide</h3>
     <div class="list">
       <button class="item" data-s="doing" style="width:100%;border:0;text-align:left"><span style="font-size:22px">✋</span><div class="main"><div class="t">I’ll do it</div><div class="s">Moves to “You’re on it”</div></div></button>
-      <button class="item" data-s="claude" style="width:100%;border:0;text-align:left"><span style="font-size:22px">🤖</span><div class="main"><div class="t">Hand to Claude</div><div class="s">Claude drafts, prepares or finishes it and puts the result in Replies</div></div></button>
+      <button class="item" data-s="claude" style="width:100%;border:0;text-align:left"><span style="font-size:22px">🤖</span><div class="main"><div class="t">Hand to Claude</div><div class="s">Claude drafts, prepares or finishes it within the hour; the result appears in Replies</div></div></button>
       <button class="item" data-s="waiting" style="width:100%;border:0;text-align:left"><span style="font-size:22px">👥</span><div class="main"><div class="t">Needs someone else</div><div class="s">Claude prepares what they need to see or approve</div></div></button>
       <button class="item" data-s="redirect" style="width:100%;border:0;text-align:left"><span style="font-size:22px">↪︎</span><div class="main"><div class="t">Not mine: redirect</div><div class="s">Claude drafts a short hand-off to the right owner</div></div></button>
       <button class="item" data-s="done" style="width:100%;border:0;text-align:left"><span style="font-size:22px">✅</span><div class="main"><div class="t">Done</div></div></button>
@@ -2669,7 +2710,7 @@ function draftView(id) {
     <h3>After sending</h3>
     <div class="list">
       <button class="item" id="dkSent" style="width:100%;border:0;text-align:left"><span style="font-size:22px">✅</span><div class="main"><div class="t">Sent</div><div class="s">Closes the reply; the task moves on</div></div></button>
-      <button class="item" id="dkRedo" style="width:100%;border:0;text-align:left"><span style="font-size:22px">✏️</span><div class="main"><div class="t">Change it</div><div class="s">Tell Claude what to change; the playbook learns</div></div></button>
+      <button class="item" id="dkRedo" style="width:100%;border:0;text-align:left"><span style="font-size:22px">✏️</span><div class="main"><div class="t">Rewrite it</div><div class="s">${db.prefs.aiKey && aiApp() === 'chatgpt' ? 'Say what to change; it is rewritten now' : 'Edit the text above yourself, or say what to change and Claude rewrites it within the hour'}</div></div></button>
       <button class="item" id="dkNo" style="width:100%;border:0;text-align:left"><span style="font-size:22px">🚫</span><div class="main"><div class="t">Not needed</div><div class="s">Say why, so Claude doesn’t draft this kind again</div></div></button>
     </div>
     <div class="card" style="margin-top:10px"><textarea id="dkWhy" rows="2" placeholder="What to change, or why not (speak or type)"></textarea>${micHtml('dkWhy')}</div>`);
@@ -2682,7 +2723,14 @@ function draftView(id) {
   $('#dkMail', v).onclick = (e) => { e.preventDefault(); keep(); location.href = mailHref(addr(d.to), d.subject || '', body()); };
   const why = () => $('#dkWhy', v).value.trim();
   $('#dkSent', v).onclick = () => { dkSet('Drafts', d.id, { status: 'sent', decision: edited() ? 'sent after your edits' : 'sent as drafted', ...(edited() ? { body: body() } : {}) }); if (d.taskId) dkSet('Tasks', d.taskId, { status: 'waiting', review: (dkTasks().find((t) => t.id === d.taskId)?.review || '') }); toast('Marked sent'); go('#/'); };
-  $('#dkRedo', v).onclick = () => { if (!why()) { $('#dkWhy', v).focus(); return toast('Say what to change'); } dkSet('Drafts', d.id, { status: 'redo', decision: 'change: ' + why() }); toast('Claude will redraft'); go('#/'); };
+  $('#dkRedo', v).onclick = async () => {
+    if (!why()) { $('#dkWhy', v).focus(); return toast('Say what to change'); }
+    if (db.prefs.aiKey && aiApp() === 'chatgpt') {
+      toast('Rewriting…'); const nb = await dkWrite(d.kind === 'clarify' ? 'clarify' : 'reply', { from: d.to, subject: d.subject, body: '' }, why(), (db.reg.board.playbooks || []).find((p) => p.name === d.playbook), body());
+      if (nb) { $('#dkBody', v).value = nb; dkSet('Drafts', d.id, { body: nb, decision: 'rewritten: ' + why() }); $('#dkWhy', v).value = ''; return toast('Rewritten'); }
+    }
+    dkSet('Drafts', d.id, { status: 'redo', decision: 'change: ' + why() }); toast('Claude rewrites it within the hour'); go('#/');
+  };
   $('#dkNo', v).onclick = () => { if (!why()) { $('#dkWhy', v).focus(); return toast('Say why (one line)'); } dkSet('Drafts', d.id, { status: 'rejected', decision: 'not needed: ' + why() }); toast('Noted'); go('#/'); };
 }
 
@@ -2698,7 +2746,7 @@ function flowView() {
     <a class="item" href="#/in"><div class="main"><div class="t">Open the inbox</div></div><span class="chev">›</span></a></div>
     <h3>Quick checks and messages · ${quick.length}</h3>
     <div class="list">${quick.map((t) => `<div class="item" data-q="${esc(t.id)}">${dkBadge(t)}<div class="main"><a href="#/rt/${esc(t.id)}" style="color:inherit;text-decoration:none"><div class="t">${esc(dkShort(t.what))}</div><div class="s">${esc(t.whom || t.reason || '')}</div></a></div><button class="btn" data-qs="claude" style="flex:none;padding:6px 10px;font-size:14px">🤖</button><button class="btn" data-qs="done" style="flex:none;padding:6px 10px;font-size:14px">✓</button></div>`).join('') || '<div class="hint" style="padding:10px 4px">None.</div>'}</div>
-    <div class="hint">🤖 = Claude writes it for you (it appears in Replies). ✓ = done.</div>`);
+    <div class="hint">🤖 = Claude does it within the hour (the result appears in Replies). ✓ = done.</div>`);
   $$('[data-qs]', v).forEach((b) => (b.onclick = () => { const id = b.closest('[data-q]').dataset.q; dkSet('Tasks', id, { status: b.dataset.qs }); toast(b.dataset.qs === 'done' ? 'Done' : 'Claude will draft it'); route(); }));
 }
 
@@ -4584,6 +4632,7 @@ function reviewView(id) {
 }
 
 const VERSIONS = [
+  { v: '2.3', date: '2026-12-09', notes: ['Your choices act at once. “It needs a reply” and “It’s unclear” open the drafted reply straight away: from your note and the matching playbook, or written in full by ChatGPT in seconds if an OpenAI key is set in Settings', '“Rewrite it” on a reply rewrites it on the spot (with the key); without it, edit the text yourself or Claude rewrites it within the hour', 'Updates you add to a project show on that project at once', 'Only “Hand to Claude” waits for Claude (within the hour)'] },
   { v: '2.2', date: '2026-12-09', notes: ['“Open in Gmail” opens the Gmail app on the iPhone (the subject is copied: tap Search in Gmail and paste) and the email itself in Gmail on the web on a computer. Emails forwarded from Outlook also offer “Open Outlook”'] },
   { v: '2.1', date: '2026-12-09', notes: ['Key work and flow are now apart. Home shows your key work (projects and deliverables) first; emails, messages, replies and quick checks sit in one Flow screen you clear two or three times a day', 'An email is a trigger, not a task: open a message to read all of it, then choose what it needs. A reply (Claude drafts it), an update to something you already have, new work, a question back, a reminder on a day, a task only you can do, or nothing. Each choice says what it does', 'Needs the people feed v12 for whole messages and for Claude to draft replies'] },
   { v: '2.0', date: '2026-12-09', notes: ['Home starts with Decide: the replies Claude has drafted for you and the tasks to decide, by priority (P1 today, P2 this week, P3 schedule, P4 later or drop), each with why it matters, what breaks if not done, who and the best time', 'Replies ready: check the draft, edit it if you like, tap “Copy & open Outlook”, then Reply all and paste. Mark it Sent, ask for a change, or say it is not needed; Claude learns from each', 'Each task has one-tap decisions: I’ll do it, Hand to Claude, Needs someone else, Not mine (redirect), Done, Drop. Speak or type a note; change a priority you disagree with', 'Playbooks: how each kind of request is answered (e.g. a filming request at the school). Your corrections are added as lessons', 'Needs the people feed v12 (setup doc in Drive) for replies and playbooks; tasks work with v11'] },
@@ -6694,13 +6743,13 @@ function mailCard(m) {
     ${m.snip ? `<div class="hint" style="margin:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${esc(m.snip)}</div>` : ''}
     <div class="hint" style="margin:6px 0 0;color:var(--tint)">${sorted ? sorted + ' · ' : ''}Read and decide ›</div></a>`;
 }
-const MAIL_DONE = { reply: 'Claude drafts the reply', clarify: 'Claude drafts a question back', update: 'Added to a project' };
+const MAIL_DONE = { reply: 'Reply drafted', clarify: 'Question drafted', update: 'Added to a project' };
 // One message: read all of it, then say what it needs. An email is a trigger: most need a reply or nothing.
 const MAIL_ACT = [
-  ['reply', '✉️', 'It needs a reply', 'Claude drafts the reply; it shows up in Replies ready for you to check, copy and send. No task is made.'],
+  ['reply', '✉️', 'It needs a reply', 'The reply is drafted now, from your note and the matching playbook. Check it, copy, send. No task is made.'],
   ['update', '📁', 'It’s about something I’m already working on', 'Adds it to that project or request as an update. Nothing new is made.'],
   ['request', '🆕', 'It starts new work', 'Something with steps, a budget, approvals or a deadline. It becomes a request you track, with its own checklist.'],
-  ['clarify', '❓', 'It’s unclear', 'Claude drafts a short question back to the sender, so they tell you what they actually need.'],
+  ['clarify', '❓', 'It’s unclear', 'A short question back to the sender is drafted now, so they tell you what they actually need.'],
   ['later', '⏰', 'Remind me on a day', 'Hides it until the day you pick, then it comes back to To sort.'],
   ['task', '✋', 'Only I can do it, and it’s more than a reply', 'Use rarely: real work for you, e.g. prepare a document or go somewhere. It becomes a task.'],
   ['fyi', '👁', 'Just for information', 'Nothing to do. It moves to Done.'],
@@ -6728,7 +6777,7 @@ function mailOneView(id) {
     <div class="card" id="pickDay" hidden><div class="label">Bring it back on</div><input type="date" id="day" value="${esc(m.remind || '')}"><button class="btn primary" id="dayGo" style="width:100%;margin-top:8px">Remind me</button></div>
     <details class="more"><summary>Other: a post idea, event, opportunity, occasion or talent</summary><div class="in">
       <div class="list">${[['post', 'A content idea: becomes a post in the content planner'], ['event', 'An event or date: goes in the calendar'], ['engage', 'An opportunity with an outside organisation'], ['occasion', 'An occasion to mark (a day, a win, a farewell)'], ['talent', 'A student or staff talent to feature']].map(([k, d]) => `<button class="item" data-a="${k}" style="width:100%;border:0;text-align:left"><span style="font-size:20px">${MKIND[k]?.[0] || ''}</span><div class="main"><div class="t">${esc(MKIND[k]?.[1] || k)}</div><div class="s">${d}</div></div></button>`).join('')}</div></div></details>
-    ${db.reg.board?.v12 ? '' : '<div class="hint">Replies, questions and updates reach Claude once the feed is updated to v12. Until then they wait on this phone.</div>'}`);
+    <div class="hint">${db.prefs.aiKey && aiApp() === 'chatgpt' ? 'Replies are written by ChatGPT as soon as you choose (the email text is sent to OpenAI with your key).' : 'Replies are drafted at once from your note and the playbook. For fully written replies straight away, add an OpenAI key in Settings → ChatGPT.'}</div>`);
   wireMic(v); wireGmail(v);
   const note = () => $('#mNote', v).value.trim();
   const toClaude = (kind, extra = {}) => dkSet('Drafts', 'd_' + m.id, { kind, channel: 'Outlook (reply)', to: m.from || '', subject: 'RE: ' + subj, threadLink: m.link || '', status: 'todo', decision: note() || (kind === 'clarify' ? 'Ask what they need' : 'Draft a reply'), body: full.slice(0, 1500), ...extra });
@@ -6736,7 +6785,7 @@ function mailOneView(id) {
   const finish = (kind, msg) => { m.st = 'filed'; m.kind = kind; m.note = note(); save(); toast(msg); next(); };
   $$('[data-a]', v).forEach((b) => (b.onclick = () => {
     const k = b.dataset.a;
-    if (k === 'reply' || k === 'clarify') { toClaude(k); return finish(k, k === 'reply' ? 'Claude will draft the reply' : 'Claude will draft a question'); }
+    if (k === 'reply' || k === 'clarify') { b.disabled = true; dkDraftNow(k, m, note()).then((did) => { m.st = 'filed'; m.kind = k; m.note = note(); m.href = '#/draft/' + did; save(); go('#/draft/' + did); }); return; }
     if (k === 'update') { $('#pickProj', v).hidden = false; $('#pickProj', v).scrollIntoView({ behavior: 'smooth' }); return; }
     if (k === 'later') { $('#pickDay', v).hidden = false; $('#pickDay', v).scrollIntoView({ behavior: 'smooth' }); return; }
     if (k === 'fyi') { m.st = 'done'; m.note = note(); save(); toast('Done'); return next(); }
@@ -6746,7 +6795,7 @@ function mailOneView(id) {
     const val = $('#proj', v).value; if (!val) return toast('Choose one');
     const t = val.slice(0, 1), pid = val.slice(2);
     if (t === 'r') { const r = reqById(pid); if (r) { reqLog(r, `Update from ${mailWho(m)}: ${subj}${note() ? ' · ' + note() : ''}${m.link ? ' · ' + m.link : ''}`); m.href = '#/req/' + pid; } }
-    else toClaude('update', { taskId: pid, decision: note() || 'Update the task with this' });
+    else { const row = { id: 'd_' + m.id, taskId: pid, kind: 'update', subject: subj, to: m.from || '', threadLink: m.link || '', body: full.slice(0, 1500), status: 'logged', decision: note() || '', updated: new Date().toISOString().slice(0, 16).replace('T', ' ') }; db.reg.board.drafts.push({ ...row, local: true }); dkSet('Drafts', row.id, row); m.href = '#/rt/' + pid; }
     finish('update', 'Added as an update');
   };
   $('#dayGo', v).onclick = () => { const d = $('#day', v).value; if (!d) return toast('Pick a day'); m.st = 'later'; m.remind = d; m.note = note(); save(); toast('Back on ' + fmtDay(d)); go('#/in'); };
