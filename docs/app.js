@@ -809,6 +809,21 @@ const engById = (id) => db.engagements.find((g) => g.id === id);
 const digits = (p) => String(p || '').replace(/\D/g, '').replace(/^00/, '').replace(/^(\d{8})$/, '974$1');
 const telHref = (p) => 'tel:+' + digits(p);
 const waHref = (p, text = '') => `https://wa.me/${digits(p)}${text ? '?text=' + encodeURIComponent(text) : ''}`;
+// Gmail: on the iPhone, open the Gmail app (it has no link to one email, so the subject is copied first: paste it
+// in the app's search). On a computer, open the email itself in Gmail on the web.
+const IS_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const gmailBtn = (link, subject, label = 'Open in Gmail', cls = 'btn') => (link ? `<a class="${cls}" data-gm="${esc(link)}" data-gs="${esc(subject || '')}" href="${esc(link)}" target="_blank">${IS_IOS ? '📱 ' : ''}${label}${IS_IOS ? '' : ' ↗'}</a>` : '');
+function wireGmail(root) {
+  $$('[data-gm]', root).forEach((a) => a.addEventListener('click', async (e) => {
+    if (!IS_IOS) return; // a computer follows the web link
+    e.preventDefault();
+    const subj = a.dataset.gs.replace(/^(re|fw|fwd)\s*:\s*/gi, '').trim();
+    if (subj) await copyText(subj);
+    location.href = 'googlegmail://';
+    setTimeout(() => { if (document.visibilityState === 'visible') location.href = a.dataset.gm; }, 1500); // no Gmail app: the web
+    if (subj) toast('Subject copied. In Gmail, tap Search and paste.', 5000);
+  }));
+}
 const mailHref = (to, subject = '', body = '') => `mailto:${encodeURIComponent(to || '').replace(/%2C/g, ',').replace(/%40/g, '@')}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 function contactLinks(c) {
   return [
@@ -2647,7 +2662,7 @@ function draftView(id) {
     </div>
     <div class="row" style="margin-top:0">
       <a class="btn" id="dkNew" href="#">New email in Outlook (filled in)</a>
-      ${d.threadLink ? `<a class="btn ghost" href="${esc(d.threadLink)}" target="_blank">Original in Gmail</a>` : ''}
+      ${gmailBtn(d.threadLink, d.subject, 'Original in Gmail', 'btn ghost')}
       <a class="btn ghost" id="dkMail" href="#">Mail app</a>
     </div>
     <div class="hint">To reply in the same thread: tap “Copy &amp; open Outlook”, open the email, Reply all, paste. Check the To and Cc above.</div>
@@ -2658,7 +2673,7 @@ function draftView(id) {
       <button class="item" id="dkNo" style="width:100%;border:0;text-align:left"><span style="font-size:22px">🚫</span><div class="main"><div class="t">Not needed</div><div class="s">Say why, so Claude doesn’t draft this kind again</div></div></button>
     </div>
     <div class="card" style="margin-top:10px"><textarea id="dkWhy" rows="2" placeholder="What to change, or why not (speak or type)"></textarea>${micHtml('dkWhy')}</div>`);
-  wireMic?.(v);
+  wireMic?.(v); wireGmail(v);
   const edited = () => body() !== (d.body || '');
   const keep = () => { if (edited()) dkSet('Drafts', d.id, { body: body(), decision: 'edited by you' }); };
   $('#dkCopy', v).onclick = async () => { keep(); toast((await copyText(body())) ? 'Copied' : 'Select the text and copy'); };
@@ -4569,6 +4584,7 @@ function reviewView(id) {
 }
 
 const VERSIONS = [
+  { v: '2.2', date: '2026-12-09', notes: ['“Open in Gmail” opens the Gmail app on the iPhone (the subject is copied: tap Search in Gmail and paste) and the email itself in Gmail on the web on a computer. Emails forwarded from Outlook also offer “Open Outlook”'] },
   { v: '2.1', date: '2026-12-09', notes: ['Key work and flow are now apart. Home shows your key work (projects and deliverables) first; emails, messages, replies and quick checks sit in one Flow screen you clear two or three times a day', 'An email is a trigger, not a task: open a message to read all of it, then choose what it needs. A reply (Claude drafts it), an update to something you already have, new work, a question back, a reminder on a day, a task only you can do, or nothing. Each choice says what it does', 'Needs the people feed v12 for whole messages and for Claude to draft replies'] },
   { v: '2.0', date: '2026-12-09', notes: ['Home starts with Decide: the replies Claude has drafted for you and the tasks to decide, by priority (P1 today, P2 this week, P3 schedule, P4 later or drop), each with why it matters, what breaks if not done, who and the best time', 'Replies ready: check the draft, edit it if you like, tap “Copy & open Outlook”, then Reply all and paste. Mark it Sent, ask for a change, or say it is not needed; Claude learns from each', 'Each task has one-tap decisions: I’ll do it, Hand to Claude, Needs someone else, Not mine (redirect), Done, Drop. Speak or type a note; change a priority you disagree with', 'Playbooks: how each kind of request is answered (e.g. a filming request at the school). Your corrections are added as lessons', 'Needs the people feed v12 (setup doc in Drive) for replies and playbooks; tasks work with v11'] },
   { v: '1.30', date: '2026-12-09', notes: ['Updates arrive by themselves: the app checks for a new version each time you come back to it and reloads into it (no more being stuck on an older version)', 'Version history (tap the version number on Home) has “Check for an update now”'] },
@@ -6702,7 +6718,7 @@ function mailOneView(id) {
       <div class="label" style="font-size:17px;margin:6px 0">${esc(m.subject || '(no subject)')}</div>
       <div style="white-space:pre-wrap;font-size:15px;line-height:1.45;max-height:60vh;overflow:auto">${esc(full) || '<span class="hint">No text.</span>'}</div>
       ${!m.text ? '<div class="hint" style="margin:8px 0 0">Only the start of the message is here. Open it in Gmail to read the rest. (After the feed update to v12, whole messages come through.)</div>' : ''}
-      ${m.link ? `<a class="btn" href="${esc(m.link)}" target="_blank" style="display:block;text-align:center;margin-top:10px">Open in Gmail ↗</a>` : ''}
+      ${m.link ? `<div class="row" style="margin:10px 0 0">${gmailBtn(m.link, m.subject)}${IS_IOS && m.src === 'Microsoft' ? '<a class="btn ghost" href="ms-outlook://emails">Open Outlook</a>' : ''}</div>` : ''}
     </div>
     ${m.st === 'filed' || m.st === 'done' ? `<div class="verify ok"><div class="hint" style="margin:0">${m.st === 'done' ? 'Done.' : esc(MAIL_DONE[m.kind] || 'Saved')}${m.href ? ` <a href="${esc(m.href)}">Open ›</a>` : ''} <a href="#" id="undo">Undo</a></div></div>` : ''}
     <h3>What does it need?</h3>
@@ -6713,7 +6729,7 @@ function mailOneView(id) {
     <details class="more"><summary>Other: a post idea, event, opportunity, occasion or talent</summary><div class="in">
       <div class="list">${[['post', 'A content idea: becomes a post in the content planner'], ['event', 'An event or date: goes in the calendar'], ['engage', 'An opportunity with an outside organisation'], ['occasion', 'An occasion to mark (a day, a win, a farewell)'], ['talent', 'A student or staff talent to feature']].map(([k, d]) => `<button class="item" data-a="${k}" style="width:100%;border:0;text-align:left"><span style="font-size:20px">${MKIND[k]?.[0] || ''}</span><div class="main"><div class="t">${esc(MKIND[k]?.[1] || k)}</div><div class="s">${d}</div></div></button>`).join('')}</div></div></details>
     ${db.reg.board?.v12 ? '' : '<div class="hint">Replies, questions and updates reach Claude once the feed is updated to v12. Until then they wait on this phone.</div>'}`);
-  wireMic(v);
+  wireMic(v); wireGmail(v);
   const note = () => $('#mNote', v).value.trim();
   const toClaude = (kind, extra = {}) => dkSet('Drafts', 'd_' + m.id, { kind, channel: 'Outlook (reply)', to: m.from || '', subject: 'RE: ' + subj, threadLink: m.link || '', status: 'todo', decision: note() || (kind === 'clarify' ? 'Ask what they need' : 'Draft a reply'), body: full.slice(0, 1500), ...extra });
   const next = () => go(mailNew().length ? '#/in' : '#/flow');
