@@ -405,12 +405,12 @@ function igBlock(ctx, text, rtl, size, maxW) {
   return out;
 }
 function igDraw(ctx, lines, rtl, size, topY) {
-  const lh = Math.round(size * 1.32), padX = Math.round(size * 0.32), r = Math.round(size * 0.22);
+  const lh = Math.round(size * 1.32), padX = Math.round(size * 0.32);
   ctx.font = `500 ${size}px ${rtl ? IG_AR : IG_EN}`;
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.direction = rtl ? 'rtl' : 'ltr';
   lines.forEach((ln, i) => {
     const w = ctx.measureText(ln).width + padX * 2, y = topY + i * lh;
-    ctx.fillStyle = '#FFFFFF'; roundRect(ctx, (W - w) / 2, y, w, lh + 1, r); ctx.fill();
+    ctx.fillStyle = '#FFFFFF'; ctx.fillRect(Math.round((W - w) / 2), y, Math.round(w), lh + 1);
   });
   ctx.fillStyle = '#000000';
   lines.forEach((ln, i) => ctx.fillText(ln, W / 2, topY + i * lh + lh / 2 + (rtl ? 2 : 1)));

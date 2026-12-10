@@ -155,7 +155,41 @@ function slideFor(ev, st) {
     nameEN: sp.nameEN || '', nameAR: sp.nameAR || '', roleEN: sp.roleEN || '', roleAR: sp.roleAR || '',
   };
   for (const k of Object.keys(d)) s[k] = st[k] || d[k] || '';
+  const o = ev.opts;
+  if (o) {
+    if (o.title === false) { s.kickerEN = ''; s.kickerAR = ''; }
+    if (o.ar === false && o.en !== false) s.lang = 'en';
+    else if (o.en === false && o.ar !== false) s.lang = 'ar';
+  }
   return s;
+}
+// Settings that apply to every story of an event (set once on the event page).
+function evOpts(ev) { return (ev.opts ||= { title: true, ar: true, en: true }); }
+function evOptsHtml(ev) {
+  const o = evOpts(ev), ig = /^ig-/.test(ev.lookId || '');
+  const box = (k, on, label, sub) => `<label class="check"><input type="checkbox" data-o="${k}" ${on ? 'checked' : ''}><span>${label}${sub ? `<span class="hint" style="display:block;margin:0">${sub}</span>` : ''}</span></label>`;
+  return `<div class="card" id="evOpts"><div class="label">For all stories in this event</div>
+    ${box('ig', ig, 'Simple Instagram look', 'The team’s text in white boxes, iPhone font, Arabic first, bottom of the safe zone. No titles or design.')}
+    ${box('title', o.title !== false, 'Title line on top (event name)', ig ? 'The simple look never shows it.' : '')}
+    ${box('ar', o.ar !== false, 'Arabic text')}
+    ${box('en', o.en !== false, 'English text')}
+    ${box('logo', ev.lookId === 'ig-tbz', 'TBZ logo (top right)', ig ? '' : 'Only with the simple look.')}</div>`;
+}
+function wireEvOpts(v, ev) {
+  $$('#evOpts input', v).forEach((c) => (c.onchange = () => {
+    const o = evOpts(ev), k = c.dataset.o, on = c.checked;
+    if (k === 'ig') {
+      if (on) { if (!/^ig-/.test(ev.lookId || '')) ev.brandLook = ev.lookId; ev.lookId = 'ig-plain'; }
+      else ev.lookId = ev.brandLook || 'tbz-classic';
+    } else if (k === 'logo') {
+      if (!/^ig-/.test(ev.lookId || '')) { c.checked = false; return toast('Turn on the simple Instagram look first'); }
+      ev.lookId = on ? 'ig-tbz' : 'ig-plain';
+    } else {
+      o[k] = on;
+      if (!o.ar && !o.en) { o[k] = true; c.checked = true; return toast('Keep at least one language'); }
+    }
+    save(); eventView(ev.id);
+  }));
 }
 // ---------- media consent ----------
 // Codes from the consent tracker (via the people feed). Instagram is public, so only 'public' may appear in a post.
@@ -565,6 +599,7 @@ function eventView(id) {
       <div class="main"><div class="t">${esc(ev.titleEN || 'Untitled event')}</div><div class="s" dir="rtl">${esc(ev.titleAR)}</div><div class="s">${esc(ev.date || 'No date')} · ${esc(look.name)}</div></div></div>
     <div class="hint">${done} of ${sts.length} stories done</div>
     <div class="progressline"><div style="width:${sts.length ? Math.round(done / sts.length * 100) : 0}%"></div></div>
+    ${evOptsHtml(ev)}
     <div class="row"><a class="btn primary" href="#/event/${id}/plan">🎤 ✨ Describe it → stories</a><button class="btn" id="unplanned">+ Unplanned story</button></div>
     <h3>Stories</h3>
     <div class="list">${sts.map((s) => storyItem(ev, s)).join('') || '<div class="hint">No stories yet. Tap “Describe it → stories” and just say what happens.</div>'}</div>
@@ -580,6 +615,7 @@ function eventView(id) {
     <div class="list">${(db.requests || []).filter((r) => r.eventId === id).map(reqRow).join('') || '<div class="hint">No purchases, approvals or follow-ups yet.</div>'}</div>
     <a class="btn" href="#/newreq?event=${id}" style="display:block;text-align:center;margin-top:8px">+ Request (purchase, food, imprest, approval)</a>`);
   wireOwnerFocal(v, ev);
+  wireEvOpts(v, ev);
   $('#unplanned', v).onclick = () => { const s = newStory({ unplanned: true, time: nowHHMM(), label: 'Unplanned' }); ev.stories.push(s); save(); go(`#/event/${id}/story/${s.id}`); };
   $('#addPlanned', v).onclick = () => createPiece(ev, 'story');
   $('#addReel', v).onclick = () => createPiece(ev, 'reel');
@@ -1985,7 +2021,6 @@ function storyView(id, sid) {
   // v2.6: quick style for the whole event (Instagram basic is the fast, no-drama coverage look).
   const igMark = () => $$('#igStyle button', v).forEach((b) => b.classList.toggle('on', b.dataset.v === (/^ig-/.test(ev.lookId) ? ev.lookId : 'brand')));
   $$('#igStyle button', v).forEach((b) => (b.onclick = () => { if (!/^ig-/.test(ev.lookId || '')) ev.brandLook = ev.lookId; ev.lookId = b.dataset.v === 'brand' ? (ev.brandLook || 'tbz-classic') : b.dataset.v; save(); igMark(); cur.draw?.(); toast(b.dataset.v === 'brand' ? 'TBZ design for this event' : 'Instagram style for this event'); }));
-  if (/^ig-/.test(ev.lookId || '')) { ev.lookId = ev.brandLook || 'tbz-classic'; save(); }
   igMark();
   $('#postRemind', v).onclick = () => {
     const t = $('#postTime', v).value; if (!t) return toast('Pick a time');
@@ -4808,6 +4843,7 @@ function reviewView(id) {
 }
 
 const VERSIONS = [
+  { v: '2.7', date: '2026-12-10', notes: ['Event page: “For all stories in this event”. Tick Simple Instagram look (your choice: iPhone font, white boxes with square corners, centred, Arabic first, bottom). Untick the title line, Arabic, English or the logo once and it applies to every story', 'Open a story, add the photo, Make: the team’s text goes straight on, nothing to remove'] },
   { v: '2.6.1', date: '2026-12-10', notes: ['Instagram style taken off until you approve a look; stories use the TBZ design again. Post later reminders stay'] },
   { v: '2.6', date: '2026-12-10', notes: ['Instagram style for quick coverage: on any story, tap “Instagram + TBZ logo” or “Instagram basic”. Your photo or video, the team’s text in white Instagram boxes (Arabic and English apart), inside the safe zone. No titles, gradients or animation. “TBZ design” goes back to the branded look', 'Post later: pick a time and tap Remind me; your Calendar alerts you “Post: …” at that time. Due posts show at the top of the home screen. You post in Instagram yourself, then tap ✅ Posted'] },
   { v: '2.5', date: '2026-12-09', notes: ['Claude launches plays itself: when an email starts work with several steps, the scans make the key-work item, its steps and the drafts, and do Claude’s steps (e.g. compile from Drive)', '“Claude asks” on the home screen: the few points only you can decide, with one-tap choices or your own answer (speak or type). Saved at once; Claude acts within the hour'] },
