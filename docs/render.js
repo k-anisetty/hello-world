@@ -37,6 +37,10 @@ export const LOOKS = [
     bg: '#EAF8F9', accent: '#1ECAD3', title: '#002554', nameColor: '#002554', scrim: '#F4FBFC' },
   { id: 'nd-tbz', name: 'National Day: TBZ', note: 'TBZ layout, official maroon (check value).', dark: true,
     bg: '#8A1538', accent: '#BD9A5F', title: '#FFFFFF', nameColor: '#F3E3BC', scrim: '#5E0E26' },
+  { id: 'ig-tbz', name: 'Instagram basic + TBZ', note: 'Quick coverage: your photo, the text in white Instagram boxes, small TBZ logo.', dark: true, ig: true, logo: true,
+    bg: '#000000', accent: '#FFFFFF', title: '#000000', nameColor: '#FFFFFF', scrim: '#000000' },
+  { id: 'ig-plain', name: 'Instagram basic', note: 'Quick coverage: your photo and the text in white Instagram boxes. No logo.', dark: true, ig: true,
+    bg: '#000000', accent: '#FFFFFF', title: '#000000', nameColor: '#FFFFFF', scrim: '#000000' },
   { id: 'nd-state', name: 'National Day: State', note: 'Committee guide colours (fill in from the guide).', dark: true,
     bg: '#8A1538', accent: '#FFFFFF', title: '#FFFFFF', nameColor: '#FFFFFF', scrim: '#5E0E26' },
 ];
@@ -388,6 +392,57 @@ T.plain = (ctx, s, t, assets) => {
   handleLine(ctx, s, anim(t, 0.5));
 };
 
+
+// ---------- Instagram basic (v2.6) ----------
+// Looks like text typed in Instagram itself: the Classic font with the white "background" boxes, one box per line,
+// Arabic and English as separate blocks, kept inside the safe zone. No gradients, no titles, no animation.
+const IG_EN = 'system-ui, -apple-system, "SF Pro Text", "Helvetica Neue", Arial, sans-serif';
+const IG_AR = '"SF Arabic", "Geeza Pro", system-ui, -apple-system, sans-serif';
+function igBlock(ctx, text, rtl, size, maxW) {
+  ctx.font = `500 ${size}px ${rtl ? IG_AR : IG_EN}`;
+  const out = [];
+  for (const para of String(text || '').split('\n')) { const p = para.trim(); if (p) out.push(...wrap(ctx, p, maxW)); }
+  return out;
+}
+function igDraw(ctx, lines, rtl, size, topY) {
+  const lh = Math.round(size * 1.32), padX = Math.round(size * 0.32), r = Math.round(size * 0.22);
+  ctx.font = `500 ${size}px ${rtl ? IG_AR : IG_EN}`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.direction = rtl ? 'rtl' : 'ltr';
+  lines.forEach((ln, i) => {
+    const w = ctx.measureText(ln).width + padX * 2, y = topY + i * lh;
+    ctx.fillStyle = '#FFFFFF'; roundRect(ctx, (W - w) / 2, y, w, lh + 1, r); ctx.fill();
+  });
+  ctx.fillStyle = '#000000';
+  lines.forEach((ln, i) => ctx.fillText(ln, W / 2, topY + i * lh + lh / 2 + (rtl ? 2 : 1)));
+  ctx.direction = 'ltr';
+  return lines.length * lh;
+}
+function igLayout(ctx, s) {
+  const ar = s.lang !== 'en' ? String(s.textAR || s.titleAR || '') : '', en = s.lang !== 'ar' ? String(s.textEN || s.titleEN || '') : '';
+  const maxW = W - 220;
+  for (let size = 54; size >= 36; size -= 3) {
+    const A = ar ? igBlock(ctx, ar, true, size, maxW) : [], E = en ? igBlock(ctx, en, false, size, maxW) : [];
+    const lh = Math.round(size * 1.32), gap = A.length && E.length ? Math.round(size * 0.7) : 0;
+    const h = (A.length + E.length) * lh + gap;
+    if (h <= (SAFE_BOTTOM - SAFE_TOP) * 0.5 || size <= 36) return { A, E, size, lh, gap, h };
+  }
+}
+function igBasic(ctx, s, assets) {
+  const L = igLayout(ctx, s);
+  const top = SAFE_BOTTOM - 70 * K - L.h;
+  let y = top;
+  if (L.A.length) y += igDraw(ctx, L.A, true, L.size, y) + L.gap;
+  if (L.E.length) igDraw(ctx, L.E, false, L.size, y);
+  if (P.logo) {
+    const img = assets?.discWhiteText || assets?.white;
+    if (img) {
+      const w = 120 * K, h = w * img.height / img.width;
+      ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.35)'; ctx.shadowBlur = 12;
+      ctx.drawImage(img, W - 70 - w, SAFE_TOP + 24, w, h); ctx.restore();
+    }
+  }
+}
+
 function roundRect(ctx, x, y, w, h, r) {
   ctx.beginPath();
   ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
@@ -407,7 +462,8 @@ export function renderFrame(ctx, slide, media, assets, t = null, { safeGuides = 
   MEDIA = transparent ? null : media; VIEW = slide.view;
   if (FILTER_OK == null) FILTER_OK = 'filter' in ctx && (() => { ctx.filter = 'blur(2px)'; const ok = ctx.filter === 'blur(2px)'; ctx.filter = 'none'; return ok; })();
   const hasMedia = transparent || drawMedia(ctx, media, slide.view);
-  (T[slide.template] || T.caption)(ctx, slide, t, assets, hasMedia);
+  if (P.ig && slide.template !== 'plain') igBasic(ctx, slide, assets);
+  else if (!P.ig) (T[slide.template] || T.caption)(ctx, slide, t, assets, hasMedia);
   if (safeGuides) {
     ctx.fillStyle = 'rgba(255,60,60,0.18)';
     ctx.fillRect(0, 0, W, SAFE_TOP); ctx.fillRect(0, SAFE_BOTTOM, W, H - SAFE_BOTTOM);

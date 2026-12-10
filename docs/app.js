@@ -444,6 +444,7 @@ function homeView() {
   const v = show('TBZ PR Portal', null, `
     <div class="hero"><img src="icons/icon-192.png" alt="" style="border-radius:12px"><div><h1>PR Portal</h1><div class="hint">Tariq Bin Ziad School</div></div>${verBadge()}</div>
     ${whatsNew()}
+    ${postsDueHtml()}
     ${decideHtml()}
     ${capBoxHtml()}
     ${todayHtml()}
@@ -1875,6 +1876,33 @@ function openVideo(url, box, log) {
   });
 }
 
+// v2.6: Post later. A PWA can't wake itself up, so the reminder goes into your Calendar (an alert at the time),
+// and the home screen lists what is due. Posting itself is always done by you in Instagram.
+function postReminder(ev, st) {
+  const at = st.postAt; if (!at) return;
+  const d = new Date(at), pad = (n) => String(n).padStart(2, '0');
+  const utc = (x) => `${x.getUTCFullYear()}${pad(x.getUTCMonth() + 1)}${pad(x.getUTCDate())}T${pad(x.getUTCHours())}${pad(x.getUTCMinutes())}00Z`;
+  const end = new Date(d.getTime() + 10 * 60000);
+  const url = location.origin + location.pathname + `#/event/${ev.id}/story/${st.id}`;
+  const esc2 = (x) => String(x || '').replace(/[,;\\]/g, (c) => '\\' + c).replace(/\n/g, '\\n');
+  const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//TBZ PR//Post later//EN', 'BEGIN:VEVENT', `UID:${st.id}-${d.getTime()}@tbz-pr`, `DTSTAMP:${utc(new Date())}`,
+    `DTSTART:${utc(d)}`, `DTEND:${utc(end)}`, `SUMMARY:${esc2('Post: ' + (st.label || 'story') + ' – ' + (ev.titleEN || ''))}`,
+    `DESCRIPTION:${esc2('Ready in your Photos. Open Instagram and post it, then mark it posted: ' + url)}`, `URL:${url}`,
+    'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${esc2('Post: ' + (st.label || 'story'))}`, 'TRIGGER:PT0M', 'END:VALARM', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+  const blob = new Blob([ics], { type: 'text/calendar' }), href = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = href; a.download = `post-${(st.label || 'story').replace(/[^\w-]+/g, '-').slice(0, 30)}.ics`;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(href), 60000);
+  toast('Tap “Add to Calendar” to get the alert at ' + at.slice(11, 16), 5000);
+}
+function postsDue() {
+  const now = new Date(), out = [];
+  for (const e of db.events) for (const st of e.stories || []) if (st.status === 'scheduled' && st.postAt) out.push({ e, st, due: new Date(st.postAt) <= now });
+  return out.sort((a, b) => a.st.postAt.localeCompare(b.st.postAt));
+}
+function postsDueHtml() {
+  const xs = postsDue(); if (!xs.length) return '';
+  return `<h3>To post · ${xs.filter((x) => x.due).length} now</h3><div class="list">${xs.slice(0, 6).map(({ e, st, due }) => `<a class="item" href="#/event/${esc(e.id)}/story/${esc(st.id)}"><span style="font-size:22px">${due ? '📲' : '⏰'}</span><div class="main"><div class="t">${esc(st.label || 'Story')}</div><div class="s">${due ? 'Post it now' : 'At ' + esc(st.postAt.slice(11, 16))} · ${esc(e.titleEN || '')}</div></div><span class="chev">›</span></a>`).join('')}</div>`;
+}
 function storyView(id, sid) {
   const ev = getEvent(id); const st = ev?.stories.find((s) => s.id === sid);
   if (!st) return location.replace(ev ? `#/event/${id}` : '#/events');
@@ -1889,6 +1917,7 @@ function storyView(id, sid) {
   const v = show(st.label || 'Story', ev.quick ? '#/social' : `#/event/${id}`, `
     ${st.shot ? `<div class="shot"><b>Film:</b> ${esc(st.shot)}</div>` : ''}
     ${st.status === 'done' ? '<div class="hint">✓ Posted. You can still change it and make it again.</div>' : ''}
+    <div class="seg" id="igStyle" style="margin:4px 0 10px">${[['ig-tbz', 'Instagram + TBZ logo'], ['ig-plain', 'Instagram basic'], ['brand', 'TBZ design']].map(([k, l]) => `<button data-v="${k}">${l}</button>`).join('')}</div>
     ${aiCardHtml({ id: 'say', obj: st, key: 'aiNote', rows: 2, title: '🎤 Say what happened', go: 'Write the text for me', placeholder: 'e.g. Grade 5 performing the Ardha in the main hall, parents filming, very proud moment', hint: st.textEN || st.titleEN ? 'It rewrites the text below. Fine-tune by hand after if needed.' : '' })}
     <div id="pick">${fileInputs}<div class="hint">Best quality: film with the iPhone Camera app (it saves to Photos by itself), then tap Choose from Photos. “Record here” is quicker but is not saved to Photos unless you tap Save. No photo at all? Skip this for a coloured card.</div></div>
     <div class="verify" id="saveOrig" hidden><div class="label">Not in your Photos yet</div><div class="hint" style="margin:0 0 8px">What you film here stays only in this app. Save the original so it isn't lost.</div><button class="btn primary" id="saveOrigBtn" style="width:100%">Save original to Photos</button></div>
@@ -1906,6 +1935,11 @@ function storyView(id, sid) {
       <div id="whoPicker" style="margin-top:8px"></div></div>
     <div id="people"></div>
     <div class="sticky-actions"><button class="btn primary big" id="make">Make</button><div class="hint center" id="blocked"></div></div>
+    <div class="card" id="postLater" style="margin-top:10px"><div class="label">Post later</div>
+      ${st.postAt && st.status !== 'done' ? `<div class="hint" style="margin:4px 0">⏰ Reminder set for ${esc(st.postAt.slice(11, 16))}${st.postAt.slice(0, 10) !== today() ? ' on ' + esc(fmtDay(st.postAt.slice(0, 10))) : ''}.</div>` : ''}
+      <div class="row" style="margin:6px 0 0"><input type="time" id="postTime" value="${esc((st.postAt || '').slice(11, 16) || st.time || '')}"><button class="btn primary" id="postRemind">Remind me</button></div>
+      <div class="row" style="margin:6px 0 0"><button class="btn" id="postNow">✅ Posted</button></div>
+      <div class="hint" style="margin:6px 0 0">Make it and save it to Photos now; at the time you pick, your Calendar alerts you “Post: ${esc(st.label || 'story')}”. Tap the alert, open Instagram, post it from Photos, then tap ✅ Posted here. The app never posts for you.</div></div>
 
     <details class="more" id="more" ${moreOpen ? 'open' : ''}><summary>More options</summary><div class="in">
       <h3>Kind</h3>
@@ -1948,6 +1982,16 @@ function storyView(id, sid) {
 
   const canvas = $('#stage', v);
   cur = { ev, st, canvas, ctx: canvas.getContext('2d'), playing: false };
+  // v2.6: quick style for the whole event (Instagram basic is the fast, no-drama coverage look).
+  const igMark = () => $$('#igStyle button', v).forEach((b) => b.classList.toggle('on', b.dataset.v === (/^ig-/.test(ev.lookId) ? ev.lookId : 'brand')));
+  $$('#igStyle button', v).forEach((b) => (b.onclick = () => { if (!/^ig-/.test(ev.lookId || '')) ev.brandLook = ev.lookId; ev.lookId = b.dataset.v === 'brand' ? (ev.brandLook || 'tbz-classic') : b.dataset.v; save(); igMark(); cur.draw?.(); toast(b.dataset.v === 'brand' ? 'TBZ design for this event' : 'Instagram style for this event'); }));
+  igMark();
+  $('#postRemind', v).onclick = () => {
+    const t = $('#postTime', v).value; if (!t) return toast('Pick a time');
+    st.postAt = `${ev.date && ev.date >= today() ? ev.date : today()}T${t}`; if (st.status !== 'done') st.status = 'scheduled'; save();
+    postReminder(ev, st); route();
+  };
+  $('#postNow', v).onclick = () => { st.status = 'done'; st.postedAt = Date.now(); save(); toast('Marked posted'); go(ev.quick ? '#/social' : `#/event/${id}`); };
   const draw = () => {
     if (!cur || exporting) return;
     renderFrame(cur.ctx, slideFor(ev, st), mediaFor.get(st.id)?.el || null, assets, null, { safeGuides: $('#guides', v).checked });
@@ -4763,6 +4807,7 @@ function reviewView(id) {
 }
 
 const VERSIONS = [
+  { v: '2.6', date: '2026-12-10', notes: ['Instagram style for quick coverage: on any story, tap “Instagram + TBZ logo” or “Instagram basic”. Your photo or video, the team’s text in white Instagram boxes (Arabic and English apart), inside the safe zone. No titles, gradients or animation. “TBZ design” goes back to the branded look', 'Post later: pick a time and tap Remind me; your Calendar alerts you “Post: …” at that time. Due posts show at the top of the home screen. You post in Instagram yourself, then tap ✅ Posted'] },
   { v: '2.5', date: '2026-12-09', notes: ['Claude launches plays itself: when an email starts work with several steps, the scans make the key-work item, its steps and the drafts, and do Claude’s steps (e.g. compile from Drive)', '“Claude asks” on the home screen: the few points only you can decide, with one-tap choices or your own answer (speak or type). Saved at once; Claude acts within the hour'] },
   { v: '2.4', date: '2026-12-09', notes: ['Plans: a message that needs several steps becomes key work with its steps, each with an owner (me, Claude or someone else) and a date. Inbox → “It needs several steps (a plan)”', 'On any key-work item: tick steps as you go, add a step, or hand one to Claude with 🤖. Saved at once', 'Lists show how far each plan is and the next step', 'With an OpenAI key, the steps are suggested from the email; without it, from your note (one step per line, start with “Claude:” or a name to set the owner) or the matching playbook'] },
   { v: '2.3', date: '2026-12-09', notes: ['Your choices act at once. “It needs a reply” and “It’s unclear” open the drafted reply straight away: from your note and the matching playbook, or written in full by ChatGPT in seconds if an OpenAI key is set in Settings', '“Rewrite it” on a reply rewrites it on the spot (with the key); without it, edit the text yourself or Claude rewrites it within the hour', 'Updates you add to a project show on that project at once', 'Only “Hand to Claude” waits for Claude (within the hour)'] },
