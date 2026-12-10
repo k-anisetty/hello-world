@@ -1,9 +1,9 @@
 // Offline support: event venues often have poor signal.
-const CACHE = 'tbz-portal-v44';
+const CACHE = 'tbz-portal-v45';
 const SHELL = [
   './', 'index.html', 'styles.css', 'app.js', 'render.js', 'cert.js', 'submit.html', 'sample-pack.json', 'calendar-2026-27.json', 'manifest.webmanifest',
   'assets/logo-disc.png', 'assets/logo-disc-whitetext.png', 'assets/logo-white.png', 'assets/logo-color.png',
-  'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png', 'assets/brand-element.svg', 'assets/qf-logo.png', 'vendor/xlsx.mini.min.js', 'vendor/pdf-lib.min.js',
+  'icons/apple-touch-icon.png', 'icons/icon-192.png', 'icons/icon-512.png', 'assets/brand-element.svg', 'assets/qf-logo.png', 'vendor/xlsx.mini.min.js', 'vendor/pdf-lib.min.js', 'vendor/mp4-muxer.mjs', 'hq.js',
 ];
 const FONTS = ['fonts/QF-Regular.woff2', 'fonts/QF-Medium.woff2', 'fonts/QF-Bold.woff2'];
 
@@ -25,4 +25,13 @@ self.addEventListener('fetch', (e) => {
     if (r.ok) { const copy = r.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy)); }
     return r;
   }).catch(() => caches.match(e.request, { ignoreSearch: true })));
+});
+
+// “Video ready” notification: open the app on that story.
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const url = new URL((e.notification.data && e.notification.data.url) || '', self.registration.scope).href;
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((cs) => {
+    const c = cs[0]; if (c) { c.navigate ? c.navigate(url).catch(() => {}) : null; return c.focus(); } return self.clients.openWindow(url);
+  }));
 });

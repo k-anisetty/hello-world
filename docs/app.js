@@ -1,5 +1,6 @@
 // TBZ PR Portal — phase 1: structure (events, plans, stories, looks, navigation).
 import { renderFrame, LOOKS, FORMATS, TEMPLATES, FONT, MIN_ANIM_DUR } from './render.js';
+import { hqSupported, hqAudioSupported, encodeClip } from './hq.js';
 import { drawCertificate, CERT_TYPES, pageSize, makePDF, canvasToJpeg } from './cert.js';
 
 // ================= storage =================
@@ -1996,6 +1997,7 @@ function storyView(id, sid) {
       <div class="seg" id="whoKind" style="margin-top:8px"><button data-v="students">Student</button><button data-v="staff">Staff</button><button data-v="">Search all</button></div>
       <div id="whoPicker" style="margin-top:8px"></div></div>
     <div id="people"></div>
+    ${jobs.get(st.id)?.state === 'done' ? `<button class="btn primary" id="hqOpen" style="width:100%;margin:8px 0">✅ Your high-quality video is ready · open</button>` : ''}
     <div class="sticky-actions"><div class="row" style="margin:0"><button class="btn primary big" id="make">Make</button><button class="btn big" id="overlayMain" style="flex:0 0 auto">Text only (PNG)<small style="display:block;font-weight:400;font-size:11px">best quality</small></button></div><div class="hint center" id="blocked"></div></div>
     <div class="card" id="postLater" style="margin-top:10px"><div class="label">Post later</div>
       ${st.postAt && st.status !== 'done' ? `<div class="hint" style="margin:4px 0">⏰ Reminder set for ${esc(st.postAt.slice(11, 16))}${st.postAt.slice(0, 10) !== today() ? ' on ' + esc(fmtDay(st.postAt.slice(0, 10))) : ''}.</div>` : ''}
@@ -2028,6 +2030,8 @@ function storyView(id, sid) {
       <h3>Story</h3>
       <div class="pair"><input type="time" data-k="time"><input type="text" data-k="label" placeholder="Story name">
         <textarea data-k="shot" rows="2" placeholder="What to film"></textarea></div>
+      <h3>Video export</h3>
+      <label class="check"><input type="checkbox" id="quickExport" ${db.prefs.quickExport ? 'checked' : ''}><span>Quick export (records in real time, lower quality)<span class="hint" style="display:block;margin:0">${!hqSupported() ? 'This phone can’t do the high-quality export, so quick export is used.' : 'Off: Make builds the video frame by frame in high quality, in the background.'}<span id="hqAudioNote"></span></span></span></label>
       <h3>Fast option</h3>
       <button class="btn" id="overlay" style="width:100%">Make text overlay only (PNG)</button>
       <div class="hint" style="margin-left:0">A see-through image of the text and design, no video inside. In Instagram, add your video, then paste the overlay on top as a sticker. Instant, but the text doesn't animate.</div>
@@ -2214,7 +2218,7 @@ function storyView(id, sid) {
     try {
       if (file.type.startsWith('video/') || /\.(mov|mp4|m4v)$/i.test(file.name)) {
         $('#vlog', v).textContent = `${file.type || 'no type'} · ${file.name}`;
-        const el = await openVideo(url, $('#vbox', v), (m) => { $('#vlog', v).textContent += '\n' + m; });
+        const el = await openVideo(url, $('#vbox', v), (m) => { const l = $('#vlog', v); if (l) l.textContent += '\n' + m; });
         mediaFor.set(st.id, { kind: 'video', el, url, file, captured, duration: el.duration, trim: { start: 0, end: Math.min(el.duration, st.clipLen || 60) } });
       } else {
         const img = await loadImg(url); if (!img) throw new Error('Could not open this photo');
@@ -2233,7 +2237,7 @@ function storyView(id, sid) {
   };
   $$('input[type=file]', v).forEach((inp) => (inp.onchange = () => { const file = inp.files[0]; inp.value = ''; if (file) loadFile(file, inp.hasAttribute('data-capture')); }));
   if (!mediaFor.get(st.id) && st.mediaRef) mediaGet('or_' + st.mediaRef).then((bl) => { if (bl && !mediaFor.get(st.id) && cur?.st === st) loadFile(new File([bl], bl.name || 'media', { type: bl.type }), false); });
-  $('#change', v).onclick = () => { stop(); $('#pick', v).hidden = false; $('#change', v).hidden = true; $('#pick', v).scrollIntoView({ behavior: 'smooth', block: 'center' }); };
+  $('#change', v).onclick = () => { if (jobs.get(st.id)?.state === 'run') return toast('Wait until the video is made'); stop(); $('#pick', v).hidden = false; $('#change', v).hidden = true; $('#pick', v).scrollIntoView({ behavior: 'smooth', block: 'center' }); };
   $('#guides', v).onchange = draw;
   $('#saveOrigBtn', v).onclick = async () => {
     const md = mediaFor.get(st.id); if (!md?.file) return;
@@ -2276,6 +2280,7 @@ function storyView(id, sid) {
   const stop = () => { const md = mediaFor.get(st.id); if (md?.kind === 'video') { md.el.pause(); setLevel(md.el, false); } if (cur) cur.playing = false; $('#play', v).textContent = '▶︎ Play'; };
   $('#play', v).onclick = () => {
     const md = mediaFor.get(st.id); if (md?.kind !== 'video') return;
+    if (jobs.get(st.id)?.state === 'run') return toast('The video is being made; preview after it finishes');
     if (cur.playing) { stop(); draw(); return; }
     audioFor(md.el)?.ac.resume(); setLevel(md.el, true);
     if (md.el.currentTime < md.trim.start || md.el.currentTime >= md.trim.end) md.el.currentTime = md.trim.start;
@@ -2289,6 +2294,9 @@ function storyView(id, sid) {
   });
 
   $('#make', v).onclick = () => makeStory(ev, st);
+  if (hqSupported() && !HQ_AUDIO) $('#hqAudioNote', v).textContent = ' This iPhone can’t add sound to it yet: with sound on, the quick export is used; with No sound, high quality.';
+  $('#quickExport', v).onchange = (e) => { db.prefs.quickExport = e.target.checked; save(); };
+  if ($('#hqOpen', v)) $('#hqOpen', v).onclick = () => { const j = jobs.get(st.id); j.seen = true; jobPill(); openJob(j); };
   $('#overlay', v).onclick = $('#overlayMain', v).onclick = () => makeOverlay(ev, st);
   $('#delStory', v).onclick = () => { if (confirm('Delete this story from the plan?')) { ev.stories = ev.stories.filter((s) => s.id !== st.id); mediaFor.delete(st.id); save(); go(`#/event/${ev.id}`); } };
 
@@ -2327,6 +2335,8 @@ function makeStory(ev, st) {
   if (exporting || !cur) return;
   const r = blockReason(ev, st); if (r) return toast(r);
   const md = mediaFor.get(st.id);
+  // High quality needs an audio encoder unless the sound is off; decided now, inside the tap.
+  if (md?.kind === 'video' && hqSupported() && !db.prefs.quickExport && (HQ_AUDIO || SOUND_LEVEL[st.sound || 'on'] === 0)) return startHQ(ev, st, md);
   openSheet(); exporting = true;
   let started = null;
   if (md?.kind === 'video') {
@@ -2366,7 +2376,7 @@ async function exportVideo(ev, st, slide, md, started) {
   const graph = st.sound === 'off' ? null : audioGraphs.get(v);
   const vStream = cur.canvas.captureStream(30);
   const tracks = [...vStream.getVideoTracks(), ...(graph ? graph.dest.stream.getAudioTracks() : [])];
-  const rec = new MediaRecorder(new MediaStream(tracks), { mimeType: mime, videoBitsPerSecond: 8_000_000, audioBitsPerSecond: 128_000 });
+  const rec = new MediaRecorder(new MediaStream(tracks), { mimeType: mime, videoBitsPerSecond: 16_000_000, audioBitsPerSecond: 192_000 });
   const chunks = []; rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
   const stopped = new Promise((res) => (rec.onstop = res));
   renderFrame(cur.ctx, slide, v, assets, Math.max(0, v.currentTime - start));
@@ -2392,6 +2402,62 @@ async function exportVideo(ev, st, slide, md, started) {
   const blob = new Blob(chunks, { type });
   if (!blob.size) throw new Error('the recording came out empty');
   showResult(ev, st, new File([blob], fileBase(ev, st) + (type === 'video/mp4' ? '.mp4' : '.webm'), { type }));
+}
+
+// ---------- high-quality video in the background ----------
+// One job per story. The video is made frame by frame while you keep using the app; a pill at
+// the bottom shows progress and turns into “Video ready” (plus a notification if allowed).
+let HQ_AUDIO = false; hqAudioSupported().then((ok) => (HQ_AUDIO = ok));
+const jobs = new Map(); // story id -> { ev, st, state: 'run'|'done'|'fail', p, file, err }
+function jobPill() {
+  let el = $('#jobPill');
+  if (!el) { el = document.createElement('button'); el.id = 'jobPill'; el.className = 'job-pill'; document.body.appendChild(el); el.onclick = jobPillTap; }
+  const all = [...jobs.values()], run = all.filter((j) => j.state === 'run'), done = all.filter((j) => j.state === 'done' && !j.seen), fail = all.filter((j) => j.state === 'fail' && !j.seen);
+  el.hidden = !run.length && !done.length && !fail.length;
+  el.classList.toggle('ok', !run.length && !!done.length); el.classList.toggle('bad', !run.length && !done.length && !!fail.length);
+  el.textContent = run.length ? `⏳ Making ${run.length > 1 ? run.length + ' videos' : 'video'} in high quality… ${Math.round(run[0].p * 100)}%`
+    : done.length ? `✅ ${done.length > 1 ? done.length + ' videos' : 'Video'} ready · tap to open` : `⚠️ Video failed · tap for details`;
+}
+function jobPillTap() {
+  const j = [...jobs.values()].find((x) => x.state === 'done' && !x.seen) || [...jobs.values()].find((x) => x.state === 'fail' && !x.seen) || [...jobs.values()].find((x) => x.state === 'run');
+  if (!j) return;
+  go(j.ev.quick ? '#/social' : `#/event/${j.ev.id}/story/${j.st.id}`);
+  if (j.state === 'run') return;
+  j.seen = true; jobPill();
+  setTimeout(() => openJob(j), 300);
+}
+function openJob(j) {
+  openSheet();
+  if (j.state === 'done') showResult(j.ev, j.st, j.file);
+  else setProgress('Could not make the video: ' + j.err, 0, 'Tap Make again. If it keeps failing, turn on “Quick export” under More options, or use Text only (PNG).');
+  $('#closeSheet').hidden = false;
+}
+async function notifyReady(j) {
+  if (document.visibilityState === 'visible' || !('Notification' in window) || Notification.permission !== 'granted') return;
+  try { (await navigator.serviceWorker?.ready)?.showNotification('Video ready', { body: j.st.label || 'Your story', tag: 'job-' + j.st.id, icon: 'icons/icon-192.png', data: { url: `#/event/${j.ev.id}/story/${j.st.id}` } }); } catch {}
+}
+async function startHQ(ev, st, md) {
+  if (jobs.get(st.id)?.state === 'run') return toast('Already making this video');
+  // Ask once, inside the tap (iPhone: only for the app added to the Home Screen).
+  if ('Notification' in window && Notification.permission === 'default') { try { Notification.requestPermission(); } catch {} }
+  if (cur?.st === st) { md.el.pause(); cur.playing = false; }
+  const level = SOUND_LEVEL[st.sound || 'on'];
+  const j = { ev, st, state: 'run', p: 0 }; jobs.set(st.id, j); jobPill();
+  toast('Making it in high quality. Keep using the app; you’ll see “Video ready” at the bottom.', 4000);
+  const { start, end } = md.trim, slide = { ...slideFor(ev, st), dur: end - start };
+  try {
+    const blob = await encodeClip({
+      video: md.el, file: md.file, start, end, level,
+      draw: (ctx, video, t) => renderFrame(ctx, slide, video, assets, t),
+      onProgress: (p) => { j.p = p; jobPill(); },
+    });
+    j.file = new File([blob], fileBase(ev, st) + '.mp4', { type: 'video/mp4' }); j.state = 'done';
+    notifyReady(j);
+    if (cur?.st === st && $('#sheet').hidden) { j.seen = true; openJob(j); }
+  } catch (err) {
+    console.error(err);
+    j.state = 'fail'; j.err = err.message || String(err);
+  } finally { jobPill(); cur?.draw?.(); }
 }
 
 // Text overlay: the text and design on a see-through background, no footage. The video is
@@ -4933,6 +4999,7 @@ function reviewView(id) {
 }
 
 const VERSIONS = [
+  { v: '3.1', date: '2026-12-10', notes: ['High-quality video: Make now builds the video frame by frame (sharp 1080×1920, steady 30 fps, about 20 Mbps, no dropped frames) in the background. Keep using the app; a bar at the bottom shows progress and turns into “Video ready”', 'If you leave the app or lock the phone, iPhone pauses it; it carries on when you come back. Allow notifications to get “Video ready” (Home Screen app only)', 'The quick, real-time export stays under More options and now records at twice the bitrate'] },
   { v: '3.0', date: '2026-12-10', notes: ['Best quality: “Text only (PNG)” is now next to Make on every story. Post the video from Photos untouched, then put the text on top', 'Copy overlay copies just the text, so it pastes into an Instagram story as a sticker you drag into place. Save gives the full-screen version that lines up by itself in Edits', 'Event page: “Text overlays for all stories” saves every story’s overlay to Photos in one go, numbered in order'] },
   { v: '2.9', date: '2026-12-10', notes: ['Clip panel under the preview: tap 5 s, 10 s, 15 s, 30 s or All for the length, slide Start to pick the part you want, or play, pause and tap “Start from here”', 'Sound: Original, Quieter or No sound (the preview plays what the file will have)', 'Framing: Up / down and Zoom sliders, or drag the preview; Centre resets. A vertical clip can also move up or down; the gap is filled with a soft blurred copy', 'Animate text: switch it off for any story (or for the whole event on the event page) and the text stays still'] },
   { v: '2.8', date: '2026-12-10', notes: ['Videos: “Video from Photos” opens your library with videos only; “Camera: photo or video” lets you switch between photo and video', 'Smooth text on video: clips of 5 seconds or more fade the text in over 1 second, keep it 3 seconds or more, and fade it out over the last second. Shorter clips show the text still, with no animation'] },

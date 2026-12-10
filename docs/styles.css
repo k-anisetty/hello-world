@@ -188,3 +188,6 @@ canvas.certprev { width: 100%; height: auto; border-radius: 8px; background: #ff
 .dropzone { border: 2px dashed var(--sep); border-radius: 12px; padding: 10px; margin: 10px 0; }
 .dropzone.over { border-color: var(--tint); background: var(--tint-bg); }
 .verify.ok { border-left-color: var(--green, #34c759); }
+
+.job-pill { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(14px + env(safe-area-inset-bottom)); z-index: 60; border: 0; border-radius: 999px; padding: 10px 16px; font: 600 14px/1.2 inherit; font-family: inherit; background: #1c1c1e; color: #fff; box-shadow: 0 6px 20px rgba(0,0,0,.25); max-width: 92vw; }
+.job-pill.ok { background: #1f9d55; } .job-pill.bad { background: #c0392b; } .job-pill[hidden] { display: none; }
