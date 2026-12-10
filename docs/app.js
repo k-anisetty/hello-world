@@ -1,5 +1,5 @@
 // TBZ PR Portal — phase 1: structure (events, plans, stories, looks, navigation).
-import { renderFrame, LOOKS, FORMATS, TEMPLATES, FONT } from './render.js';
+import { renderFrame, LOOKS, FORMATS, TEMPLATES, FONT, MIN_ANIM_DUR } from './render.js';
 import { drawCertificate, CERT_TYPES, pageSize, makePDF, canvasToJpeg } from './cert.js';
 
 // ================= storage =================
@@ -161,6 +161,7 @@ function slideFor(ev, st) {
     if (o.ar === false && o.en !== false) s.lang = 'en';
     else if (o.en === false && o.ar !== false) s.lang = 'ar';
   }
+  s.noAnim = st.anim === false || (st.anim == null && o?.anim === false);
   return s;
 }
 // Settings that apply to every story of an event (set once on the event page).
@@ -173,6 +174,7 @@ function evOptsHtml(ev) {
     ${box('title', o.title !== false, 'Title line on top (event name)', ig ? 'The simple look never shows it.' : '')}
     ${box('ar', o.ar !== false, 'Arabic text')}
     ${box('en', o.en !== false, 'English text')}
+    ${box('anim', o.anim !== false, 'Animate text in videos', 'Clips of 5 s or more: text eases in for 1 s and out for 1 s. Untick to keep text still. Each story can change it.')}
     ${box('logo', ev.lookId === 'ig-tbz', 'TBZ logo (top right)', ig ? '' : 'Only with the simple look.')}</div>`;
 }
 function wireEvOpts(v, ev) {
@@ -1966,6 +1968,27 @@ function storyView(id, sid) {
         <button class="btn ghost" id="change" hidden style="flex:0 0 auto;min-height:40px">Replace</button>
       </div>
     </div>
+    <div class="card" id="clipCard" hidden>
+      <div id="clipVideo">
+        <div class="label">Length</div>
+        <div class="seg" id="clipLen"><button data-v="5">5 s</button><button data-v="10">10 s</button><button data-v="15">15 s</button><button data-v="30">30 s</button><button data-v="0">All</button></div>
+        <div class="trim">
+          <label>Start <input type="range" id="trimStart" min="0" step="0.1"></label>
+          <label>End <input type="range" id="trimEnd" min="0" step="0.1"></label>
+          <div class="hint" id="trimInfo" style="margin-left:0"></div>
+        </div>
+        <button class="btn" id="startHere" style="width:100%;margin-top:6px">Start from here (where the preview is)</button>
+        <div class="label" style="margin-top:12px">Sound</div>
+        <div class="seg" id="sound"><button data-v="on">Original</button><button data-v="low">Quieter</button><button data-v="off">No sound</button></div>
+        <label class="check" style="margin-top:10px"><input type="checkbox" id="animOn"><span>Animate text<span class="hint" id="animHint" style="display:block;margin:0"></span></span></label>
+      </div>
+      <div class="label" style="margin-top:12px">Framing</div>
+      <div class="trim">
+        <label>Move picture (left = lower, right = higher) <input type="range" id="posY" min="-1" max="1" step="0.01"></label>
+        <label>Zoom <input type="range" id="zoom" min="1" max="3" step="0.01"></label>
+      </div>
+      <div class="row" style="margin:6px 0 0"><label class="check" style="flex:1;margin:0"><input type="checkbox" id="framing"><span>Drag the preview</span></label><button class="btn ghost" id="frameReset" style="flex:0 0 auto">Centre</button></div>
+    </div>
     <div id="fields"></div>
     <div class="field" id="who"><div class="label">Who's in this?</div>
       <div class="chips" id="inClip"></div>
@@ -1989,14 +2012,6 @@ function storyView(id, sid) {
       <div class="chips" id="layouts"></div>
       <h3>Languages on screen</h3>
       <div class="seg" id="lang"><button data-v="both">Both</button><button data-v="ar">Arabic</button><button data-v="en">English</button></div>
-      <h3>Framing</h3>
-      <label class="check"><input type="checkbox" id="framing"> Move and zoom (drag the preview)</label>
-      <label class="check" id="zoomRow" hidden>Zoom <input type="range" id="zoom" min="1" max="3" step="0.01"></label>
-      <div class="trim" id="trimWrap" hidden>
-        <label>Start <input type="range" id="trimStart" min="0" step="0.1"></label>
-        <label>End <input type="range" id="trimEnd" min="0" step="0.1"></label>
-        <div class="hint" id="trimInfo" style="margin-left:0"></div>
-      </div>
       <label class="check"><input type="checkbox" id="guides"> Show where Instagram's buttons cover the screen</label>
       <h3>People speaking in this clip</h3>
       <div class="hint" style="margin-left:0">Not shown on screen, but their names are checked before posting.</div>
@@ -2144,8 +2159,8 @@ function storyView(id, sid) {
     $('#pick', v).hidden = !!md; $('#change', v).hidden = !md;
     $('#saveOrig', v).hidden = !(md?.captured && !md.saved);
     $('#play', v).hidden = md?.kind !== 'video';
-    $('#zoom', v).value = st.view.zoom || 1;
-    $('#trimWrap', v).hidden = md?.kind !== 'video';
+    $('#clipCard', v).hidden = !md; $('#clipVideo', v).hidden = md?.kind !== 'video';
+    $('#zoom', v).value = st.view.zoom || 1; $('#posY', v).value = -(st.view.y || 0);
     if (md?.kind === 'video') setupTrim(md);
     updateMake();
   };
@@ -2154,14 +2169,40 @@ function storyView(id, sid) {
     s.max = e.max = d.toFixed(1); s.value = md.trim.start; e.value = md.trim.end;
     const upd = (seek) => {
       let a = +s.value, b = +e.value;
+      // Moving Start slides the whole part along, keeping its length; End changes the length.
+      if (seek && document.activeElement === s) { const len = md.trim.end - md.trim.start; a = Math.min(a, Math.max(0, d - len)); b = a + len; }
       if (b - a < 1) { if (document.activeElement === s) a = Math.max(0, b - 1); else b = Math.min(d, a + 1); }
       if (b - a > 60) { if (document.activeElement === s) b = a + 60; else a = b - 60; }
       s.value = a; e.value = b; md.trim = { start: a, end: b };
       $('#trimInfo', v).textContent = `${a.toFixed(1)} s → ${b.toFixed(1)} s (${(b - a).toFixed(1)} s)${d > 60 ? ' · max 60 s per story' : ''}`;
+      const len = b - a, all = Math.min(d, 60);
+      $$('#clipLen button', v).forEach((x) => x.classList.toggle('on', +x.dataset.v ? Math.abs(+x.dataset.v - len) < 0.05 : Math.abs(len - all) < 0.05));
+      animMark();
       if (seek && !cur.playing) { md.el.currentTime = a; md.el.addEventListener('seeked', draw, { once: true }); }
     };
-    s.oninput = e.oninput = () => upd(true); upd(false);
+    s.oninput = e.oninput = () => upd(true);
+    // Length buttons keep the start and set the end; near the end of the clip they move the start back.
+    $$('#clipLen button', v).forEach((x) => (x.onclick = () => {
+      const want = +x.dataset.v ? Math.min(+x.dataset.v, d) : Math.min(d, 60);
+      let a = +x.dataset.v ? +s.value : 0; if (a + want > d) a = Math.max(0, d - want);
+      s.value = a; e.value = a + want; st.clipLen = +x.dataset.v; save(); upd(true);
+    }));
+    $('#startHere', v).onclick = () => {
+      const len = +e.value - +s.value, a = Math.min(md.el.currentTime, Math.max(0, d - 1));
+      stop(); s.value = a; e.value = Math.min(d, a + len); upd(true); toast(`Starts at ${a.toFixed(1)} s`);
+    };
+    upd(false);
   };
+  const animMark = () => {
+    const md = mediaFor.get(st.id), len = md?.kind === 'video' ? md.trim.end - md.trim.start : 0;
+    const on = !slideFor(ev, st).noAnim;
+    $('#animOn', v).checked = on;
+    $('#animHint', v).textContent = !on ? 'Text stays still for the whole clip.' : len < MIN_ANIM_DUR ? `This clip is under ${MIN_ANIM_DUR} s, so the text stays still.` : '1 s in, stays on screen, 1 s out.';
+  };
+  $('#animOn', v).onchange = (e) => { st.anim = e.target.checked; save(); animMark(); if (!cur.playing) draw(); };
+  const soundMark = () => $$('#sound button', v).forEach((b) => b.classList.toggle('on', b.dataset.v === (st.sound || 'on')));
+  $$('#sound button', v).forEach((b) => (b.onclick = () => { st.sound = b.dataset.v; save(); soundMark(); const md = mediaFor.get(st.id); if (md && cur.playing) setLevel(md.el, true); }));
+  soundMark();
   const loadFile = async (file, captured) => {
     stop();
     const old = mediaFor.get(st.id);
@@ -2173,7 +2214,7 @@ function storyView(id, sid) {
       if (file.type.startsWith('video/') || /\.(mov|mp4|m4v)$/i.test(file.name)) {
         $('#vlog', v).textContent = `${file.type || 'no type'} · ${file.name}`;
         const el = await openVideo(url, $('#vbox', v), (m) => { $('#vlog', v).textContent += '\n' + m; });
-        mediaFor.set(st.id, { kind: 'video', el, url, file, captured, duration: el.duration, trim: { start: 0, end: Math.min(el.duration, 60) } });
+        mediaFor.set(st.id, { kind: 'video', el, url, file, captured, duration: el.duration, trim: { start: 0, end: Math.min(el.duration, st.clipLen || 60) } });
       } else {
         const img = await loadImg(url); if (!img) throw new Error('Could not open this photo');
         mediaFor.set(st.id, { kind: 'image', el: img, url, file, captured });
@@ -2200,9 +2241,12 @@ function storyView(id, sid) {
   };
   // Dragging only in framing mode, so scrolling past the preview never moves the photo.
   const framingOn = () => $('#framing', v).checked;
-  $('#framing', v).onchange = () => { canvas.style.touchAction = framingOn() ? 'none' : 'pan-y'; $('#zoomRow', v).hidden = !framingOn(); };
+  $('#framing', v).onchange = () => { canvas.style.touchAction = framingOn() ? 'none' : 'pan-y'; };
   canvas.style.touchAction = 'pan-y';
   $('#zoom', v).oninput = (e) => { st.view.zoom = +e.target.value; save(); if (!cur.playing) draw(); };
+  // Slider right = picture moves up (shows more of the bottom), like dragging up.
+  $('#posY', v).oninput = (e) => { st.view.y = -+e.target.value; save(); if (!cur.playing) draw(); };
+  $('#frameReset', v).onclick = () => { st.view = { zoom: 1, x: 0, y: 0 }; save(); $('#zoom', v).value = 1; $('#posY', v).value = 0; if (!cur.playing) draw(); };
 
   let drag = null;
   canvas.addEventListener('pointerdown', (e) => { if (!framingOn() || !mediaFor.get(st.id)) return; drag = { x: e.clientX, y: e.clientY, vx: st.view.x, vy: st.view.y }; canvas.setPointerCapture(e.pointerId); });
@@ -2212,7 +2256,7 @@ function storyView(id, sid) {
     st.view.x = clamp(drag.vx + (e.clientX - drag.x) * k / 540, -1, 1); st.view.y = clamp(drag.vy + (e.clientY - drag.y) * k / 960, -1, 1);
     if (!cur.playing) draw();
   });
-  const endDrag = () => { if (drag) { drag = null; save(); } };
+  const endDrag = () => { if (drag) { drag = null; save(); $('#posY', v).value = -(st.view.y || 0); } };
   canvas.addEventListener('pointerup', endDrag); canvas.addEventListener('pointercancel', endDrag);
 
   const loop = () => {
@@ -2222,11 +2266,17 @@ function storyView(id, sid) {
     renderFrame(cur.ctx, { ...slideFor(ev, st), dur: md.trim.end - md.trim.start }, md.el, assets, md.el.currentTime - md.trim.start, { safeGuides: $('#guides', v).checked });
     requestAnimationFrame(loop);
   };
-  const stop = () => { const md = mediaFor.get(st.id); if (md?.kind === 'video') md.el.pause(); if (cur) cur.playing = false; $('#play', v).textContent = '▶︎ Play'; };
+  // Preview plays the chosen sound level through the speaker.
+  const setLevel = (el, hear) => {
+    const g = audioGraphs.get(el), lv = SOUND_LEVEL[st.sound || 'on'];
+    if (g) { g.gain.gain.value = lv; g.monitor.gain.value = hear ? 1 : 0; el.muted = !hear; }
+    else el.muted = !hear || lv === 0;
+  };
+  const stop = () => { const md = mediaFor.get(st.id); if (md?.kind === 'video') { md.el.pause(); setLevel(md.el, false); } if (cur) cur.playing = false; $('#play', v).textContent = '▶︎ Play'; };
   $('#play', v).onclick = () => {
     const md = mediaFor.get(st.id); if (md?.kind !== 'video') return;
     if (cur.playing) { stop(); draw(); return; }
-    md.el.muted = true;
+    audioFor(md.el)?.ac.resume(); setLevel(md.el, true);
     if (md.el.currentTime < md.trim.start || md.el.currentTime >= md.trim.end) md.el.currentTime = md.trim.start;
     md.el.play().then(() => { cur.playing = true; $('#play', v).textContent = '❚❚ Pause'; loop(); }).catch(() => toast('Tap again to play'));
   };
@@ -2255,6 +2305,7 @@ function fileBase(ev, st) {
   const d = new Date();
   return [slug(ev.titleEN) || 'tbz', slug(st.label) || st.template, `${d.getHours()}${String(d.getMinutes()).padStart(2, '0')}${String(d.getSeconds()).padStart(2, '0')}`].join('-');
 }
+const SOUND_LEVEL = { on: 1, low: 0.35, off: 0 };
 const audioGraphs = new WeakMap(); // createMediaElementSource can run only once per element
 let audioCtx = null;
 function audioFor(video) {
@@ -2263,8 +2314,9 @@ function audioFor(video) {
   try {
     audioCtx ||= new AC();
     const src = audioCtx.createMediaElementSource(video), dest = audioCtx.createMediaStreamDestination();
-    src.connect(dest);
-    const g = { ac: audioCtx, dest }; audioGraphs.set(video, g); return g;
+    const gain = audioCtx.createGain(), monitor = audioCtx.createGain(); monitor.gain.value = 0;
+    src.connect(gain); gain.connect(dest); gain.connect(monitor); monitor.connect(audioCtx.destination);
+    const g = { ac: audioCtx, dest, gain, monitor }; audioGraphs.set(video, g); return g;
   } catch { return null; }
 }
 function openSheet() { $('#sheet').hidden = false; $('#progress').hidden = false; $('#result').hidden = true; $('#closeSheet').hidden = true; setProgress('Preparing…', 0, ''); }
@@ -2280,6 +2332,7 @@ function makeStory(ev, st) {
     // Start playback right inside the tap: iPhone only plays sound that a tap started.
     const v = md.el; v.pause(); cur.playing = false;
     const graph = audioFor(v); graph?.ac.resume();
+    if (graph) { graph.gain.gain.value = SOUND_LEVEL[st.sound || 'on']; graph.monitor.gain.value = 0; }
     v.currentTime = md.trim.start; v.muted = false;
     started = v.play();
   }
@@ -2309,7 +2362,7 @@ async function exportVideo(ev, st, slide, md, started) {
   const v = md.el, { start, end } = md.trim, total = end - start;
   setProgress('Starting…', 0, 'The video plays through once while it is recorded, so this takes as long as the clip.');
   try { await started; } catch (e) { throw new Error('the video would not play (' + e.name + ')'); }
-  const graph = audioGraphs.get(v);
+  const graph = st.sound === 'off' ? null : audioGraphs.get(v);
   const vStream = cur.canvas.captureStream(30);
   const tracks = [...vStream.getVideoTracks(), ...(graph ? graph.dest.stream.getAudioTracks() : [])];
   const rec = new MediaRecorder(new MediaStream(tracks), { mimeType: mime, videoBitsPerSecond: 8_000_000, audioBitsPerSecond: 128_000 });
@@ -4845,6 +4898,7 @@ function reviewView(id) {
 }
 
 const VERSIONS = [
+  { v: '2.9', date: '2026-12-10', notes: ['Clip panel under the preview: tap 5 s, 10 s, 15 s, 30 s or All for the length, slide Start to pick the part you want, or play, pause and tap “Start from here”', 'Sound: Original, Quieter or No sound (the preview plays what the file will have)', 'Framing: Up / down and Zoom sliders, or drag the preview; Centre resets. A vertical clip can also move up or down; the gap is filled with a soft blurred copy', 'Animate text: switch it off for any story (or for the whole event on the event page) and the text stays still'] },
   { v: '2.8', date: '2026-12-10', notes: ['Videos: “Video from Photos” opens your library with videos only; “Camera: photo or video” lets you switch between photo and video', 'Smooth text on video: clips of 5 seconds or more fade the text in over 1 second, keep it 3 seconds or more, and fade it out over the last second. Shorter clips show the text still, with no animation'] },
   { v: '2.7', date: '2026-12-10', notes: ['Event page: “For all stories in this event”. Tick Simple Instagram look (your choice: iPhone font, white boxes with square corners, centred, Arabic first, bottom). Untick the title line, Arabic, English or the logo once and it applies to every story', 'Open a story, add the photo, Make: the team’s text goes straight on, nothing to remove'] },
   { v: '2.6.1', date: '2026-12-10', notes: ['Instagram style taken off until you approve a look; stories use the TBZ design again. Post later reminders stay'] },

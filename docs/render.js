@@ -163,8 +163,21 @@ export function drawMedia(ctx, media, view = { zoom: 1, x: 0, y: 0 }) {
   if (!mw || !mh) return false;
   const s = Math.max(W / mw, H / mh) * (view.zoom || 1);
   const dw = mw * s, dh = mh * s;
-  const ox = (W - dw) / 2 + ((dw - W) / 2) * (view.x || 0);
-  const oy = (H - dh) / 2 + ((dh - H) / 2) * (view.y || 0);
+  let ox = (W - dw) / 2 + ((dw - W) / 2) * (view.x || 0);
+  let oy = (H - dh) / 2 + ((dh - H) / 2) * (view.y || 0);
+  // No spare picture in that direction (e.g. a vertical clip in a story): still move it, up to
+  // 30% of the screen, and fill the gap with a soft, darkened copy of the same frame.
+  const freeX = dw - W < 2 && view.x, freeY = dh - H < 2 && view.y;
+  if (freeX || freeY) {
+    if (freeX) ox = (W - dw) / 2 + view.x * W * 0.3;
+    if (freeY) oy = (H - dh) / 2 + view.y * H * 0.3;
+    const bs = Math.max(W / mw, H / mh) * 1.15, bw = mw * bs, bh = mh * bs;
+    ctx.save();
+    if (FILTER_OK) ctx.filter = 'blur(40px)';
+    ctx.drawImage(media, (W - bw) / 2, (H - bh) / 2, bw, bh);
+    ctx.filter = 'none'; ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+  }
   ctx.drawImage(media, ox, oy, dw, dh);
   return true;
 }
@@ -470,7 +483,8 @@ export function renderFrame(ctx, slide, media, assets, t = null, { safeGuides = 
   if (FILTER_OK == null) FILTER_OK = 'filter' in ctx && (() => { ctx.filter = 'blur(2px)'; const ok = ctx.filter === 'blur(2px)'; ctx.filter = 'none'; return ok; })();
   const hasMedia = transparent || drawMedia(ctx, media, slide.view);
   // Animate only clips of 5 s or more (1 s in, 3 s visible, 1 s out); shorter ones show the text still.
-  if (t != null && !(slide.dur >= MIN_ANIM_DUR)) t = null;
+  // slide.noAnim: the animation switch is off for this story (or for the whole event).
+  if (t != null && (slide.noAnim || !(slide.dur >= MIN_ANIM_DUR))) t = null;
   if (P.ig && slide.template !== 'plain') igBasic(ctx, slide, assets, t);
   else if (!P.ig) (T[slide.template] || T.caption)(ctx, slide, t, assets, hasMedia);
   if (safeGuides) {
