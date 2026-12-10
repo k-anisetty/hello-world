@@ -604,6 +604,7 @@ function eventView(id) {
     ${evOptsHtml(ev)}
     <div class="row"><a class="btn primary" href="#/event/${id}/plan">🎤 ✨ Describe it → stories</a><button class="btn" id="unplanned">+ Unplanned story</button></div>
     <h3>Stories</h3>
+    ${sts.length ? `<button class="btn" id="allOverlays" style="width:100%;margin-bottom:8px">Text overlays for all stories (PNG, best quality)</button>` : ''}
     <div class="list">${sts.map((s) => storyItem(ev, s)).join('') || '<div class="hint">No stories yet. Tap “Describe it → stories” and just say what happens.</div>'}</div>
     <div class="row"><button class="btn" id="addPlanned">+ Story</button><button class="btn" id="addReel">+ Reel</button><button class="btn" id="addPost">+ Post</button><button class="btn" id="addCarousel">+ Carousel</button></div>
     <h3>Event</h3>
@@ -617,7 +618,7 @@ function eventView(id) {
     <div class="list">${(db.requests || []).filter((r) => r.eventId === id).map(reqRow).join('') || '<div class="hint">No purchases, approvals or follow-ups yet.</div>'}</div>
     <a class="btn" href="#/newreq?event=${id}" style="display:block;text-align:center;margin-top:8px">+ Request (purchase, food, imprest, approval)</a>`);
   wireOwnerFocal(v, ev);
-  wireEvOpts(v, ev);
+  wireEvOpts(v, ev); if ($('#allOverlays', v)) $('#allOverlays', v).onclick = () => makeOverlaysAll(ev);
   $('#unplanned', v).onclick = () => { const s = newStory({ unplanned: true, time: nowHHMM(), label: 'Unplanned' }); ev.stories.push(s); save(); go(`#/event/${id}/story/${s.id}`); };
   $('#addPlanned', v).onclick = () => createPiece(ev, 'story');
   $('#addReel', v).onclick = () => createPiece(ev, 'reel');
@@ -1995,7 +1996,7 @@ function storyView(id, sid) {
       <div class="seg" id="whoKind" style="margin-top:8px"><button data-v="students">Student</button><button data-v="staff">Staff</button><button data-v="">Search all</button></div>
       <div id="whoPicker" style="margin-top:8px"></div></div>
     <div id="people"></div>
-    <div class="sticky-actions"><button class="btn primary big" id="make">Make</button><div class="hint center" id="blocked"></div></div>
+    <div class="sticky-actions"><div class="row" style="margin:0"><button class="btn primary big" id="make">Make</button><button class="btn big" id="overlayMain" style="flex:0 0 auto">Text only (PNG)<small style="display:block;font-weight:400;font-size:11px">best quality</small></button></div><div class="hint center" id="blocked"></div></div>
     <div class="card" id="postLater" style="margin-top:10px"><div class="label">Post later</div>
       ${st.postAt && st.status !== 'done' ? `<div class="hint" style="margin:4px 0">⏰ Reminder set for ${esc(st.postAt.slice(11, 16))}${st.postAt.slice(0, 10) !== today() ? ' on ' + esc(fmtDay(st.postAt.slice(0, 10))) : ''}.</div>` : ''}
       <div class="row" style="margin:6px 0 0"><input type="time" id="postTime" value="${esc((st.postAt || '').slice(11, 16) || st.time || '')}"><button class="btn primary" id="postRemind">Remind me</button></div>
@@ -2149,7 +2150,7 @@ function storyView(id, sid) {
     const r = blockReason(ev, st);
     const md = mediaFor.get(st.id);
     $('#make', v).textContent = `Make ${FORMATS[st.format]?.label.toLowerCase() || 'story'}${md?.kind === 'video' ? ' video' : ''}`;
-    $('#make', v).disabled = !!r; $('#blocked', v).textContent = r;
+    $('#make', v).disabled = $('#overlayMain', v).disabled = !!r; $('#blocked', v).textContent = r;
   };
   layouts(); fields(); people(); inClip(); whoSeg();
 
@@ -2288,7 +2289,7 @@ function storyView(id, sid) {
   });
 
   $('#make', v).onclick = () => makeStory(ev, st);
-  $('#overlay', v).onclick = () => makeOverlay(ev, st);
+  $('#overlay', v).onclick = $('#overlayMain', v).onclick = () => makeOverlay(ev, st);
   $('#delStory', v).onclick = () => { if (confirm('Delete this story from the plan?')) { ev.stories = ev.stories.filter((s) => s.id !== st.id); mediaFor.delete(st.id); save(); go(`#/event/${ev.id}`); } };
 
   showSource(); draw();
@@ -2393,13 +2394,47 @@ async function exportVideo(ev, st, slide, md, started) {
   showResult(ev, st, new File([blob], fileBase(ev, st) + (type === 'video/mp4' ? '.mp4' : '.webm'), { type }));
 }
 
+// Text overlay: the text and design on a see-through background, no footage. The video is
+// posted from Photos untouched (full quality) and the overlay goes on top in Instagram or Edits.
+function overlayCanvas(ev, st) {
+  const c = document.createElement('canvas'); c.width = 1080; c.height = 1920;
+  renderFrame(c.getContext('2d'), slideFor(ev, st), null, assets, null, { transparent: true });
+  return c;
+}
+// Crop to the visible text (plus a margin), so a pasted sticker is easy to place.
+function trimCanvas(c, pad = 24) {
+  const { width: w, height: h } = c, d = c.getContext('2d').getImageData(0, 0, w, h).data;
+  let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (d[(y * w + x) * 4 + 3] > 8) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  if (x1 < 0) return c;
+  x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad); x1 = Math.min(w - 1, x1 + pad); y1 = Math.min(h - 1, y1 + pad);
+  const o = document.createElement('canvas'); o.width = x1 - x0 + 1; o.height = y1 - y0 + 1;
+  o.getContext('2d').drawImage(c, x0, y0, o.width, o.height, 0, 0, o.width, o.height); return o;
+}
+const pngOf = (c) => new Promise((res) => c.toBlob(res, 'image/png'));
 async function makeOverlay(ev, st) {
   const r = blockReason(ev, st); if (r) return toast(r);
   openSheet(); setProgress('Making the overlay…', 0.5, '');
-  const c = document.createElement('canvas'); c.width = 1080; c.height = 1920;
-  renderFrame(c.getContext('2d'), slideFor(ev, st), null, assets, null, { transparent: true });
-  const blob = await new Promise((res) => c.toBlob(res, 'image/png'));
-  showResult(ev, st, new File([blob], fileBase(ev, st) + '-overlay.png', { type: 'image/png' }), true);
+  const c = overlayCanvas(ev, st);
+  const [full, sticker] = await Promise.all([pngOf(c), pngOf(trimCanvas(c))]);
+  showResult(ev, st, new File([full], fileBase(ev, st) + '-overlay.png', { type: 'image/png' }), true);
+  lastResult.sticker = sticker;
+  $('#closeSheet').hidden = false;
+}
+// Event page: overlays for every story at once, saved to Photos in one go.
+async function makeOverlaysAll(ev) {
+  const sts = ev.stories.filter((s) => s.format !== 'carousel' && !blockReason(ev, s));
+  if (!sts.length) return toast('No stories ready (check names and consent first)');
+  openSheet(); const files = [];
+  for (const [i, s] of sts.entries()) {
+    setProgress(`Making overlay ${i + 1} of ${sts.length}…`, i / sts.length, '');
+    files.push(new File([await pngOf(overlayCanvas(ev, s))], `${String(i + 1).padStart(2, '0')}-${fileBase(ev, s)}-overlay.png`, { type: 'image/png' }));
+    await new Promise((res) => setTimeout(res, 0));
+  }
+  showResult(ev, sts[0], files[0], true, files);
+  $('#copyImage').hidden = true; $('#markDone').hidden = true;
+  $('#shareHint').innerHTML = `${files.length} overlays, numbered in story order. Tap <b>Save or share overlays</b>, then <b>Save ${files.length} Images</b>. In Instagram or Edits, add each video from Photos and put its overlay on top. To paste one as a sticker instead, open that story here and tap <b>Text only (PNG)</b>, then <b>Copy overlay</b>.`;
+  $('#shareBtn').textContent = 'Save or share overlays';
   $('#closeSheet').hidden = false;
 }
 
@@ -2413,9 +2448,9 @@ function showResult(ev, st, file, overlay = false, files = null) {
   const kind = FORMATS[st.format]?.label || 'Story';
   $('#shareErr').textContent = '';
   $('#shareBtn').textContent = overlay ? 'Save or share overlay' : 'Send to Instagram';
-  $('#copyImage').hidden = !overlay;
+  $('#copyImage').hidden = !overlay; $('#markDone').hidden = false;
   $('#shareHint').innerHTML = overlay
-    ? '1. In Instagram, start a story with your video. 2. Come back here, tap <b>Copy overlay</b>. 3. Back in Instagram, tap <b>Add sticker</b> (or press and hold, Paste) and stretch it to fill the screen.'
+    ? '<b>Instagram story:</b> 1. Start a story with your video from Photos (posted at full quality). 2. Come back, tap <b>Copy overlay</b>. 3. In Instagram, press and hold the screen, tap <b>Paste</b> (or the sticker pop-up), then drag the text into place.<br><b>Edits or a Reel:</b> tap <b>Save or share overlay</b>, <b>Save Image</b>, then add it in Edits as an overlay on the video; it is full-screen, so it lines up by itself.'
     : `In the list that opens, tap <b>Instagram</b>, then <b>${kind}</b>. If Instagram isn't listed, tap <b>${file.type.startsWith('video/') ? 'Save Video' : 'Save Image'}</b>, then open Instagram and pick it from your recents.${st.format !== 'story' ? ' Copy the caption first.' : ''}`;
   $('#progress').hidden = true; $('#result').hidden = false;
   if (files && files.length > 1) $('#shareHint').innerHTML = `${files.length} slides, in order. In the list that opens, tap <b>Instagram</b>, then <b>Feed</b>; or <b>Save ${files.length} Images</b> and pick them in Instagram. Copy the caption first.`;
@@ -2434,7 +2469,7 @@ $('#shareBtn').addEventListener('click', async () => {
 });
 $('#copyImage').addEventListener('click', async () => {
   if (!lastResult) return;
-  try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': lastResult.file })]); toast('Overlay copied. Now open Instagram.'); }
+  try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': lastResult.sticker || lastResult.file })]); toast('Overlay copied. Now open Instagram and paste.'); }
   catch { toast('Could not copy. Press and hold the preview, then Copy.'); }
 });
 $('#copyCaption').addEventListener('click', async () => {
@@ -4898,6 +4933,7 @@ function reviewView(id) {
 }
 
 const VERSIONS = [
+  { v: '3.0', date: '2026-12-10', notes: ['Best quality: “Text only (PNG)” is now next to Make on every story. Post the video from Photos untouched, then put the text on top', 'Copy overlay copies just the text, so it pastes into an Instagram story as a sticker you drag into place. Save gives the full-screen version that lines up by itself in Edits', 'Event page: “Text overlays for all stories” saves every story’s overlay to Photos in one go, numbered in order'] },
   { v: '2.9', date: '2026-12-10', notes: ['Clip panel under the preview: tap 5 s, 10 s, 15 s, 30 s or All for the length, slide Start to pick the part you want, or play, pause and tap “Start from here”', 'Sound: Original, Quieter or No sound (the preview plays what the file will have)', 'Framing: Up / down and Zoom sliders, or drag the preview; Centre resets. A vertical clip can also move up or down; the gap is filled with a soft blurred copy', 'Animate text: switch it off for any story (or for the whole event on the event page) and the text stays still'] },
   { v: '2.8', date: '2026-12-10', notes: ['Videos: “Video from Photos” opens your library with videos only; “Camera: photo or video” lets you switch between photo and video', 'Smooth text on video: clips of 5 seconds or more fade the text in over 1 second, keep it 3 seconds or more, and fade it out over the last second. Shorter clips show the text still, with no animation'] },
   { v: '2.7', date: '2026-12-10', notes: ['Event page: “For all stories in this event”. Tick Simple Instagram look (your choice: iPhone font, white boxes with square corners, centred, Arabic first, bottom). Untick the title line, Arabic, English or the logo once and it applies to every story', 'Open a story, add the photo, Make: the team’s text goes straight on, nothing to remove'] },
