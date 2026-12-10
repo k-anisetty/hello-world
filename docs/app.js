@@ -1945,17 +1945,19 @@ function storyView(id, sid) {
   st.people ||= []; st.view ||= { zoom: 1, x: 0, y: 0 };
   if (Math.abs(st.view.x) > 1 || Math.abs(st.view.y) > 1) st.view = { zoom: st.view.zoom || 1, x: 0, y: 0 }; // old pixel values
   const fileInputs = `
-      <label class="btn primary" style="width:100%">Choose from Photos<input type="file" accept="image/*,video/*" hidden></label>
       <div class="row">
-        <label class="btn">Take photo here<input type="file" accept="image/*" capture="environment" hidden data-capture></label>
-        <label class="btn">Record here<input type="file" accept="video/*" capture="environment" hidden data-capture></label>
+        <label class="btn primary">Photo or video from Photos<input type="file" accept="image/*,video/*" hidden></label>
+        <label class="btn primary">Video from Photos<input type="file" accept="video/*" hidden></label>
+      </div>
+      <div class="row">
+        <label class="btn">Camera: photo or video<input type="file" accept="image/*,video/*" capture="environment" hidden data-capture></label>
       </div>`;
   const v = show(st.label || 'Story', ev.quick ? '#/social' : `#/event/${id}`, `
     ${st.shot ? `<div class="shot"><b>Film:</b> ${esc(st.shot)}</div>` : ''}
     ${st.status === 'done' ? '<div class="hint">✓ Posted. You can still change it and make it again.</div>' : ''}
     <div class="seg" id="igStyle" style="display:none;margin:4px 0 10px">${[['ig-tbz', 'Instagram + TBZ logo'], ['ig-plain', 'Instagram basic'], ['brand', 'TBZ design']].map(([k, l]) => `<button data-v="${k}">${l}</button>`).join('')}</div>
     ${aiCardHtml({ id: 'say', obj: st, key: 'aiNote', rows: 2, title: '🎤 Say what happened', go: 'Write the text for me', placeholder: 'e.g. Grade 5 performing the Ardha in the main hall, parents filming, very proud moment', hint: st.textEN || st.titleEN ? 'It rewrites the text below. Fine-tune by hand after if needed.' : '' })}
-    <div id="pick">${fileInputs}<div class="hint">Best quality: film with the iPhone Camera app (it saves to Photos by itself), then tap Choose from Photos. “Record here” is quicker but is not saved to Photos unless you tap Save. No photo at all? Skip this for a coloured card.</div></div>
+    <div id="pick">${fileInputs}<div class="hint">Best quality: film with the iPhone Camera app (it saves to Photos by itself), then tap a Photos button (“Video from Photos” shows only videos). The camera button is quicker but is not saved to Photos unless you tap Save. No photo at all? Skip this for a coloured card.</div></div>
     <div class="verify" id="saveOrig" hidden><div class="label">Not in your Photos yet</div><div class="hint" style="margin:0 0 8px">What you film here stays only in this app. Save the original so it isn't lost.</div><button class="btn primary" id="saveOrigBtn" style="width:100%">Save original to Photos</button></div>
     <div class="status" id="loading" hidden><span class="spinner"></span><span id="loadingText">Opening the video…</span><div id="vbox"></div><div class="hint" id="vlog" style="white-space:pre-line;text-align:left"></div></div>
     <div class="stage-wrap"><canvas id="stage" width="1080" height="1920"></canvas>
@@ -4843,6 +4845,7 @@ function reviewView(id) {
 }
 
 const VERSIONS = [
+  { v: '2.8', date: '2026-12-10', notes: ['Videos: “Video from Photos” opens your library with videos only; “Camera: photo or video” lets you switch between photo and video', 'Smooth text on video: clips of 5 seconds or more fade the text in over 1 second, keep it 3 seconds or more, and fade it out over the last second. Shorter clips show the text still, with no animation'] },
   { v: '2.7', date: '2026-12-10', notes: ['Event page: “For all stories in this event”. Tick Simple Instagram look (your choice: iPhone font, white boxes with square corners, centred, Arabic first, bottom). Untick the title line, Arabic, English or the logo once and it applies to every story', 'Open a story, add the photo, Make: the team’s text goes straight on, nothing to remove'] },
   { v: '2.6.1', date: '2026-12-10', notes: ['Instagram style taken off until you approve a look; stories use the TBZ design again. Post later reminders stay'] },
   { v: '2.6', date: '2026-12-10', notes: ['Instagram style for quick coverage: on any story, tap “Instagram + TBZ logo” or “Instagram basic”. Your photo or video, the team’s text in white Instagram boxes (Arabic and English apart), inside the safe zone. No titles, gradients or animation. “TBZ design” goes back to the branded look', 'Post later: pick a time and tap Remind me; your Calendar alerts you “Post: …” at that time. Due posts show at the top of the home screen. You post in Instagram yourself, then tap ✅ Posted'] },

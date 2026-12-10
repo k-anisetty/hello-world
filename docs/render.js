@@ -65,9 +65,11 @@ export const TEMPLATES = {
 };
 
 // ---------- helpers ----------
-const ease = (x) => 1 - Math.pow(1 - Math.min(Math.max(x, 0), 1), 3);
+const clamp01 = (x) => Math.min(Math.max(x, 0), 1);
+// Smooth in and out: starts slowly, ends slowly (no jump).
+const ease = (x) => { x = clamp01(x); return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2; };
 // Progress of an entrance animation that starts at `delay` seconds and lasts `dur`.
-function anim(t, delay, dur = 0.6) {
+function anim(t, delay, dur = 1) {
   if (t == null) return 1; // still image: final state
   return ease((t - delay) / dur);
 }
@@ -245,9 +247,9 @@ function measureStacked(ctx, s, items, maxW) {
 
 
 // ---------- panel animation (sleek: panel rises, lines fade up one by one, clean exit) ----------
-const easeQuint = (x) => 1 - Math.pow(1 - Math.min(Math.max(x, 0), 1), 5);
+const easeQuint = (x) => ease(x);
 // Exit factor: 1 while showing, falls to 0 over the last `dur` seconds of the clip.
-function exitK(s, t, dur = 0.45) {
+function exitK(s, t, dur = 1) {
   if (t == null || !s.dur) return 1;
   return easeQuint((s.dur - t) / dur);
 }
@@ -287,7 +289,7 @@ function panelLines(ctx, s, specs, maxW) {
 function drawPanelText(ctx, lines, L, R, top, t, start, k) {
   let y = top;
   lines.forEach((ln, i) => {
-    const a = t == null ? 1 : easeQuint((t - start - i * 0.07) / 0.55);
+    const a = t == null ? 1 : easeQuint((t - start - i * 0.1) / 0.9);
     const dy = (1 - a) * 22;
     const x = ln.center ? (L + R) / 2 : ln.rtl ? R : L;
     drawLines(ctx, [ln.text], x, y + dy, ln.size, ln.lh, ln.center ? 'center' : ln.rtl ? 'right' : 'left', ln.color, { alpha: a * k, rtl: ln.rtl, weight: ln.weight, shadow: false });
@@ -427,9 +429,12 @@ function igLayout(ctx, s) {
     if (h <= (SAFE_BOTTOM - SAFE_TOP) * 0.5 || size <= 36) return { A, E, size, lh, gap, h };
   }
 }
-function igBasic(ctx, s, assets) {
+function igBasic(ctx, s, assets, t) {
   const L = igLayout(ctx, s);
-  const top = SAFE_BOTTOM - 70 * K - L.h;
+  const a = t == null || !s.dur ? 1 : Math.min(ease(t / 1), ease((s.dur - t) / 1));
+  if (a <= 0) return;
+  ctx.save(); ctx.globalAlpha = a;
+  const top = SAFE_BOTTOM - 70 * K - L.h + (1 - a) * 30;
   let y = top;
   if (L.A.length) y += igDraw(ctx, L.A, true, L.size, y) + L.gap;
   if (L.E.length) igDraw(ctx, L.E, false, L.size, y);
@@ -441,6 +446,7 @@ function igBasic(ctx, s, assets) {
       ctx.drawImage(img, W - 70 - w, SAFE_TOP + 24, w, h); ctx.restore();
     }
   }
+  ctx.restore();
 }
 
 function roundRect(ctx, x, y, w, h, r) {
@@ -451,6 +457,7 @@ function roundRect(ctx, x, y, w, h, r) {
 
 // ---------- entry ----------
 // slide: { template, lang, ...texts, view }  media: <img>|<video>|null  t: seconds or null (still)
+export const MIN_ANIM_DUR = 5;
 export function renderFrame(ctx, slide, media, assets, t = null, { safeGuides = false, transparent = false } = {}) {
   setFormat(slide.format);
   setLook(slide.look);
@@ -462,7 +469,9 @@ export function renderFrame(ctx, slide, media, assets, t = null, { safeGuides = 
   MEDIA = transparent ? null : media; VIEW = slide.view;
   if (FILTER_OK == null) FILTER_OK = 'filter' in ctx && (() => { ctx.filter = 'blur(2px)'; const ok = ctx.filter === 'blur(2px)'; ctx.filter = 'none'; return ok; })();
   const hasMedia = transparent || drawMedia(ctx, media, slide.view);
-  if (P.ig && slide.template !== 'plain') igBasic(ctx, slide, assets);
+  // Animate only clips of 5 s or more (1 s in, 3 s visible, 1 s out); shorter ones show the text still.
+  if (t != null && !(slide.dur >= MIN_ANIM_DUR)) t = null;
+  if (P.ig && slide.template !== 'plain') igBasic(ctx, slide, assets, t);
   else if (!P.ig) (T[slide.template] || T.caption)(ctx, slide, t, assets, hasMedia);
   if (safeGuides) {
     ctx.fillStyle = 'rgba(255,60,60,0.18)';
