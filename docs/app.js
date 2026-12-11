@@ -369,7 +369,7 @@ function show(title, parent, html) {
   $('#barTitle').textContent = title;
   parentHash = parent;
   $('#backBtn').disabled = !parent;
-  const v = $('#view'); v.innerHTML = detourBanner() + html; wireDetour(v);
+  const v = $('#view'); v.innerHTML = detourBanner() + html; wireDetour(v); rfDot();
   window.scrollTo(0, 0);
   return v;
 }
@@ -482,6 +482,7 @@ function homeView() {
   };
   const v = show('TBZ PR Portal', null, `
     <div class="hero"><img src="icons/icon-192.png" alt="" style="border-radius:12px"><div><h1>PR Portal</h1><div class="hint">Tariq Bin Ziad School</div></div>${verBadge()}</div>
+    ${rfCardHtml()}
     ${whatsNew()}
     ${postsDueHtml()}
     ${decideHtml()}
@@ -505,6 +506,7 @@ function homeView() {
     </div>`);
   wireCapBox(v);
   wireOfflineNote(v);
+  wireRfCard(v);
   if ($('#seenVer')) $('#seenVer').onclick = () => { db.prefs.seenVersion = APP_VERSION; save(); $('#whatsNew').remove(); };
 }
 
@@ -2753,7 +2755,7 @@ async function regSync({ quiet = true } = {}) {
     Object.assign(db.reg, { at: Date.now(), url: j.url || db.reg.url, err: '' }); save();
     return { added: log, sent: Object.values(rows).reduce((s, x) => s + x.length, 0) };
   })();
-  try { return await regBusy; }
+  try { const j = await regBusy; if (db.reg.err) { db.reg.err = ''; save(); } return j; }
   catch (e) { db.reg.err = e.message; save(); if (!quiet) toast(e.message); return false; }
   finally { regBusy = null; }
 }
@@ -3169,7 +3171,7 @@ function regFilesHtml(r) {
 // time, the second one merges (same item on both: this device's version wins) and saves again.
 // Kept on each device only: the AI key, photos in the sorter, people from linked lists (they reload from Drive),
 // parent emails from photo rosters, signatures and fonts.
-const ST_DEVICE_ONLY = ['aiKey', 'aiModel', 'stRev', 'stDirty', 'stAt', 'stFrom', 'stErr', 'device', 'noCopy', 'handoverAt', 'loadedAt'];
+const ST_DEVICE_ONLY = ['aiKey', 'aiModel', 'stRev', 'stDirty', 'stAt', 'stFrom', 'stErr', 'device', 'noCopy', 'handoverAt', 'loadedAt', 'stOk', 'rfAt', 'rfOpen'];
 function stDevice() { return db.prefs.device ||= /iPhone|iPad/.test(navigator.userAgent) ? (navigator.standalone ? 'iPhone (home-screen app)' : 'iPhone (Safari)') : /Mac|Windows|Linux/.test(navigator.userAgent) ? 'Laptop' : 'Device'; }
 function stPayload() {
   const d = handoverData().db;
@@ -3222,7 +3224,7 @@ async function stPull() {
       if (!j.data || db.prefs.stDirty) await stPush();
       route();
     } else if (db.prefs.stDirty) await stPush();
-    stQuietSave({ stErr: '' });
+    stQuietSave({ stErr: '', stOk: Date.now() });
     return true;
   } catch (e) { stQuietSave({ stErr: e.message }); return false; }
   finally { stPull.busy = false; }
@@ -3247,6 +3249,103 @@ function stLine() {
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') stPull(); else if (db.prefs.stDirty) stPush().catch((e) => stQuietSave({ stErr: e.message })); });
 window.addEventListener('online', () => stPull());
+
+// ================= Refresh everything =================
+// One button pulls the newest copy of every shared source; each source then shows its own line:
+// ✓ up to date (when), ⚠ using the copy on this device (why, and what to do), ✗ not working.
+// Status is read from what each sync left behind, so it is right whatever started the sync.
+const rfWhen = (t) => t ? new Date(t).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+function rfFix(msg) {
+  const m = String(msg || '');
+  if (/v\d+ update|Update your Google script|Unknown action/i.test(m)) return 'Update the Google script to the newest version (setup doc in Drive).';
+  if (/No internet/i.test(m)) return 'Connect to the internet, then Refresh.';
+  if (/No reply in time/i.test(m)) return 'Drive was slow: Refresh again in a minute.';
+  if (/Could not reach|wrong or blocked/i.test(m)) return 'Check the internet, then that the link still opens in the browser.';
+  if (/\b(401|403)\b|key|denied|permission|access/i.test(m)) return 'Check the key at the end of the feed link, and that the sheet is shared with the feed’s account.';
+  if (/only \d+ people/i.test(m)) return 'Open the list: check the sheet, then accept or keep the old copy.';
+  return 'Refresh again; if it keeps failing, open the item to see more.';
+}
+function rfStatus() {
+  const out = [], on = navigator.onLine;
+  if (!on) out.push({ s: 'warn', name: 'Internet', msg: 'Offline: you are working on the copy on this device. Changes are kept and sent when you are back online.' });
+  if (!feedBase()) {
+    out.push({ s: 'bad', name: 'Drive link', msg: 'This device is not linked to your Drive, so nothing is shared with your other devices yet.', fix: 'Paste the feed link once (…/exec?key=…, from the setup doc in Drive, step 6).', href: '#/people', go: 'Link it' });
+    return out;
+  }
+  const p = db.prefs;
+  out.push(p.stErr ? { s: 'bad', name: 'App work (events, drafts, stories, settings)', msg: 'Last try failed: ' + p.stErr, fix: rfFix(p.stErr) }
+    : p.stRev == null ? { s: 'warn', name: 'App work (events, drafts, stories, settings)', msg: 'Not fetched yet.' }
+    : { s: p.stDirty ? 'warn' : 'ok', name: 'App work (events, drafts, stories, settings)', msg: `Checked ${rfWhen(p.stOk || p.stAt) || 'now'}${p.stDirty ? ' · changes on this device not sent yet' : ''}` });
+  for (const l of db.lists.filter((x) => x.sourceUrl)) {
+    out.push(l.error ? { s: 'warn', name: l.name, msg: `Using the copy from ${rfWhen(l.synced || l.updated) || 'before'} (${l.people.length} people): ${l.error}`, fix: rfFix(l.error), href: '#/people/' + l.id, go: 'Open list' }
+      : !l.synced ? { s: 'warn', name: l.name, msg: 'Not loaded yet.' }
+      : { s: 'ok', name: l.name, msg: `${l.people.length} people · updated ${rfWhen(l.synced)}` });
+  }
+  out.push(db.reg.err ? { s: 'bad', name: 'Master Register (requests, tasks, decisions)', msg: 'Last try failed: ' + db.reg.err, fix: rfFix(db.reg.err) }
+    : db.reg.at ? { s: 'ok', name: 'Master Register (requests, tasks, decisions)', msg: 'Synced ' + rfWhen(db.reg.at) }
+    : { s: 'warn', name: 'Master Register (requests, tasks, decisions)', msg: 'Not synced yet.' });
+  out.push(p.mailErr ? { s: 'warn', name: 'Inbox', msg: p.mailErr, fix: rfFix(p.mailErr), href: '#/in', go: 'Open inbox' }
+    : { s: p.mailAt ? 'ok' : 'warn', name: 'Inbox', msg: p.mailAt ? 'Checked ' + rfWhen(p.mailAt) : 'Not checked yet.' });
+  const waits = [];
+  if (db.certs.queue.length) waits.push(`${db.certs.queue.length} certificate(s) not in the register${db.certs.lastLogError ? ' (' + db.certs.lastLogError + ')' : ''}`);
+  if (db.entities.queue.length) waits.push(`${db.entities.queue.length} contact(s) not saved to Drive${db.entities.error ? ' (' + db.entities.error + ')' : ''}`);
+  if (p.logErr) waits.push('Capture log: ' + p.logErr);
+  out.push(waits.length ? { s: 'warn', name: 'Waiting to send', msg: waits.join(' · '), fix: rfFix(db.certs.lastLogError || db.entities.error || p.logErr) }
+    : { s: 'ok', name: 'Waiting to send', msg: 'Nothing waiting: certificates, contacts and the capture log are in Drive.' });
+  return out;
+}
+const rfWorst = (st = rfStatus()) => st.some((x) => x.s === 'bad') ? 'bad' : st.some((x) => x.s === 'warn') ? 'warn' : 'ok';
+function rfDot() {
+  const b = $('#homeBtn'); if (!b) return;
+  const w = rfWorst(); b.classList.toggle('rf-warn', w === 'warn'); b.classList.toggle('rf-bad', w === 'bad');
+}
+let rfBusy = null;
+// auto: started by the app (no toast, lists only when a day old); the button forces everything.
+function refreshAll({ auto = false, lists } = {}) {
+  if (rfBusy) return rfBusy;
+  rfBusy = (async () => {
+    const force = !auto;
+    try {
+      if (feedBase() && navigator.onLine) {
+        await stPull();
+        await Promise.allSettled([
+          syncAll(lists ?? force),
+          regSync({ quiet: true }),
+          pullInbox(force),
+          flushCertQueue(),
+          flushEntityQueue().catch((e) => { db.entities.error = whyFailed(e); save(); }).then(() => { if (!db.entities.queue.length && db.entities.error) { db.entities.error = ''; save(); } }),
+          flushLog(force),
+          loadYearCalendar(),
+        ]);
+      } else loadYearCalendar();
+      if (feedBase() && navigator.onLine && db.prefs.stDirty) await stPush().catch((e) => stQuietSave({ stErr: e.message }));
+      stQuietSave({ rfAt: Date.now() });
+    } finally { rfBusy = null; }
+    rfDot();
+    const h = location.hash || '#/';
+    if ((h === '#/' || h === '#') && !document.activeElement?.matches?.('input,textarea')) route();
+    if (!auto) { const w = rfWorst(); toast(w === 'ok' ? 'Everything is up to date ✓' : w === 'warn' ? 'Refreshed · some items use the copy on this device (see the list)' : 'Some sources failed: see the list on Home', 4000); }
+  })();
+  return rfBusy;
+}
+function rfCardHtml() {
+  const st = rfStatus(), w = rfWorst(st), open = w !== 'ok' || db.prefs.rfOpen;
+  const head = w === 'ok' ? 'Everything up to date' : w === 'warn' ? 'Some items use the copy on this device' : 'Something needs you';
+  const ic = { ok: '✓', warn: '⚠', bad: '✗' };
+  return `<div class="card rf rf-${w}" id="rfCard">
+    <div class="row" style="align-items:center;margin:0"><div style="flex:1"><div class="label" style="margin:0"><span class="rf-dot"></span>${head}</div>
+      <div class="hint" style="margin:2px 0 0">${db.prefs.rfAt ? 'Last refresh ' + rfWhen(db.prefs.rfAt) : 'Not refreshed on this device yet'}</div></div>
+      <button class="btn primary" id="rfGo">${rfBusy ? 'Refreshing…' : '⟳ Refresh everything'}</button></div>
+    <button class="linkish" id="rfMore" style="margin-top:6px">${open ? 'Hide details' : 'Show details'}</button>
+    ${open ? `<div class="rf-list">${st.map((x) => `<div class="rf-item rf-${x.s}"><b>${ic[x.s]} ${esc(x.name)}</b><div class="hint" style="margin:2px 0 0">${esc(x.msg)}</div>${x.s !== 'ok' && x.fix ? `<div class="hint rf-fix">What to do: ${esc(x.fix)}</div>` : ''}${x.href && x.s !== 'ok' ? `<a class="btn" href="${x.href}" style="margin-top:6px">${esc(x.go || 'Open')}</a>` : ''}</div>`).join('')}
+      <div class="hint" style="margin:8px 0 0">Kept on this device only: photos and reel drafts (upload a batch to Drive to share it), the AI key, signatures and fonts.</div></div>` : ''}
+  </div>`;
+}
+function wireRfCard(v) {
+  const go_ = $('#rfGo', v); if (!go_) return;
+  go_.onclick = async () => { go_.disabled = true; go_.textContent = 'Refreshing…'; await refreshAll(); route(); };
+  $('#rfMore', v).onclick = () => { stQuietSave({ rfOpen: !db.prefs.rfOpen }); route(); };
+}
 
 // Issued certificates wait here until the register in Drive has them.
 async function flushCertQueue() {
@@ -5001,6 +5100,7 @@ function reviewView(id) {
 }
 
 const VERSIONS = [
+  { v: '3.9', date: '2026-12-11', notes: ['⟳ Refresh everything on Home: one tap pulls the newest app work from your Drive, reloads every linked staff and student list, syncs the Master Register and the inbox, and sends anything waiting (certificates, contacts, capture log). It also runs by itself when the app opens and when you are back online', 'Status list under it, one line per source: ✓ up to date (when), ⚠ using the copy on this device (why, and what to do), ✗ failed. A device that is not linked to Drive yet says so, with a button to link it', 'The Home button shows an amber or red dot when something is not up to date'] },
   { v: '3.8', date: '2026-12-11', notes: ['No navy gaps: shots run straight into each other (split screens touch, the cut-out sweep has no panel). The navy dip is now off unless you switch it on', 'Sound: the first draft uses the videos’ own sound (the singing, the crowd), carried on under the photos after each clip. Or Both (with your song, dipping while a clip sings or speaks) or Song only. 🔇 mutes one clip. The draft now plays with this sound', '🥁 Find the beat: reads the song’s tempo and loud and quiet parts; cuts land on the beat, photos hold longer in quiet parts and move quicker in loud parts', '🎬 Use the sound of a video in this batch as the song (for example the operetta clip)'] },
   { v: '3.7', date: '2026-12-11', notes: ['First draft chooses on quality: photos and videos are scored on one scale (sharpness, steadiness, light, resolution), weak or shaky ones and clips under 1.5 s are left out, and videos take at most about half the reel. It says how many videos it used', 'Split screen: when a moment has 3 good sideways photos they stack in three bands that slide in one after another; upright ones become a quick burst. Three sideways photos in a row are stacked too. Tap a photo → “Split screen with the next photos”, or split a stack back', 'Framing per shot: ↻ Rotate a picture that came in sideways, and Fill (crop to vertical) or Whole (all of it over the blurred copy). Sideways photos start as Whole'] },
   { v: '3.6', date: '2026-12-11', notes: ['Reel editor: tap any shot to move it earlier or later (even into the next section), send it to another section, make it longer or shorter, slide a video moment’s start, swap to its next best moment, watch it, turn a photo into a quick burst, play the draft from there, or remove it', 'Each section has 🔀 Mix photos & videos (opens on a video, then two photos, a video…) and 🕑 By time; the first draft is mixed this way already', 'Every shot shows its length on the strip'] },
@@ -7677,12 +7777,10 @@ function shareSetupHtml() {
     } catch { /* offline first run */ }
   }
   route();
-  stPull().then(() => regSoon());
-  loadYearCalendar();
-  syncAll();
+  refreshAll({ auto: true });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { syncAll(); pullInbox().then((n) => { if (n && /^(#\/(in|today)?)?(\?.*)?$/.test(location.hash)) route(); }).catch(() => {}); } });
-  window.addEventListener('online', () => { if (db.lists.some((l) => l.sourceUrl && l.error)) syncAll(true); flushCertQueue().catch(() => {}); flushEntityQueue().catch(() => {}); flushLog().catch(() => {}); });
-  flushCertQueue().catch(() => {}); flushEntityQueue().catch(() => {}); flushLog().catch(() => {}); pullInbox().catch(() => {});
+  window.addEventListener('online', () => refreshAll({ auto: true, lists: db.lists.some((l) => l.sourceUrl && l.error) }));
+  window.addEventListener('offline', () => rfDot());
   document.fonts.addEventListener?.('loadingdone', () => { thumbCache.clear(); cur?.draw(); });
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
     // Look for a new version each time the app comes back to the screen; switch to it as soon as it is installed.

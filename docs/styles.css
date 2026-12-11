@@ -205,3 +205,16 @@ canvas.certprev { width: 100%; height: auto; border-radius: 8px; background: #ff
 .mthumb .mplay { position: absolute; top: 3px; left: 4px; color: #fff; background: rgba(0,0,0,.5); border-radius: 50%; width: 24px; height: 24px; line-height: 24px; font-size: 12px; text-align: center; }
 .mthumb .mq { bottom: auto; top: 22px; }
 .mthumb .mplay { top: 50%; left: 50%; transform: translate(-50%, -50%); width: 30px; height: 30px; line-height: 30px; }
+
+/* Refresh everything */
+.rf .rf-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 7px; vertical-align: 1px; background: var(--green); }
+.rf-warn .rf-dot { background: var(--orange); } .rf-bad .rf-dot { background: var(--red); }
+.rf-list { margin-top: 8px; }
+.rf-item { padding: 8px 0 8px 10px; border-top: 1px solid var(--sep); border-left: 3px solid var(--green); margin-top: 0; }
+.rf-item.rf-warn { border-left-color: var(--orange); } .rf-item.rf-bad { border-left-color: var(--red); }
+.rf-fix { color: var(--text, inherit); font-weight: 500; }
+.linkish { background: none; border: 0; padding: 4px 0; color: var(--tint); font: inherit; font-size: 14px; }
+#homeBtn { position: relative; }
+#homeBtn.rf-warn::after, #homeBtn.rf-bad::after { content: ''; position: absolute; top: 9px; right: 2px; width: 8px; height: 8px; border-radius: 50%; background: var(--orange); }
+#homeBtn.rf-bad::after { background: var(--red); }
+.rf-item b { font-size: 15px; font-weight: 600; } .rf .btn.primary { white-space: nowrap; }
