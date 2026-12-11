@@ -1,7 +1,7 @@
 // TBZ PR Portal — phase 1: structure (events, plans, stories, looks, navigation).
 import { renderFrame, LOOKS, FORMATS, TEMPLATES, FONT, MIN_ANIM_DUR } from './render.js';
 import { hqSupported, hqAudioSupported, encodeClip } from './hq.js';
-import { RW, RH, GRID, findMoments, buildTimeline, drawReelFrame, drawCover, trimAlpha, Sources, musicSlice, encodeReel } from './reel.js';
+import { RW, RH, GRID, findMoments, buildTimeline, drawReelFrame, drawCover, trimAlpha, Sources, musicSlice, encodeReel, analyseBeats, mixAudio } from './reel.js';
 import { drawCertificate, CERT_TYPES, pageSize, makePDF, canvasToJpeg } from './cert.js';
 
 // ================= storage =================
@@ -5001,6 +5001,7 @@ function reviewView(id) {
 }
 
 const VERSIONS = [
+  { v: '3.8', date: '2026-12-11', notes: ['No navy gaps: shots run straight into each other (split screens touch, the cut-out sweep has no panel). The navy dip is now off unless you switch it on', 'Sound: the first draft uses the videos’ own sound (the singing, the crowd), carried on under the photos after each clip. Or Both (with your song, dipping while a clip sings or speaks) or Song only. 🔇 mutes one clip. The draft now plays with this sound', '🥁 Find the beat: reads the song’s tempo and loud and quiet parts; cuts land on the beat, photos hold longer in quiet parts and move quicker in loud parts', '🎬 Use the sound of a video in this batch as the song (for example the operetta clip)'] },
   { v: '3.7', date: '2026-12-11', notes: ['First draft chooses on quality: photos and videos are scored on one scale (sharpness, steadiness, light, resolution), weak or shaky ones and clips under 1.5 s are left out, and videos take at most about half the reel. It says how many videos it used', 'Split screen: when a moment has 3 good sideways photos they stack in three bands that slide in one after another; upright ones become a quick burst. Three sideways photos in a row are stacked too. Tap a photo → “Split screen with the next photos”, or split a stack back', 'Framing per shot: ↻ Rotate a picture that came in sideways, and Fill (crop to vertical) or Whole (all of it over the blurred copy). Sideways photos start as Whole'] },
   { v: '3.6', date: '2026-12-11', notes: ['Reel editor: tap any shot to move it earlier or later (even into the next section), send it to another section, make it longer or shorter, slide a video moment’s start, swap to its next best moment, watch it, turn a photo into a quick burst, play the draft from there, or remove it', 'Each section has 🔀 Mix photos & videos (opens on a video, then two photos, a video…) and 🕑 By time; the first draft is mixed this way already', 'Every shot shows its length on the strip'] },
   { v: '3.5', date: '2026-12-11', notes: ['Reel draft now includes the videos: every video gets its best moment (up to 14 video moments), photos fill the rest. A video the phone cannot measure still goes in, from about a third of the way through', 'Fills the vertical 9:16 screen: sideways photos and videos are cropped to fill, the Instagram way. Switch to “Show whole” under Style if a shot loses too much'] },
@@ -6667,7 +6668,7 @@ function sortView(id) {
 // made frame by frame in high quality, plus a cover with cut-outs. All on this phone.
 const REEL_SECS = ['Preparing', 'Bus', 'Operetta', 'Ardha', 'Choir', 'Teachers'];
 const COVER_BG = [['#002554', 'Navy'], ['#6F1D46', 'Maroon'], ['#8A6A35', 'Gold'], ['#0E5E6F', 'Teal']];
-const newReel = () => ({ sections: REEL_SECS.map((name) => ({ id: uid('rs'), name, capAR: '', capEN: '', clips: [] })), photoLen: 2.5, vidLen: 3, bpm: '', coverFirst: true, dip: true, trans: 'energy', music: null, cover: { bg: '#002554', titleAR: '', titleEN: '', cutouts: [] } });
+const newReel = () => ({ sections: REEL_SECS.map((name) => ({ id: uid('rs'), name, capAR: '', capEN: '', clips: [] })), photoLen: 2.5, vidLen: 3, bpm: '', coverFirst: true, dip: false, trans: 'energy', sound: 'clips', v38: 1, music: null, cover: { bg: '#002554', titleAR: '', titleEN: '', cutouts: [] } });
 const shortSide = (i) => Math.min(i.w || 0, i.h || 0);
 const qBadge = (i) => { const s = shortSide(i); return !s ? '' : s < 720 ? '<span class="mq bad">low</span>' : s < 1080 ? '<span class="mq">720p</span>' : ''; };
 const momentURLs = new Map();
@@ -6702,6 +6703,8 @@ async function reelCover(B) {
 function reelView(id) {
   const B = db.batches.find((x) => x.id === id); if (!B) return location.replace('#/sorter');
   const R = (B.reel ||= newReel());
+  if (!R.v38) { R.dip = false; R.sound ||= 'clips'; R.v38 = 1; save(); }
+  let actx = null, mixSrc = null, mixBuf = null, mixKey = '';
   let tl = buildTimeline(R), cover = null, playing = false, curSh = null, curV = null, audio = null, startAt = 0, prepNx = null;
   const src = new Sources((x) => mediaGet('or_' + x));
   const v = show('Reel', '#/sort/' + B.id, `
@@ -6722,7 +6725,7 @@ function reelView(id) {
     <div class="label" style="margin-top:8px">Each video moment</div><div class="seg" id="vlen">${[2, 3, 4, 5].map((x) => `<button data-v="${x}">${x} s</button>`).join('')}</div>
     <div class="field" id="tset" style="margin-top:8px"><input type="number" inputmode="decimal" data-k="bpm" placeholder="Song tempo (BPM), optional: cuts land on the beat">
       <label class="check"><input type="checkbox" data-k="coverFirst"> Start with the cover (1.5 s)</label>
-      <label class="check"><input type="checkbox" data-k="dip"> Quick dip to navy between sections</label></div>
+      <label class="check"><input type="checkbox" data-k="dip"> Dip to navy between sections (off: shots run straight into each other)</label></div>
     <h3>Cover</h3>
     <div class="seg" id="cbg">${COVER_BG.map(([c, n]) => `<button data-v="${c}">${n}</button>`).join('')}</div>
     <div class="field" id="cset" style="margin-top:8px"><textarea data-k="titleAR" dir="rtl" rows="2" placeholder="العنوان بالعربية، مثل: مشاركة مدرسة طارق بن زياد في قطر الثريا ضمن مدارس مؤسسة قطر"></textarea>
@@ -6733,9 +6736,12 @@ function reelView(id) {
     <div class="hint">iPhone: in Photos, touch and hold the student until the outline glows → <b>Copy</b> → come back and tap Paste cut-out. Only students with media consent.</div>
     <div style="text-align:center"><canvas id="cpv" width="270" height="480" style="width:135px;border-radius:8px;background:#002554"></canvas><div class="hint">The grid on your profile shows the middle part.</div></div>
     <button class="btn" id="saveCover" style="width:100%">Save the cover (PNG)</button>
-    <h3>Music</h3>
+    <h3>Sound</h3>
+    <div class="seg" id="sndMode"><button data-v="clips">Videos’ own sound</button><button data-v="both">Both</button><button data-v="music">Song only</button></div>
+    <div class="hint">Videos’ own sound: each clip plays its real sound (the singing, the crowd), carried on under the photos that follow. Both: the song too, dipping while a video speaks or sings. Tap 🔇 on a shot to mute just that clip.</div>
     <div id="mus"></div>
-    <label class="btn" style="width:100%;margin-top:6px">🎵 Choose a song or a video to take the sound from<input type="file" id="musFile" accept="audio/*,video/*" hidden></label>
+    <label class="btn" style="width:100%;margin-top:6px">🎵 Choose a song (or a video to take its sound)<input type="file" id="musFile" accept="audio/*,video/*" hidden></label>
+    <button class="btn" id="musFromBatch" style="width:100%;margin-top:6px">🎬 Use the sound of a video in this batch</button>
     <div class="hint">Use music the school has the right to use. If Instagram has the song, you can instead add it in Edits when posting.</div>
     <button class="btn primary big" id="hq" style="margin-top:16px">Make the reel in high quality</button>
     <div class="hint center">1080×1920 · 30 fps · keep the app open while it works.</div>`);
@@ -6743,7 +6749,7 @@ function reelView(id) {
   const info = () => { tl = buildTimeline(R); const n = tl.shots.filter((s) => s.kind !== 'cover').length; $('#tinfo', v).textContent = n ? `${n} shots · ${tl.dur.toFixed(1)} s${tl.dur > 90 ? ' · long: 30–60 s works best' : ''}` : 'Add shots to the sections below.'; };
   const draw = async (t, exact = true) => { if (!tl.shots.length) { pg.fillStyle = '#002554'; pg.fillRect(0, 0, 540, 960); return; } pg.setTransform(0.5, 0, 0, 0.5, 0, 0); try { await drawReelFrame(pg, R, tl, Math.min(t, tl.dur - 0.01), src, { exact, cover: cover?.canvas, cutouts: (cover?.cuts || []).filter((c) => !c.opaque && !c.empty) }); } catch (e) { toast(e.message); } };
   const refreshCover = async () => { cover = await reelCover(B); const c = $('#cpv', v).getContext('2d'); c.drawImage(cover.canvas, 0, 0, 270, 480); c.strokeStyle = 'rgba(255,255,255,.5)'; c.setLineDash([4, 4]); c.strokeRect(0.5, GRID.top / 4, 269, (GRID.bottom - GRID.top) / 4); };
-  const stop = () => { playing = false; curV?.pause(); curV = null; curSh = null; audio?.pause(); $('#play', v).textContent = '▶︎ Play draft'; };
+  const stop = () => { playing = false; curV?.pause(); curV = null; curSh = null; audio?.pause(); try { mixSrc?.stop(); } catch {} mixSrc = null; $('#play', v).textContent = '▶︎ Play draft'; };
   const loop = async () => {
     if (!playing) return;
     const t = (performance.now() - startAt) / 1000;
@@ -6763,7 +6769,18 @@ function reelView(id) {
     if (playing) return stop();
     if (!tl.shots.length) return toast('Add shots first');
     const t0 = (+$('#scrub', v).value / 1000) * tl.dur, from = t0 >= tl.dur - 0.2 ? 0 : t0;
-    if (R.music) { const b = await mediaGet('rm_' + B.id); if (b) { audio ||= new Audio(URL.createObjectURL(b)); audio.currentTime = (+R.music.start || 0) + from; audio.volume = Math.min(1, +R.music.level || 1); audio.play().catch(() => {}); } }
+    // the draft's sound, mixed the same way as the final reel (made once, again only after changes)
+    try {
+      actx ||= new (window.AudioContext || window.webkitAudioContext)(); actx.resume();
+      const key = JSON.stringify([R.sound, R.music, tl.shots.map((x) => [x.id, x.s, x.t0, x.t1, x.mute])]);
+      if (key !== mixKey) {
+        const b = $('#play', v); b.textContent = 'Preparing the sound…'; b.disabled = true;
+        try { const m = await mixAudio({ reel: R, tl, getBlob: (x) => mediaGet('or_' + x), musicBlob: R.music ? await mediaGet('rm_' + B.id) : null }); mixBuf = actx.createBuffer(2, m.n, m.sr); mixBuf.copyToChannel(m.chans[0], 0); mixBuf.copyToChannel(m.chans[1], 1); mixKey = key; }
+        catch { mixBuf = null; toast('Could not prepare the sound; the draft plays silent.'); }
+        b.disabled = false;
+      }
+      if (mixBuf) { mixSrc = actx.createBufferSource(); mixSrc.buffer = mixBuf; mixSrc.connect(actx.destination); mixSrc.start(0, from); }
+    } catch {}
     playing = true; startAt = performance.now() - from * 1000; $('#play', v).textContent = '❚❚ Pause'; loop();
   };
   $('#scrub', v).oninput = (e) => { stop(); draw(+e.target.value / 1000 * tl.dur); };
@@ -6799,7 +6816,8 @@ function reelView(id) {
         ${isV ? `<div class="label" style="margin-top:10px">Start in the video · ${c.s.toFixed(1)} s</div>
         <div class="row" style="margin:0"><button class="btn" data-st="-0.5">◀ 0.5 s</button><button class="btn" data-st="0.5">0.5 s ▶</button></div>
         ${it?.moments?.length > 1 ? '<button class="btn" id="nextM" style="width:100%;margin-top:6px">🔁 Use its next best moment</button>' : ''}
-        <button class="btn" id="playM" style="width:100%;margin-top:6px">▶︎ Watch this moment</button>` : ''}
+        <button class="btn" id="playM" style="width:100%;margin-top:6px">▶︎ Watch this moment</button>
+        <label class="check"><input type="checkbox" id="mute" ${c.mute ? 'checked' : ''}> 🔇 Mute this clip’s own sound</label>` : ''}
         ${c.kind === 'stack' ? `<div class="label" style="margin-top:10px">Split screen · ${c.ids.length} photos</div><div class="rclips">${c.ids.map((id) => `<div class="rclip" style="flex-basis:96px;height:72px"><img data-sid="${id}" alt=""></div>`).join('')}</div><button class="btn" id="unstack" style="width:100%;margin-top:6px">Split back into separate photos</button>`
           : `<div class="label" style="margin-top:10px">Framing</div>
         <div class="row" style="margin:0"><button class="btn" id="rot">↻ Rotate${c.rot ? ` (${c.rot}°)` : ''}</button><button class="btn ${(c.fit || R.fit || 'fill') === 'fill' ? 'primary' : ''}" data-fit="fill">Fill</button><button class="btn ${(c.fit || R.fit || 'fill') === 'fit' ? 'primary' : ''}" data-fit="fit">Whole</button></div>
@@ -6831,6 +6849,7 @@ function reelView(id) {
       $('#mkstack', o)?.addEventListener('click', () => { const r = [c]; for (let j = ci + 1; j < sec.clips.length && r.length < 3 && sec.clips[j].kind === 'image'; j++) r.push(sec.clips[j]); sec.clips.splice(ci, r.length, { id: c.id, ids: r.map((x) => x.id), rots: r.map((x) => +x.rot || 0), kind: 'stack' }); save(); paint(); });
       $('#unstack', o)?.addEventListener('click', () => { sec.clips.splice(ci, 1, ...c.ids.map((id, j) => ({ id, kind: 'image', ...((c.rots || [])[j] ? { rot: c.rots[j] } : {}) }))); save(); paint(); });
       for (const img of $$('[data-sid]', o)) thumbURL(img.dataset.sid).then((u) => { if (u) img.src = u; });
+      $('#mute', o)?.addEventListener('change', (e) => { c.mute = e.target.checked ? 1 : 0; save(); });
       $('#burst', o)?.addEventListener('change', (e) => { c.burst = e.target.checked ? 1 : 0; save(); paint(); });
       $('#del', o).onclick = () => { sec.clips.splice(ci, 1); save(); o.remove(); renderSecs(); };
       $('#here', o).onclick = () => { o.remove(); renderSecs(); const sh = shotAt(sec, ci); if (sh) { $('#scrub', v).value = Math.round(sh.t0 / tl.dur * 1000); window.scrollTo({ top: 0, behavior: 'smooth' }); $('#play', v).click(); } };
@@ -6846,7 +6865,7 @@ function reelView(id) {
       <div class="pair"><input type="text" data-f="name" value="${esc(s.name)}" placeholder="Section name"><div class="row" style="margin:0;flex:0 0 auto"><button class="btn ghost" data-smv="-1">↑</button><button class="btn ghost" data-smv="1">↓</button><button class="btn ghost" data-srm>✕</button></div></div>
       <textarea data-f="capAR" dir="rtl" rows="1" style="margin-top:6px" placeholder="النص بالعربية (اختياري)">${esc(s.capAR)}</textarea>
       <textarea data-f="capEN" rows="1" style="margin-top:6px" placeholder="Caption in English (optional)">${esc(s.capEN)}</textarea>
-      <div class="rclips" style="margin-top:8px">${s.clips.map((c, ci) => { const it = B.items.find((x) => x.id === c.id); return `<div class="rclip"><img data-cth="${c.id}" data-mk="${c.mk ?? ''}" data-ed="${ci}" alt="">${c.kind === 'video' ? `<span class="mv">▶︎ ${(c.e - c.s).toFixed(1)}s</span>` : c.kind === 'stack' ? `<span class="mv">▤ split ${c.ids.length}</span>` : c.burst ? '<span class="mv">⚡ burst</span>' : `<span class="mv">${c.rot ? '↻' : '▢'} ${(+c.len || +R.photoLen || 2.5)}s</span>`}${it ? qBadge(it) : '<span class="mq bad">missing</span>'}<div class="rbtn"><button data-mv="${ci}:-1">‹</button><button data-rm="${ci}">✕</button><button data-mv="${ci}:1">›</button></div></div>`; }).join('')}</div>
+      <div class="rclips" style="margin-top:8px">${s.clips.map((c, ci) => { const it = B.items.find((x) => x.id === c.id); return `<div class="rclip"><img data-cth="${c.id}" data-mk="${c.mk ?? ''}" data-ed="${ci}" alt="">${c.kind === 'video' ? `<span class="mv">${c.mute ? '🔇' : '▶︎'} ${(c.e - c.s).toFixed(1)}s</span>` : c.kind === 'stack' ? `<span class="mv">▤ split ${c.ids.length}</span>` : c.burst ? '<span class="mv">⚡ burst</span>' : `<span class="mv">${c.rot ? '↻' : '▢'} ${(+c.len || +R.photoLen || 2.5)}s</span>`}${it ? qBadge(it) : '<span class="mq bad">missing</span>'}<div class="rbtn"><button data-mv="${ci}:-1">‹</button><button data-rm="${ci}">✕</button><button data-mv="${ci}:1">›</button></div></div>`; }).join('')}</div>
       <div class="hint" style="margin:2px 0 0">Tap a shot to move it, change its length or trim it.</div>
       <div class="row" style="margin:6px 0 0"><button class="btn" data-add>+ Add shots${s.clips.length ? ` · ${s.clips.length} in` : ''}</button>${s.clips.length > 2 ? '<button class="btn ghost" data-mix>🔀 Mix photos &amp; videos</button><button class="btn ghost" data-bytime>🕑 By time</button>' : ''}</div></div>`).join('');
     for (const img of $$('[data-cth]', v)) { const k = img.dataset.mk; (k !== '' ? momentURL(img.dataset.cth, k) : Promise.resolve('')).then((u) => u || thumbURL(img.dataset.cth)).then((u) => { if (u) img.src = u; }); }
@@ -6996,7 +7015,7 @@ function reelView(id) {
   };
 
   // timing
-  const segs = () => { $$('#plen button', v).forEach((b) => b.classList.toggle('on', +b.dataset.v === +R.photoLen)); $$('#vlen button', v).forEach((b) => b.classList.toggle('on', +b.dataset.v === +R.vidLen)); $$('#cbg button', v).forEach((b) => b.classList.toggle('on', b.dataset.v === R.cover.bg)); $$('#trn button', v).forEach((b) => b.classList.toggle('on', b.dataset.v === (R.trans || 'energy'))); $$('#fit button', v).forEach((b) => b.classList.toggle('on', b.dataset.v === (R.fit || 'fill'))); };
+  const segs = () => { $$('#plen button', v).forEach((b) => b.classList.toggle('on', +b.dataset.v === +R.photoLen)); $$('#vlen button', v).forEach((b) => b.classList.toggle('on', +b.dataset.v === +R.vidLen)); $$('#cbg button', v).forEach((b) => b.classList.toggle('on', b.dataset.v === R.cover.bg)); $$('#trn button', v).forEach((b) => b.classList.toggle('on', b.dataset.v === (R.trans || 'energy'))); $$('#fit button', v).forEach((b) => b.classList.toggle('on', b.dataset.v === (R.fit || 'fill'))); $$('#sndMode button', v).forEach((b) => b.classList.toggle('on', b.dataset.v === (R.sound || 'clips'))); };
   $$('#fit button', v).forEach((b) => (b.onclick = () => { R.fit = b.dataset.v; save(); segs(); info(); if (!playing) draw(+$('#scrub', v).value / 1000 * tl.dur); }));
   $$('#trn button', v).forEach((b) => (b.onclick = () => { R.trans = b.dataset.v; save(); segs(); info(); if (!playing) draw(+$('#scrub', v).value / 1000 * tl.dur); }));
   $$('#plen button', v).forEach((b) => (b.onclick = () => { R.photoLen = +b.dataset.v; save(); segs(); info(); }));
@@ -7029,14 +7048,38 @@ function reelView(id) {
     $('#mus', v).innerHTML = !M ? '<div class="hint">No music yet: the reel will be silent.</div>' : `<div class="card"><div class="label">🎵 ${esc(M.name)}</div>
       <div class="pair" style="margin-top:6px"><input type="number" inputmode="decimal" id="mStart" value="${+M.start || 0}" placeholder="Start at (seconds)"><button class="btn" id="mListen">▶︎ Listen 10 s</button></div>
       <div class="seg" id="mLvl" style="margin-top:6px">${[[0.6, 'Soft'], [0.85, 'Medium'], [1, 'Full']].map(([x, n]) => `<button data-v="${x}" class="${+M.level === x ? 'on' : ''}">${n}</button>`).join('')}</div>
-      <div class="hint" style="margin:6px 0 0">The song starts at this point and fades out at the end of the reel.</div><button class="btn ghost" id="mDel" style="width:100%">Remove music</button></div>`;
+      <div class="hint" style="margin:6px 0 0">The song starts at this point and fades out at the end of the reel.</div>
+      <button class="btn" id="mBeat" style="width:100%;margin-top:6px">🥁 Find the beat and pace the cuts to it</button>
+      <div class="hint" id="beatInfo" style="margin:4px 0 0">${R.beat && +R.beat.start === (+M.start || 0) ? `Tempo about ${R.beat.bpm} BPM. Cuts land on the beat; photos hold longer in the quiet parts and move quicker in the loud parts.${R.beatOn === false ? ' (Paused)' : ''}` : R.beat ? 'The start changed: tap Find the beat again.' : 'Cuts follow your timings until you find the beat.'}</div>
+      ${R.beat ? `<label class="check"><input type="checkbox" id="beatOn" ${R.beatOn !== false ? 'checked' : ''}> Pace the cuts to the beat</label>` : ''}
+      <button class="btn ghost" id="mDel" style="width:100%">Remove music</button></div>`;
     if (!M) return;
-    $('#mStart', v).oninput = (e) => { M.start = Math.max(0, +e.target.value || 0); save(); };
+    $('#mStart', v).oninput = (e) => { M.start = Math.max(0, +e.target.value || 0); save(); info(); };
+    $('#mStart', v).onchange = () => renderMus();
+    $('#beatOn', v)?.addEventListener('change', (e) => { R.beatOn = e.target.checked; save(); info(); renderMus(); });
+    $('#mBeat', v).onclick = async () => {
+      const b = $('#mBeat', v); b.disabled = true; b.textContent = '🥁 Listening to the song…';
+      try { const bl = await mediaGet('rm_' + B.id); R.beat = await analyseBeats(bl, +M.start || 0, 150); R.beatOn = true; save(); info(); toast(`Tempo about ${R.beat.bpm} BPM: the cuts now land on the beat`, 4000); }
+      catch { toast('Could not read the beat from that file. Try an audio file (m4a or mp3).', 4500); }
+      renderMus();
+    };
     $$('#mLvl button', v).forEach((b) => (b.onclick = () => { M.level = +b.dataset.v; save(); renderMus(); }));
     $('#mDel', v).onclick = async () => { R.music = null; audio?.pause(); audio = null; await mediaDel(['rm_' + B.id]); save(); renderMus(); };
     $('#mListen', v).onclick = async () => { const b = await mediaGet('rm_' + B.id); if (!b) return; audio?.pause(); audio = new Audio(URL.createObjectURL(b)); audio.currentTime = +M.start || 0; audio.volume = Math.min(1, +M.level || 1); audio.play().catch(() => {}); setTimeout(() => audio?.pause(), 10000); };
   };
-  $('#musFile', v).onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; await mediaPut('rm_' + B.id, f); R.music = { name: f.name, start: 0, level: 0.85 }; audio = null; save(); renderMus(); };
+  const setMusic = async (blob, name) => { await mediaPut('rm_' + B.id, blob); R.music = { name, start: 0, level: 0.85 }; R.beat = null; audio = null; if (R.sound === 'clips') R.sound = 'both'; save(); segs(); renderMus(); info(); toast('Song added. Tap 🥁 Find the beat to pace the cuts to it.', 4000); };
+  $('#musFile', v).onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) setMusic(f, f.name); };
+  $('#musFromBatch', v).onclick = () => {
+    const vids = B.items.filter((i) => i.kind === 'video' && !i.dup);
+    if (!vids.length) return toast('No videos in this batch');
+    const o = document.createElement('div'); o.className = 'sheet';
+    o.innerHTML = `<div class="sheet-card"><h3 style="margin-top:0">Take the sound from…</h3><div class="hint">For example the clip where the whole operetta song plays. Then set where it starts.</div><div class="mgrid">${vids.map((i) => `<button class="mthumb" data-vs="${i.id}"><img data-th="${i.id}" alt=""><span class="mv">▶︎ ${i.dur ? Math.round(i.dur) + 's' : ''}</span></button>`).join('')}</div><button class="btn ghost big" id="vsx">Cancel</button></div>`;
+    document.body.append(o);
+    for (const img of $$('[data-th]', o)) thumbURL(img.dataset.th).then((u) => { if (u) img.src = u; });
+    $('#vsx', o).onclick = () => o.remove();
+    $$('[data-vs]', o).forEach((b) => (b.onclick = async () => { const i = B.items.find((x) => x.id === b.dataset.vs), bl = await mediaGet('or_' + i.id); o.remove(); if (bl) setMusic(bl, 'Sound of ' + (i.name || 'a video')); }));
+  };
+  $$('#sndMode button', v).forEach((b) => (b.onclick = () => { if (b.dataset.v !== 'clips' && !R.music) return toast('Add a song first (below)'); R.sound = b.dataset.v; save(); segs(); }));
   // high quality
   $('#hq', v).onclick = async () => {
     stop(); info();
@@ -7051,10 +7094,8 @@ function reelView(id) {
     try {
       await refreshCover();
       let music = null;
-      if (R.music) {
-        if (!(await hqAudioSupported())) toast('This phone cannot add sound to the video: add the song in Edits when posting.', 5000);
-        else { rp.textContent = 'Reading the music…'; try { music = await musicSlice(await mediaGet('rm_' + B.id), +R.music.start || 0, tl.dur, +R.music.level || 1); } catch { toast('Could not read the sound from that file: the reel will be silent. Try an audio file (m4a or mp3).', 5000); } }
-      }
+      if (!(await hqAudioSupported())) toast('This phone cannot add sound to the video: add the sound in Edits when posting.', 5000);
+      else { rp.textContent = 'Mixing the sound…'; try { music = await mixAudio({ reel: R, tl, getBlob: (x) => mediaGet('or_' + x), musicBlob: R.music ? await mediaGet('rm_' + B.id) : null, onStep: (p) => (rp.textContent = `Mixing the sound… ${Math.round(p * 100)}%`) }); } catch { toast('Could not mix the sound: the reel will be silent.', 5000); } }
       const blob = await encodeReel({ reel: R, tl, src: src2, cover: cover.canvas, cutouts: cover.cuts.filter((c) => !c.opaque && !c.empty), music, onProgress: (p) => { bar.style.width = Math.round(p * 100) + '%'; const el = (Date.now() - t0) / 1000; rp.textContent = `${Math.round(p * 100)}%${p > 0.05 ? ` · about ${Math.max(1, Math.round(el / p * (1 - p) / 60))} min left` : ''}`; } });
       const name = (B.name || 'reel').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || 'reel';
       const file = new File([blob], name + '.mp4', { type: 'video/mp4' });

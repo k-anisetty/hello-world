@@ -74,18 +74,29 @@ export const MOVES = ['in', 'left', 'out', 'right', 'up', 'in'];
 const ENERGY_TR = ['push', 'zoom', 'flash', 'push', 'fade', 'zoom', 'flash'];
 export function buildTimeline(reel) {
   const style = reel.trans === 'cut' ? 'cut' : reel.trans === 'fade' ? 'calm' : 'energy';
-  const beat = +reel.bpm > 0 ? 60 / +reel.bpm : 0;
-  const snap = (d, min = 2) => (beat ? Math.max(min, Math.round(d / beat)) * beat : d);
+  // the beat grid: from the song's analysis (when it matches the chosen start) or a typed BPM
+  const B = reel.beat && reel.beatOn !== false && reel.music && +reel.beat.start === (+reel.music.start || 0) ? reel.beat : +reel.bpm > 0 ? { bpm: +reel.bpm, offset: 0, energy: null } : null;
+  const P = B ? 60 / B.bpm : 0, off = B ? ((B.offset % P) + P) % P : 0;
+  const energyAt = (t) => (B?.energy?.length ? B.energy[Math.min(B.energy.length - 1, Math.max(0, Math.floor(t)))] : 0.5);
+  // end of a shot that starts at t0 and wants d seconds, landed on a beat (at least minB beats long)
+  const land = (t0, d, minB, down) => {
+    if (!P) return t0 + d;
+    const first = Math.ceil((t0 - off) / P - 0.05), target = (t0 + d - off) / P;
+    const k = Math.max(first + minB - (Math.abs((t0 - off) / P - Math.round((t0 - off) / P)) < 0.05 ? 0 : 1), down ? Math.floor(target + 0.15) : Math.round(target));
+    return Math.max(t0 + 0.3, off + k * P);
+  };
   const shots = []; let t = 0, n = 0;
-  if (reel.coverFirst) { const d = snap(1.5); shots.push({ kind: 'cover', t0: t, t1: t + d, sec: -1, tr: 'zoom' }); t += d; }
+  if (reel.coverFirst) { const e = land(0, 1.5, 2); shots.push({ kind: 'cover', t0: 0, t1: e, sec: -1, tr: 'zoom' }); t = e; }
   reel.sections.forEach((sec, si) => {
     sec.clips.forEach((c, ci) => {
       const burst = c.burst && c.kind === 'image' && style !== 'calm';
-      const want = c.kind === 'video' ? Math.max(0.6, (c.e ?? 3) - (c.s ?? 0)) : burst ? 0.5 : +c.len || (+reel.photoLen || 2.5) + (c.kind === 'stack' ? 0.8 : 0);
-      const d = burst ? (beat ? Math.max(1, Math.round(0.5 / beat)) * beat : 0.5) : snap(want);
+      let want = c.kind === 'video' ? Math.max(0.6, (c.e ?? 3) - (c.s ?? 0)) : burst ? 0.5 : +c.len || (+reel.photoLen || 2.5) + (c.kind === 'stack' ? 0.8 : 0);
+      // photos hold longer where the song is quiet and move on quicker where it is loud
+      if (B?.energy && c.kind !== 'video' && !burst && !c.len) want *= 1.35 - 0.7 * energyAt(t);
+      const d = land(t, want, burst ? 1 : c.kind === 'video' ? 1 : 2, c.kind === 'video') - t;
       const nextBurst = sec.clips[ci + 1]?.burst && burst;
       const tr = style === 'cut' || nextBurst ? 'cut' : style === 'calm' ? 'fade' : ENERGY_TR[n % ENERGY_TR.length];
-      shots.push({ kind: c.kind, id: c.id, ids: c.ids, rots: c.rots, rot: +c.rot || 0, s: c.s || 0, t0: t, t1: t + d, sec: si, first: ci === 0, last: ci === sec.clips.length - 1, move: MOVES[n % MOVES.length], burst, tr, style, fit: c.fit || reel.fit || 'fill' });
+      shots.push({ kind: c.kind, id: c.id, ids: c.ids, rots: c.rots, rot: +c.rot || 0, s: c.s || 0, t0: t, t1: t + d, sec: si, first: ci === 0, last: ci === sec.clips.length - 1, move: MOVES[n % MOVES.length], burst, tr, style, fit: c.fit || reel.fit || 'fill', mute: !!c.mute });
       t += d; n++;
     });
   });
@@ -225,8 +236,8 @@ function rotated(s, rot, key) {
 }
 // Split screen: 2 or 3 photos in bands, sliding in one after another.
 async function paintStack(g, sh, t, src) {
-  const ids = sh.ids || [], n = ids.length || 1, gap = 10, bh = (RH - gap * (n - 1)) / n, k = Math.min(1, Math.max(0, (t - sh.t0) / (sh.t1 - sh.t0)));
-  g.fillStyle = NAVY; g.fillRect(0, 0, RW, RH);
+  const ids = sh.ids || [], n = ids.length || 1, gap = 0, bh = (RH - gap * (n - 1)) / n, k = Math.min(1, Math.max(0, (t - sh.t0) / (sh.t1 - sh.t0)));
+  { const f = await src.get(ids[0], 'image'); blurFill(g, f.el, f.w, f.h); } // behind the bands as they slide in: a blurred copy, never an empty frame
   for (let j = 0; j < n; j++) {
     const s0 = await src.get(ids[j], 'image'), s = rotated(s0, (sh.rots || [])[j] || 0, ids[j]);
     const p = ease(Math.min(1, Math.max(0, (t - sh.t0 - j * 0.16) / 0.45))), y = j * (bh + gap), dir = j % 2 ? 1 : -1;
@@ -246,14 +257,13 @@ async function paintShot(g, sh, t, src, exact, cover) {
 // A student cut-out sweeps up across the screen and the next section appears behind it.
 function drawWipe(g, cut, p, flip) {
   const h = RH * 1.15, w = cut.w * (h / cut.h), x = flip ? RW * 0.62 - w / 2 : RW * 0.38 - w / 2, y = RH - (RH + h) * ease(p);
-  g.save(); g.fillStyle = '#002554'; g.fillRect(0, y + h * 0.55, RW, RH);
-  g.shadowColor = 'rgba(0,0,0,0.5)'; g.shadowBlur = 60; g.drawImage(cut.img, cut.x, cut.y, cut.w, cut.h, x, y, w, h); g.restore();
+  g.save(); g.shadowColor = 'rgba(0,0,0,0.5)'; g.shadowBlur = 60; g.drawImage(cut.img, cut.x, cut.y, cut.w, cut.h, x, y, w, h); g.restore();
 }
 export async function drawReelFrame(g, reel, tl, t, src, { exact = true, cover = null, cutouts = [] } = {}) {
+  const wipeOn = cutouts.length > 0 && reel.trans !== 'cut' && reel.trans !== 'fade', wipe = wipeOn;
   const i = Math.max(0, tl.shots.findIndex((s) => t >= s.t0 && t < s.t1));
   const sh = tl.shots[i] || tl.shots[tl.shots.length - 1], nx = tl.shots[i + 1], pv = tl.shots[i - 1];
-  const secChange = (a, b) => b && a && b.first && b.sec !== a.sec && b.sec >= 0;
-  const wipe = cutouts.length && sh.style === 'energy';
+  const secChange = (a, b) => !!(b && a && b.first && b.sec !== a.sec && b.sec >= 0 && (wipeOn || reel.dip === true));
   g.save(); g.fillStyle = NAVY; g.fillRect(0, 0, RW, RH);
   // the outgoing shot during a push or zoom still shows for the first part of this one
   const inP = pv && (t - sh.t0) < XF && !secChange(pv, sh) ? (t - sh.t0) / XF : 1, inTr = pv?.tr;
@@ -261,7 +271,7 @@ export async function drawReelFrame(g, reel, tl, t, src, { exact = true, cover =
     const p = ease(inP), dir = i % 2 ? 1 : -1;
     g.save();
     if (inTr === 'push') { g.translate(dir * -RW * p, 0); await paintShot(g, pv, pv.t1 - 0.01, src, exact, cover); g.restore(); g.save(); g.translate(dir * RW * (1 - p), 0); }
-    else { g.globalAlpha = 1; g.translate(RW / 2, RH / 2); g.scale(1 + 0.35 * p, 1 + 0.35 * p); g.translate(-RW / 2, -RH / 2); g.globalAlpha = 1 - p; await paintShot(g, pv, pv.t1 - 0.01, src, exact, cover); g.restore(); g.save(); g.globalAlpha = p; g.translate(RW / 2, RH / 2); g.scale(1.25 - 0.25 * p, 1.25 - 0.25 * p); g.translate(-RW / 2, -RH / 2); }
+    else { g.globalAlpha = 1; g.translate(RW / 2, RH / 2); g.scale(1 + 0.35 * p, 1 + 0.35 * p); g.translate(-RW / 2, -RH / 2); await paintShot(g, pv, pv.t1 - 0.01, src, exact, cover); g.restore(); g.save(); g.globalAlpha = p; g.translate(RW / 2, RH / 2); g.scale(1.25 - 0.25 * p, 1.25 - 0.25 * p); g.translate(-RW / 2, -RH / 2); }
     await paintShot(g, sh, t, src, exact, cover); g.restore();
   } else await paintShot(g, sh, t, src, exact, cover);
   // the incoming shot for the second half of the transition (push, zoom) or a crossfade
@@ -281,9 +291,75 @@ export async function drawReelFrame(g, reel, tl, t, src, { exact = true, cover =
   // between sections: a cut-out of a student sweeps across (energy, when the cover has cut-outs), else a navy dip
   const nb = tl.shots.find((x, j) => j > 0 && secChange(tl.shots[j - 1], x) && Math.abs(t - x.t0) < 0.45);
   if (nb && wipe) { const k = tl.shots.indexOf(nb), p = (t - nb.t0 + 0.45) / 0.9; drawWipe(g, cutouts[k % cutouts.length], p, k % 2); }
-  else if (nb && reel.dip !== false && Math.abs(t - nb.t0) < 0.25) { g.fillStyle = NAVY; g.globalAlpha = 1 - Math.abs(t - nb.t0) / 0.25; g.fillRect(0, 0, RW, RH); }
+  else if (nb && reel.dip === true && Math.abs(t - nb.t0) < 0.25) { g.fillStyle = NAVY; g.globalAlpha = 1 - Math.abs(t - nb.t0) / 0.25; g.fillRect(0, 0, RW, RH); }
   g.restore();
   return sh;
+}
+
+// ---------- sound ----------
+async function decodeAll(blob) { const off = new OfflineAudioContext(2, 1, AUDIO.sampleRate); return off.decodeAudioData(await blob.arrayBuffer()); }
+// Tempo, where the beats fall, and how loud each second is (0–1), from `start` for up to `len` seconds.
+export async function analyseBeats(blob, start = 0, len = 120) {
+  const dec = await decodeAll(blob), sr = dec.sampleRate, a = Math.floor(start * sr), n = Math.max(0, Math.min(dec.length - a, Math.floor(len * sr)));
+  const ch = [...Array(dec.numberOfChannels).keys()].map((c) => dec.getChannelData(c));
+  const hop = 512, F = Math.floor(n / hop), E = new Float32Array(F);
+  for (let f = 0; f < F; f++) { let e = 0; for (let i = 0; i < hop; i++) { let x = 0; for (const c of ch) x += c[a + f * hop + i]; e += x * x; } E[f] = Math.log(1e-6 + e); }
+  const on = new Float32Array(F); for (let f = 1; f < F; f++) on[f] = Math.max(0, E[f] - E[f - 1]);
+  const fps = sr / hop; let best = 0, bestLag = fps / 2;
+  for (let lag = Math.floor(fps * 60 / 180); lag <= Math.ceil(fps * 60 / 70); lag++) { let acc = 0; for (let f = 0; f + lag < F; f++) acc += on[f] * on[f + lag]; acc *= 1 + 0.15 * Math.exp(-((((60 * fps / lag) - 120) / 40) ** 2)); if (acc > best) { best = acc; bestLag = lag; } }
+  // refine the period on the whole song, then the phase
+  let period = bestLag, bs = -1;
+  for (let p = bestLag - 1; p <= bestLag + 1; p += 0.05) { let acc = 0; for (let k = 1; k * p < F - 1; k++) for (let f = 0; f < Math.min(F - k * p, fps * 8); f += 1) acc += on[f] * on[Math.round(f + k * p)] || 0; if (acc > bs) { bs = acc; period = p; } }
+  let phase = 0, ps = -1;
+  for (let ph = 0; ph < period; ph++) { let acc = 0; for (let f = ph; f < F; f += period) acc += on[Math.round(f)]; if (acc > ps) { ps = acc; phase = ph; } }
+  const secs = Math.ceil(n / sr), rms = []; for (let s = 0; s < secs; s++) { let e = 0, c = 0; for (let f = Math.floor(s * fps); f < Math.min(F, (s + 1) * fps); f++) { e += Math.exp(E[f]); c++; } rms.push(Math.sqrt(e / Math.max(1, c))); }
+  const mx = Math.max(...rms, 1e-9), mn = Math.min(...rms);
+  const energy = rms.map((x, i) => { const v = (x - mn) / Math.max(1e-9, mx - mn); return v; }).map((v, i, arr) => +(((arr[i - 1] ?? v) + v + (arr[i + 1] ?? v)) / 3).toFixed(2));
+  return { bpm: +(60 * fps / period).toFixed(1), offset: +(phase / fps).toFixed(3), energy, start, songDur: dec.duration };
+}
+// The reel's sound. mode 'clips': each video's own sound, carried on under the photos that follow it;
+// 'music': the song only; 'both': the song, lowered while a video's own sound plays.
+export async function mixAudio({ reel, tl, getBlob, musicBlob = null, onStep = () => {} }) {
+  const mode = reel.sound || 'clips', sr = AUDIO.sampleRate, n = Math.ceil(tl.dur * sr);
+  const L = new Float32Array(n), R = new Float32Array(n), duck = new Float32Array(n).fill(1);
+  const useClips = mode !== 'music', useMusic = musicBlob && mode !== 'clips';
+  if (useClips) {
+    // which video sounds where: a video's own moment, then carried on under the photos after it
+    const segs = []; let carry = null;
+    for (const sh of tl.shots) {
+      if (sh.kind === 'video') carry = sh.mute ? null : { id: sh.id, src: sh.s, t0: sh.t0 };
+      if (carry) segs.push({ id: carry.id, src: carry.src + (sh.t0 - carry.t0), t0: sh.t0, t1: sh.t1, own: sh.kind === 'video' });
+    }
+    const lastUse = new Map(); segs.forEach((g, j) => lastUse.set(g.id, j));
+    const cache = new Map(), fade = Math.floor(0.06 * sr);
+    for (let j = 0; j < segs.length; j++) {
+      const g = segs[j]; onStep(j / segs.length);
+      let dec = cache.get(g.id);
+      if (dec === undefined) { try { const b = await getBlob(g.id); dec = b ? await decodeAll(b) : null; } catch { dec = null; } cache.set(g.id, dec); }
+      if (dec) {
+        const a0 = Math.floor(g.t0 * sr), len = Math.min(n - a0, Math.floor((g.t1 - g.t0) * sr) + fade), s0 = Math.floor(g.src * sr);
+        const cs = [dec.getChannelData(0), dec.getChannelData(Math.min(1, dec.numberOfChannels - 1))];
+        for (let i = 0; i < len; i++) {
+          const si = s0 + i; if (si >= dec.length) break;
+          const w = Math.min(1, i / fade, (len - 1 - i) / fade);
+          L[a0 + i] += cs[0][si] * w; R[a0 + i] += cs[1][si] * w;
+          if (g.own) duck[a0 + i] = 0.3;
+        }
+      }
+      if (lastUse.get(g.id) === j) cache.delete(g.id); // free it once no later shot needs it
+    }
+  }
+  if (useMusic) {
+    const M = reel.music || {}, m = await musicSlice(musicBlob, +M.start || 0, tl.dur, +M.level || 0.85);
+    // smooth the ducking so the song dips and comes back softly
+    const k = 1 / (0.25 * sr); let gn = 1;
+    for (let i = 0; i < Math.min(n, m.n); i++) { const target = mode === 'both' ? duck[i] : 1; gn += (target - gn) * k * 4; L[i] += m.chans[0][i] * gn; R[i] += m.chans[1][i] * gn; }
+  }
+  // keep it from clipping
+  let pk = 0; for (let i = 0; i < n; i++) pk = Math.max(pk, Math.abs(L[i]), Math.abs(R[i]));
+  if (pk > 0.98) { const s = 0.98 / pk; for (let i = 0; i < n; i++) { L[i] *= s; R[i] *= s; } }
+  const fo = Math.floor(Math.min(1.2, tl.dur / 4) * sr); for (let i = 0; i < fo; i++) { const w = i / fo; L[n - 1 - i] *= w; R[n - 1 - i] *= w; }
+  return { sr, n, chans: [L, R] };
 }
 
 // ---------- music ----------
