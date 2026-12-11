@@ -5001,6 +5001,7 @@ function reviewView(id) {
 }
 
 const VERSIONS = [
+  { v: '3.3', date: '2026-12-11', notes: ['Photo batch: add in rounds. Each “Add photos & videos” joins the same batch; anything already added (same file) is skipped, so rounds can overlap'] },
   { v: '3.2', date: '2026-12-11', notes: ['Reel maker: in a photo batch tap “🎬 Make a Reel”. Sections (Preparing, Bus, Operetta, Ardha, Choir, Teachers; rename, add or reorder), Arabic and English captions per section', '“✨ Find best moments” looks through every video for the sharpest, steadiest few seconds and offers the top 3 of each; ★ marks the best. Photos come by look-alike group in the order they were taken, with a badge when below full HD', 'Draft preview plays on the phone; “Make the reel in high quality” builds 1080×1920 frame by frame with your song (from an audio file or the sound of a video)', 'Cover: cut-outs of students (in Photos, touch and hold → Copy, then Paste cut-out) on one colour, with the title on a navy gradient; save it as a PNG for the Reel cover'] },
   { v: '3.1', date: '2026-12-10', notes: ['High-quality video: Make now builds the video frame by frame (sharp 1080×1920, steady 30 fps, about 20 Mbps, no dropped frames) in the background. Keep using the app; a bar at the bottom shows progress and turns into “Video ready”', 'If you leave the app or lock the phone, iPhone pauses it; it carries on when you come back. Allow notifications to get “Video ready” (Home Screen app only)', 'The quick, real-time export stays under More options and now records at twice the bitrate'] },
   { v: '3.0', date: '2026-12-10', notes: ['Best quality: “Text only (PNG)” is now next to Make on every story. Post the video from Photos untouched, then put the text on top', 'Copy overlay copies just the text, so it pastes into an Instagram story as a sticker you drag into place. Save gives the full-screen version that lines up by itself in Edits', 'Event page: “Text overlays for all stories” saves every story’s overlay to Photos in one go, numbered in order'] },
@@ -6581,7 +6582,7 @@ function sortView(id) {
       <select data-k="school" style="margin-top:8px"><option value="">School: both / not set</option><option>Primary</option><option>Middle</option></select>
       <textarea data-k="note" rows="2" style="margin-top:8px" placeholder="What they wrote (the WhatsApp message): used later to write the captions"></textarea>
       <button class="btn" id="pasteNote" style="width:100%;margin-top:6px">📋 Paste the message I copied</button></div>
-    <div class="dropzone" id="drop"><label class="btn primary big" style="margin:0">+ Add photos &amp; videos<input type="file" id="add" accept="image/*,video/*" multiple hidden></label><div class="hint" style="margin:6px 0 0">Or drop files here on a laptop. Read on this device only.</div></div>
+    <div class="dropzone" id="drop"><label class="btn primary big" style="margin:0">+ Add photos &amp; videos${B.items.length ? ` (${B.items.length} in, add more)` : ''}<input type="file" id="add" accept="image/*,video/*" multiple hidden></label><div class="hint" style="margin:6px 0 0">Or drop files here on a laptop. Read on this device only.</div></div>
     <div id="prog" hidden><div class="bar-p"><div></div></div><div class="hint center" id="progT"></div></div>
     <div id="body"></div>
     <h3>Google Drive</h3><div class="card" id="drv"></div>
@@ -6628,6 +6629,10 @@ function sortView(id) {
   };
   const addFiles = async (files) => {
     files = [...files].filter((f) => /^(image|video)\//.test(f.type) || /\.(jpe?g|png|heic|webp|mov|mp4|m4v)$/i.test(f.name));
+    // added before (same name and size): skip, so you can add in rounds and overlap without filling the phone
+    const seen = new Set(B.items.map((i) => i.name + '|' + i.size)), before = files.length;
+    files = files.filter((f) => !seen.has(f.name + '|' + f.size));
+    if (before > files.length) toast(`${before - files.length} already in this batch, skipped`, 3000);
     if (!files.length) return;
     $('#prog', v).hidden = false; const bar = $('#prog .bar-p div', v);
     let n = 0, failed = 0;
