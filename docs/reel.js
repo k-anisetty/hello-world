@@ -45,9 +45,9 @@ export async function findMoments(blob, { win = 3, max = 3 } = {}) {
       const shake = xs.slice(1).reduce((a, s) => a + Math.min(1, s.motion / 40), 0) / Math.max(1, k - 1);
       const cut = Math.max(0, ...xs.slice(1).map((s) => s.motion)) > 55 ? 0.35 : 0; // a hard cut or a whip pan inside
       const light = Math.abs(xs.reduce((a, s) => a + s.bright, 0) / k - 125) / 255;
-      wins.push({ s: xs[0].t, score: sharp - 0.6 * shake - cut - 0.5 * light });
+      wins.push({ s: xs[0].t, score: sharp - 0.6 * shake - cut - 0.5 * light, abs: xs.reduce((a, s) => a + s.sharp, 0) / k, shake, light, cut: !!cut });
     }
-    if (!wins.length) wins.push({ s: 0, score: 0.5 });
+    if (!wins.length) wins.push({ s: 0, score: 0.5, abs: 0, shake: 0.5, light: 0.3 });
     wins.sort((a, b) => b.score - a.score);
     const len = Math.min(win, dur), picks = [];
     for (const wv of wins) { if (picks.length >= max) break; if (picks.every((p) => Math.abs(p.s - wv.s) >= len)) picks.push(wv); }
@@ -59,7 +59,7 @@ export async function findMoments(blob, { win = 3, max = 3 } = {}) {
       try { await seek(v, s + len / 2); const tc = document.createElement('canvas'), r = 240 / Math.max(w, h); tc.width = Math.round(w * r); tc.height = Math.round(h * r);
       tc.getContext('2d').drawImage(v, 0, 0, tc.width, tc.height);
       thumb = await new Promise((res) => tc.toBlob(res, 'image/jpeg', 0.7)); } catch {}
-      moments.push({ s: +s.toFixed(2), e: +e.toFixed(2), score: Math.max(1, Math.round(100 * p.score / top)), thumb });
+      moments.push({ s: +s.toFixed(2), e: +e.toFixed(2), score: Math.max(1, Math.round(100 * p.score / top)), abs: +(p.abs || 0).toFixed(3), shake: +(p.shake || 0).toFixed(3), light: +(p.light || 0).toFixed(3), thumb });
     }
     moments.sort((a, b) => a.s - b.s);
     return { dur, w, h, moments };
@@ -81,11 +81,11 @@ export function buildTimeline(reel) {
   reel.sections.forEach((sec, si) => {
     sec.clips.forEach((c, ci) => {
       const burst = c.burst && c.kind === 'image' && style !== 'calm';
-      const want = c.kind === 'video' ? Math.max(0.6, (c.e ?? 3) - (c.s ?? 0)) : burst ? 0.5 : +c.len || +reel.photoLen || 2.5;
+      const want = c.kind === 'video' ? Math.max(0.6, (c.e ?? 3) - (c.s ?? 0)) : burst ? 0.5 : +c.len || (+reel.photoLen || 2.5) + (c.kind === 'stack' ? 0.8 : 0);
       const d = burst ? (beat ? Math.max(1, Math.round(0.5 / beat)) * beat : 0.5) : snap(want);
       const nextBurst = sec.clips[ci + 1]?.burst && burst;
       const tr = style === 'cut' || nextBurst ? 'cut' : style === 'calm' ? 'fade' : ENERGY_TR[n % ENERGY_TR.length];
-      shots.push({ kind: c.kind, id: c.id, s: c.s || 0, t0: t, t1: t + d, sec: si, first: ci === 0, last: ci === sec.clips.length - 1, move: MOVES[n % MOVES.length], burst, tr, style, fit: reel.fit || 'fill' });
+      shots.push({ kind: c.kind, id: c.id, ids: c.ids, rots: c.rots, rot: +c.rot || 0, s: c.s || 0, t0: t, t1: t + d, sec: si, first: ci === 0, last: ci === sec.clips.length - 1, move: MOVES[n % MOVES.length], burst, tr, style, fit: c.fit || reel.fit || 'fill' });
       t += d; n++;
     });
   });
@@ -213,10 +213,34 @@ export class Sources {
 // Draw the reel at time t. When `exact`, videos are sought to the exact frame (export); otherwise the
 // caller keeps them playing (preview).
 export const XF = 0.35; // transition length (seconds)
+// A turned copy of a picture (cached for photos; redrawn each frame for video).
+const turned = new Map();
+function rotated(s, rot, key) {
+  if (!rot) return s;
+  const ck = key + ':' + rot; if (s.kind !== 'video' && turned.has(ck)) return turned.get(ck);
+  const side = rot % 180 !== 0, c = (s.kind === 'video' && turned.get(ck)?.el) || document.createElement('canvas');
+  c.width = side ? s.h : s.w; c.height = side ? s.w : s.h;
+  const x = c.getContext('2d'); x.setTransform(1, 0, 0, 1, 0, 0); x.translate(c.width / 2, c.height / 2); x.rotate(rot * Math.PI / 180); x.drawImage(s.el, -s.w / 2, -s.h / 2, s.w, s.h);
+  const r = { el: c, w: c.width, h: c.height, kind: s.kind }; if (turned.size > 40) turned.clear(); turned.set(ck, r); return r;
+}
+// Split screen: 2 or 3 photos in bands, sliding in one after another.
+async function paintStack(g, sh, t, src) {
+  const ids = sh.ids || [], n = ids.length || 1, gap = 10, bh = (RH - gap * (n - 1)) / n, k = Math.min(1, Math.max(0, (t - sh.t0) / (sh.t1 - sh.t0)));
+  g.fillStyle = NAVY; g.fillRect(0, 0, RW, RH);
+  for (let j = 0; j < n; j++) {
+    const s0 = await src.get(ids[j], 'image'), s = rotated(s0, (sh.rots || [])[j] || 0, ids[j]);
+    const p = ease(Math.min(1, Math.max(0, (t - sh.t0 - j * 0.16) / 0.45))), y = j * (bh + gap), dir = j % 2 ? 1 : -1;
+    const kx = Math.max(RW / s.w, bh / s.h) * (1.04 + 0.05 * k), w = s.w * kx, h = s.h * kx;
+    g.save(); g.beginPath(); g.rect(0, y, RW, bh); g.clip();
+    g.translate(dir * RW * (1 - p) + dir * -20 * k, 0); g.drawImage(s.el, (RW - w) / 2, y + (bh - h) / 2, w, h); g.restore();
+  }
+}
 async function paintShot(g, sh, t, src, exact, cover) {
   if (sh.kind === 'cover') { if (cover) g.drawImage(cover, 0, 0, RW, RH); return; }
-  const s = await src.get(sh.id, sh.kind), lt = Math.max(0, t - sh.t0), k = Math.min(1, Math.max(0, (t - sh.t0) / (sh.t1 - sh.t0)));
-  if (sh.kind === 'video' && exact) await seek(s.el, Math.min(sh.s + lt, (s.el.duration || 1e9) - 0.04));
+  if (sh.kind === 'stack') return paintStack(g, sh, t, src);
+  const s0 = await src.get(sh.id, sh.kind), lt = Math.max(0, t - sh.t0), k = Math.min(1, Math.max(0, (t - sh.t0) / (sh.t1 - sh.t0)));
+  if (sh.kind === 'video' && exact) await seek(s0.el, Math.min(sh.s + lt, (s0.el.duration || 1e9) - 0.04));
+  const s = rotated(s0, sh.rot, sh.id);
   drawShot(g, s.el, s.w, s.h, k, sh.kind, sh.burst ? 'in' : sh.move, sh.style === 'energy', sh.fit);
 }
 // A student cut-out sweeps up across the screen and the next section appears behind it.
@@ -301,7 +325,7 @@ export async function encodeReel({ reel, tl, src, cover, cutouts = [], music = n
     const t = i / fps;
     const sh = await drawReelFrame(g, reel, tl, t, src, { exact: true, cover, cutouts });
     // free sources that are done, keep the current and the next two
-    if (i % fps === 0) { const j = tl.shots.indexOf(sh), keep = new Set(tl.shots.slice(Math.max(0, j - 1), j + 3).map((s) => s.id).filter(Boolean)); src.keepOnly(keep); }
+    if (i % fps === 0) { const j = tl.shots.indexOf(sh), keep = new Set(tl.shots.slice(Math.max(0, j - 1), j + 3).flatMap((s) => s.ids || [s.id]).filter(Boolean)); src.keepOnly(keep); }
     const f = new VideoFrame(canvas, { timestamp: Math.round(i * us), duration: Math.round(us) });
     venc.encode(f, { keyFrame: i % (fps * 2) === 0 }); f.close();
     while (venc.encodeQueueSize > 4) await new Promise((r) => setTimeout(r, 4));

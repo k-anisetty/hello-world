@@ -5001,6 +5001,7 @@ function reviewView(id) {
 }
 
 const VERSIONS = [
+  { v: '3.7', date: '2026-12-11', notes: ['First draft chooses on quality: photos and videos are scored on one scale (sharpness, steadiness, light, resolution), weak or shaky ones and clips under 1.5 s are left out, and videos take at most about half the reel. It says how many videos it used', 'Split screen: when a moment has 3 good sideways photos they stack in three bands that slide in one after another; upright ones become a quick burst. Three sideways photos in a row are stacked too. Tap a photo → “Split screen with the next photos”, or split a stack back', 'Framing per shot: ↻ Rotate a picture that came in sideways, and Fill (crop to vertical) or Whole (all of it over the blurred copy). Sideways photos start as Whole'] },
   { v: '3.6', date: '2026-12-11', notes: ['Reel editor: tap any shot to move it earlier or later (even into the next section), send it to another section, make it longer or shorter, slide a video moment’s start, swap to its next best moment, watch it, turn a photo into a quick burst, play the draft from there, or remove it', 'Each section has 🔀 Mix photos & videos (opens on a video, then two photos, a video…) and 🕑 By time; the first draft is mixed this way already', 'Every shot shows its length on the strip'] },
   { v: '3.5', date: '2026-12-11', notes: ['Reel draft now includes the videos: every video gets its best moment (up to 14 video moments), photos fill the rest. A video the phone cannot measure still goes in, from about a third of the way through', 'Fills the vertical 9:16 screen: sideways photos and videos are cropped to fill, the Instagram way. Switch to “Show whole” under Style if a shot loses too much'] },
   { v: '3.4', date: '2026-12-11', notes: ['Reel maker: “✨ Build a first draft for me” makes ONE reel: the best photo of each look-alike group (quick bursts of 3 from big groups) and the best moment of each video, in the order they were taken, split into the sections', '⚡ Energy style: photos zoom in and out and pan, pushes, zoom punches and white flashes between shots, and a student cut-out sweeps across between sections. Calm (crossfades) and Cuts only are there too', 'Make… now starts with “🎬 One reel from this batch”; the old option is renamed “separate short videos” so it is not confused with the reel', 'Photos added now keep the time they were taken (from the photo itself), so the draft follows the day'] },
@@ -6678,7 +6679,8 @@ async function analyseVideo(B, it) {
   try { r = await findMoments(blob, { win, max: 3 }); }
   catch { const d = it.dur || win, s0 = Math.max(0, Math.min(d * 0.3, d - win)); r = { dur: it.dur, moments: [{ s: +s0.toFixed(2), e: +Math.min(d, s0 + win).toFixed(2), score: 40, thumb: null }] }; }
   it.moments = []; it.mwin = +B.reel.vidLen || 3;
-  for (let k = 0; k < r.moments.length; k++) { const m = r.moments[k]; if (m.thumb) await mediaPut('mt_' + it.id + '_' + k, m.thumb); momentURLs.delete('mt_' + it.id + '_' + k); it.moments.push({ s: m.s, e: m.e, score: m.score }); }
+  for (let k = 0; k < r.moments.length; k++) { const m = r.moments[k]; if (m.thumb) await mediaPut('mt_' + it.id + '_' + k, m.thumb); momentURLs.delete('mt_' + it.id + '_' + k); it.moments.push({ s: m.s, e: m.e, score: m.score, abs: m.abs, shake: m.shake, light: m.light }); }
+  it.mv = 2;
   if (!it.dur && r.dur) it.dur = r.dur;
   save();
 }
@@ -6750,7 +6752,7 @@ function reelView(id) {
     if (sh !== curSh) {
       curV?.pause(); curV = null; curSh = sh;
       if (sh?.kind === 'video') { try { const s = await src.get(sh.id, 'video'); s.el.currentTime = sh.s + (t - sh.t0); s.el.play().catch(() => {}); curV = s.el; } catch {} }
-      const j = tl.shots.indexOf(sh); src.keepOnly(new Set(tl.shots.slice(Math.max(0, j - 1), j + 3).map((s) => s.id).filter(Boolean)));
+      const j = tl.shots.indexOf(sh); src.keepOnly(new Set(tl.shots.slice(Math.max(0, j - 1), j + 3).flatMap((s) => s.ids || [s.id]).filter(Boolean)));
     }
     const nx = sh && tl.shots[tl.shots.indexOf(sh) + 1];
     if (nx?.kind === 'video' && t > sh.t1 - 0.8 && nx !== prepNx) { prepNx = nx; src.get(nx.id, 'video').then((s) => { s.el.currentTime = nx.s; }).catch(() => {}); }
@@ -6768,7 +6770,7 @@ function reelView(id) {
 
   // ordering helpers: a burst stays together as one unit
   const units = (clips) => { const out = []; for (const c of clips) { const last = out[out.length - 1]; if (c.burst && last && last[0].burst && last[0].kind === 'image') last.push(c); else out.push([c]); } return out; };
-  const clipWhen = (c) => { const it = B.items.find((x) => x.id === c.id); return (it?.taken || it?.at || 0) + (c.kind === 'video' ? (c.s || 0) * 1000 : 0); };
+  const clipWhen = (c) => { const it = B.items.find((x) => x.id === (c.ids ? c.ids[0] : c.id)); return (it?.taken || it?.at || 0) + (c.kind === 'video' ? (c.s || 0) * 1000 : 0); };
   // Rhythm: open on a video, then two photo moments, a video, two photos… (each kind keeps its time order)
   const mixClips = (clips) => {
     const us = units(clips), vs = us.filter((u) => u[0].kind === 'video'), ps = us.filter((u) => u[0].kind !== 'video'), out = [];
@@ -6776,6 +6778,8 @@ function reelView(id) {
     while (vs.length || ps.length) { for (let k = 0; k < 2 && ps.length; k++) out.push(ps.shift()); if (vs.length) out.push(vs.shift()); if (!ps.length) out.push(...vs.splice(0)); }
     return out.flat();
   };
+  const isLand = (c) => { const it = B.items.find((x) => x.id === c.id); return c.kind === 'image' && !c.burst && it && ((+c.rot || 0) % 180 ? it.h > it.w * 1.1 : it.w > it.h * 1.1); };
+  const stackRuns = (clips) => { const out = []; for (let j = 0; j < clips.length; j++) { if (isLand(clips[j]) && isLand(clips[j + 1] || {}) && isLand(clips[j + 2] || {})) { const r = clips.slice(j, j + 3); out.push({ id: r[0].id, ids: r.map((c) => c.id), rots: r.map((c) => +c.rot || 0), kind: 'stack' }); j += 2; } else out.push(clips[j]); } return out; };
   const shotAt = (sec, ci) => { const si = R.sections.indexOf(sec); let n = 0; for (let k = 0; k < si; k++) n += R.sections[k].clips.length; return tl.shots.filter((x) => x.kind !== 'cover')[n + ci]; };
   const shotSheet = (sec, ci) => {
     stop();
@@ -6783,8 +6787,8 @@ function reelView(id) {
     const paint = () => {
       const c = sec.clips[ci]; if (!c) { o.remove(); return renderSecs(); }
       const it = B.items.find((x) => x.id === c.id), si = R.sections.indexOf(sec), isV = c.kind === 'video';
-      const len = isV ? c.e - c.s : +c.len || +R.photoLen || 2.5;
-      o.innerHTML = `<div class="sheet-card"><h3 style="margin-top:0">${isV ? 'Video moment' : c.burst ? 'Photo (burst)' : 'Photo'} · ${esc(sec.name)} ${ci + 1} of ${sec.clips.length}</h3>
+      const len = isV ? c.e - c.s : +c.len || (+R.photoLen || 2.5) + (c.kind === 'stack' ? 0.8 : 0);
+      o.innerHTML = `<div class="sheet-card"><h3 style="margin-top:0">${isV ? 'Video moment' : c.kind === 'stack' ? 'Split screen' : c.burst ? 'Photo (burst)' : 'Photo'} · ${esc(sec.name)} ${ci + 1} of ${sec.clips.length}</h3>
         <div style="text-align:center"><img id="sth" style="height:200px;border-radius:8px;background:var(--fill)" alt=""></div>
         ${it ? `<div class="hint center">${it.w}×${it.h}${isV ? ` · ${c.s.toFixed(1)}–${c.e.toFixed(1)} s of ${Math.round(it.dur || 0)} s` : ''}</div>` : ''}
         <div class="label">Order</div>
@@ -6796,7 +6800,12 @@ function reelView(id) {
         <div class="row" style="margin:0"><button class="btn" data-st="-0.5">◀ 0.5 s</button><button class="btn" data-st="0.5">0.5 s ▶</button></div>
         ${it?.moments?.length > 1 ? '<button class="btn" id="nextM" style="width:100%;margin-top:6px">🔁 Use its next best moment</button>' : ''}
         <button class="btn" id="playM" style="width:100%;margin-top:6px">▶︎ Watch this moment</button>` : ''}
-        ${!isV ? `<label class="check"><input type="checkbox" id="burst" ${c.burst ? 'checked' : ''}> Quick burst (0.5 s, flashes by with its neighbours)</label>` : ''}
+        ${c.kind === 'stack' ? `<div class="label" style="margin-top:10px">Split screen · ${c.ids.length} photos</div><div class="rclips">${c.ids.map((id) => `<div class="rclip" style="flex-basis:96px;height:72px"><img data-sid="${id}" alt=""></div>`).join('')}</div><button class="btn" id="unstack" style="width:100%;margin-top:6px">Split back into separate photos</button>`
+          : `<div class="label" style="margin-top:10px">Framing</div>
+        <div class="row" style="margin:0"><button class="btn" id="rot">↻ Rotate${c.rot ? ` (${c.rot}°)` : ''}</button><button class="btn ${(c.fit || R.fit || 'fill') === 'fill' ? 'primary' : ''}" data-fit="fill">Fill</button><button class="btn ${(c.fit || R.fit || 'fill') === 'fit' ? 'primary' : ''}" data-fit="fit">Whole</button></div>
+        <div class="hint" style="margin:4px 0 0">Fill crops to the vertical screen. Whole shows all of it over a blurred copy. Rotate turns a picture that came in sideways.</div>`}
+        ${!isV && c.kind !== 'stack' && sec.clips[ci + 1]?.kind === 'image' ? `<button class="btn" id="mkstack" style="width:100%;margin-top:6px">▤ Split screen with the next ${sec.clips[ci + 2]?.kind === 'image' ? '2 photos' : 'photo'}</button>` : ''}
+        ${!isV && c.kind !== 'stack' ? `<label class="check"><input type="checkbox" id="burst" ${c.burst ? 'checked' : ''}> Quick burst (0.5 s, flashes by with its neighbours)</label>` : ''}
         <button class="btn" id="here" style="width:100%;margin-top:6px">Play the draft from here</button>
         <button class="btn danger" id="del" style="width:100%;margin-top:6px">Remove from the reel</button>
         <button class="btn primary big" id="done">Done</button></div>`;
@@ -6817,6 +6826,11 @@ function reelView(id) {
       $$('[data-st]', o).forEach((b) => (b.onclick = () => { const d = +b.dataset.st, l = c.e - c.s, max = (it?.dur || c.e + 10) - l; c.s = +Math.max(0, Math.min(max, c.s + d)).toFixed(2); c.e = +(c.s + l).toFixed(2); delete c.mk; save(); paint(); }));
       $('#nextM', o)?.addEventListener('click', () => { const ms = it.moments, cur = ms.findIndex((m) => Math.abs(m.s - c.s) < 0.3), n = (cur + 1) % ms.length; c.s = ms[n].s; c.e = ms[n].e; c.mk = n; save(); paint(); });
       $('#playM', o)?.addEventListener('click', () => { const ms = it.moments || []; const n = ms.findIndex((m) => Math.abs(m.s - c.s) < 0.01 && Math.abs(m.e - c.e) < 0.01); if (n >= 0) return playMoment(it, n); playMoment({ ...it, moments: [{ s: c.s, e: c.e }] }, 0); });
+      $('#rot', o)?.addEventListener('click', () => { c.rot = ((+c.rot || 0) + 90) % 360; if (!c.rot) delete c.rot; save(); paint(); if (!playing) { const sh = shotAt(sec, ci); if (sh) { info(); draw(sh.t0 + 0.3); } } });
+      $$('[data-fit]', o).forEach((x) => (x.onclick = () => { c.fit = x.dataset.fit; save(); paint(); info(); const sh = shotAt(sec, ci); if (sh) draw(sh.t0 + 0.3); }));
+      $('#mkstack', o)?.addEventListener('click', () => { const r = [c]; for (let j = ci + 1; j < sec.clips.length && r.length < 3 && sec.clips[j].kind === 'image'; j++) r.push(sec.clips[j]); sec.clips.splice(ci, r.length, { id: c.id, ids: r.map((x) => x.id), rots: r.map((x) => +x.rot || 0), kind: 'stack' }); save(); paint(); });
+      $('#unstack', o)?.addEventListener('click', () => { sec.clips.splice(ci, 1, ...c.ids.map((id, j) => ({ id, kind: 'image', ...((c.rots || [])[j] ? { rot: c.rots[j] } : {}) }))); save(); paint(); });
+      for (const img of $$('[data-sid]', o)) thumbURL(img.dataset.sid).then((u) => { if (u) img.src = u; });
       $('#burst', o)?.addEventListener('change', (e) => { c.burst = e.target.checked ? 1 : 0; save(); paint(); });
       $('#del', o).onclick = () => { sec.clips.splice(ci, 1); save(); o.remove(); renderSecs(); };
       $('#here', o).onclick = () => { o.remove(); renderSecs(); const sh = shotAt(sec, ci); if (sh) { $('#scrub', v).value = Math.round(sh.t0 / tl.dur * 1000); window.scrollTo({ top: 0, behavior: 'smooth' }); $('#play', v).click(); } };
@@ -6832,7 +6846,7 @@ function reelView(id) {
       <div class="pair"><input type="text" data-f="name" value="${esc(s.name)}" placeholder="Section name"><div class="row" style="margin:0;flex:0 0 auto"><button class="btn ghost" data-smv="-1">↑</button><button class="btn ghost" data-smv="1">↓</button><button class="btn ghost" data-srm>✕</button></div></div>
       <textarea data-f="capAR" dir="rtl" rows="1" style="margin-top:6px" placeholder="النص بالعربية (اختياري)">${esc(s.capAR)}</textarea>
       <textarea data-f="capEN" rows="1" style="margin-top:6px" placeholder="Caption in English (optional)">${esc(s.capEN)}</textarea>
-      <div class="rclips" style="margin-top:8px">${s.clips.map((c, ci) => { const it = B.items.find((x) => x.id === c.id); return `<div class="rclip"><img data-cth="${c.id}" data-mk="${c.mk ?? ''}" data-ed="${ci}" alt="">${c.kind === 'video' ? `<span class="mv">▶︎ ${(c.e - c.s).toFixed(1)}s</span>` : c.burst ? '<span class="mv">⚡ burst</span>' : `<span class="mv">▢ ${(+c.len || +R.photoLen || 2.5)}s</span>`}${it ? qBadge(it) : '<span class="mq bad">missing</span>'}<div class="rbtn"><button data-mv="${ci}:-1">‹</button><button data-rm="${ci}">✕</button><button data-mv="${ci}:1">›</button></div></div>`; }).join('')}</div>
+      <div class="rclips" style="margin-top:8px">${s.clips.map((c, ci) => { const it = B.items.find((x) => x.id === c.id); return `<div class="rclip"><img data-cth="${c.id}" data-mk="${c.mk ?? ''}" data-ed="${ci}" alt="">${c.kind === 'video' ? `<span class="mv">▶︎ ${(c.e - c.s).toFixed(1)}s</span>` : c.kind === 'stack' ? `<span class="mv">▤ split ${c.ids.length}</span>` : c.burst ? '<span class="mv">⚡ burst</span>' : `<span class="mv">${c.rot ? '↻' : '▢'} ${(+c.len || +R.photoLen || 2.5)}s</span>`}${it ? qBadge(it) : '<span class="mq bad">missing</span>'}<div class="rbtn"><button data-mv="${ci}:-1">‹</button><button data-rm="${ci}">✕</button><button data-mv="${ci}:1">›</button></div></div>`; }).join('')}</div>
       <div class="hint" style="margin:2px 0 0">Tap a shot to move it, change its length or trim it.</div>
       <div class="row" style="margin:6px 0 0"><button class="btn" data-add>+ Add shots${s.clips.length ? ` · ${s.clips.length} in` : ''}</button>${s.clips.length > 2 ? '<button class="btn ghost" data-mix>🔀 Mix photos &amp; videos</button><button class="btn ghost" data-bytime>🕑 By time</button>' : ''}</div></div>`).join('');
     for (const img of $$('[data-cth]', v)) { const k = img.dataset.mk; (k !== '' ? momentURL(img.dataset.cth, k) : Promise.resolve('')).then((u) => u || thumbURL(img.dataset.cth)).then((u) => { if (u) img.src = u; }); }
@@ -6909,24 +6923,49 @@ function reelView(id) {
       const xs = B.items.filter((i) => !i.dup && i.pick !== 'skip');
       // when each was taken (older imports only kept the file date)
       for (let n = 0; n < xs.length; n++) { const i = xs[n]; if (i.tk) continue; b.textContent = `Reading dates ${n + 1} of ${xs.length}…`; const bl = await mediaGet('or_' + i.id); if (bl) { try { i.taken = (await takenAt(bl)) || i.taken || 0; } catch {} } i.tk = 1; }
-      const vids = xs.filter((i) => i.kind === 'video' && !i.moments);
-      for (let n = 0; n < vids.length; n++) { b.textContent = `Finding the best moments: video ${n + 1} of ${vids.length}…`; try { await analyseVideo(B, vids[n]); } catch {} }
-      const lowQ = (i) => (shortSide(i) && shortSide(i) < 720 ? 1.5 : 0);
-      // candidates: the best photo of each look-alike group (big groups become a quick burst of 3), the best moment of each video
+      const vids = xs.filter((i) => i.kind === 'video' && i.mv !== 2);
+      for (let n = 0; n < vids.length; n++) { b.textContent = `Checking video quality: ${n + 1} of ${vids.length}…`; try { await analyseVideo(B, vids[n]); } catch {} }
+      // ---- one quality scale for photos and videos: sharpness (ranked within each kind), steadiness, light, resolution ----
+      const rankOf = (vals) => { const xs2 = [...vals].sort((p, q) => p - q); return (x) => xs2.length < 2 ? 0.5 : xs2.filter((y) => y < x).length / (xs2.length - 1); };
+      const res = (i) => Math.min(1, (shortSide(i) || 720) / 1080);
+      const land = (i) => (i.w || 0) > (i.h || 0) * 1.1;
+      const photos = xs.filter((i) => i.kind === 'image'), pR = rankOf(photos.map((i) => Math.log1p(i.sharp || 0)));
+      const photoQ = (i) => 0.6 * pR(Math.log1p(i.sharp || 0)) + 0.2 * (1 - Math.min(1, Math.abs((i.bright ?? 128) - 128) / 110)) + 0.2 * res(i) - (shortSide(i) && shortSide(i) < 720 ? 0.25 : 0);
+      const allM = xs.filter((i) => i.kind === 'video').flatMap((i) => (i.moments || []).filter((m) => m.abs != null).map((m) => m.abs)), vR = rankOf(allM);
+      const videoQ = (i, m) => m.abs == null ? 0.4 : 0.5 * vR(m.abs) + 0.3 * (1 - Math.min(1, m.shake * 1.6)) + 0.1 * (1 - Math.min(1, m.light * 2.5)) + 0.1 * res(i) - (shortSide(i) && shortSide(i) < 720 ? 0.2 : 0);
+      // ---- units: per look-alike group the best photo, or a split screen (sideways) / quick burst (upright) when it has 3 good variations; each video's best moment ----
       const groups = {}; for (const i of xs) (groups[i.group] ||= []).push(i);
-      const cand = [];
+      const units = []; let shaky = 0, shortV = 0;
       for (const g of Object.values(groups)) {
-        const ph = g.filter((i) => i.kind === 'image').sort((a, b) => (b.score || 0) - (a.score || 0));
-        if (ph[0]) cand.push({ items: ph.length >= 3 && R.trans !== 'fade' ? ph.slice(0, 3) : [ph[0]], kind: 'image', rank: 2 + (ph[0].score || 0) / 100 - lowQ(ph[0]) + (ph.length >= 3 ? 0.3 : 0) });
+        const ph = g.filter((i) => i.kind === 'image').map((i) => ({ i, q: photoQ(i) })).sort((p, q) => q.q - p.q);
+        if (ph.length) {
+          const good = ph.filter((x) => x.q >= Math.max(0.3, ph[0].q - 0.2)).slice(0, 3);
+          if (good.length >= 3 && R.trans !== 'fade') {
+            const sideways = good.filter((x) => land(x.i)).length >= 2;
+            units.push({ kind: sideways ? 'stack' : 'burst', items: good.map((x) => x.i), q: good.reduce((a, x) => a + x.q, 0) / good.length + 0.08 });
+          } else units.push({ kind: 'image', items: [ph[0].i], q: ph[0].q });
+          if (ph.length > 6 && ph[good.length]) units.push({ kind: 'image', items: [ph[good.length].i], q: ph[good.length].q - 0.1 });
+        }
         for (const i of g.filter((x) => x.kind === 'video')) {
+          if ((i.dur || 9) < 1.5) { shortV++; continue; }
           if (!i.moments?.length) { const d = i.dur || +R.vidLen || 3, w = +R.vidLen || 3, s0 = Math.max(0, Math.min(d * 0.3, d - w)); i.moments = [{ s: +s0.toFixed(2), e: +Math.min(d, s0 + w).toFixed(2), score: 40 }]; }
-          const ks = [...i.moments.keys()].sort((a, b) => i.moments[b].score - i.moments[a].score).slice(0, (i.dur || 0) > 20 ? 2 : 1);
-          ks.forEach((k, n) => cand.push({ items: [i], kind: 'video', k, rank: 2.4 - n * 0.8 + i.moments[k].score / 200 - lowQ(i) }));
+          const ms = i.moments.map((m, k) => ({ k, q: videoQ(i, m) })).sort((p, q) => q.q - p.q);
+          units.push({ kind: 'video', items: [i], k: ms[0].k, q: ms[0].q });
+          if ((i.dur || 0) > 20 && ms[1] && ms[1].q > 0.6) units.push({ kind: 'video', items: [i], k: ms[1].k, q: ms[1].q - 0.05 });
         }
       }
+      // ---- keep the strongest: drop weak ones, at most ~55% video, about 24 moments ----
+      const total = units.length, keep = [];
+      let nv = 0, np = 0; const MAXN = 24, MAXV = 13, MAXP = 18;
+      for (const u of units.sort((p, q) => q.q - p.q)) {
+        if (keep.length >= MAXN) break;
+        if (u.q < 0.32 && keep.length >= 12) { if (u.kind === 'video') shaky++; continue; }
+        if (u.kind === 'video' ? nv >= MAXV : np >= MAXP) continue;
+        keep.push(u); u.kind === 'video' ? nv++ : np++;
+      }
       const when = (c) => (c.items[0].taken || c.items[0].at || 0) + (c.kind === 'video' ? c.items[0].moments[c.k].s * 1000 : 0);
-      const vc = cand.filter((c) => c.kind === 'video').sort((a, b) => b.rank - a.rank).slice(0, 14), pc = cand.filter((c) => c.kind === 'image').sort((a, b) => b.rank - a.rank).slice(0, Math.max(10, 26 - vc.length));
-      const pick = [...vc, ...pc].sort((a, b) => when(a) - when(b));
+      const pick = keep.sort((p, q) => when(p) - when(q)), vc = pick.filter((u) => u.kind === 'video'), pc = pick.filter((u) => u.kind !== 'video');
+      const nVids = xs.filter((i) => i.kind === 'video').length, usedV = new Set(vc.map((u) => u.items[0].id)).size;
       if (!pick.length) { toast('Nothing to use yet: add photos and videos to the batch first.'); return; }
       if (!R.sections.length) R.sections.push({ id: uid('rs'), name: 'Highlights', capAR: '', capEN: '', clips: [] });
       // split into the sections in time order, at the biggest gaps in time (an even split when times are unknown)
@@ -6940,12 +6979,13 @@ function reelView(id) {
         while (si < cuts.length && j >= cuts[si]) si++;
         const sec = R.sections[si];
         if (c.kind === 'video') { const i = c.items[0], m = i.moments[c.k]; sec.clips.push({ id: i.id, kind: 'video', s: m.s, e: m.e, mk: c.k }); }
-        else if (c.items.length > 1) c.items.forEach((i) => sec.clips.push({ id: i.id, kind: 'image', burst: 1 }));
-        else sec.clips.push({ id: c.items[0].id, kind: 'image' });
+        else if (c.kind === 'stack') sec.clips.push({ id: c.items[0].id, ids: c.items.map((i) => i.id), kind: 'stack' });
+        else if (c.kind === 'burst') c.items.forEach((i) => sec.clips.push({ id: i.id, kind: 'image', burst: 1 }));
+        else sec.clips.push({ id: c.items[0].id, kind: 'image', ...(land(c.items[0]) ? { fit: 'fit' } : {}) });
       });
-      R.sections.forEach((x) => (x.clips = mixClips(x.clips)));
+      R.sections.forEach((x) => (x.clips = stackRuns(mixClips(x.clips))));
       save(); renderSecs(); draw(0);
-      toast(`First draft: ${vc.length} video moments and ${pc.length} photo moments in the order they were taken, split into sections at the biggest time gaps. Move any that landed in the wrong section and remove empty sections${R.music ? '' : '. Add the music below'}${R.cover.cutouts.length ? '' : '. Add cut-outs under Cover for the sweeps between sections'}.`, 8000);
+      toast(`First draft: ${usedV} of ${nVids} videos and ${pc.length} photo moments, chosen on sharpness, steadiness, light and resolution${shaky + shortV ? ` (${shaky + shortV} weaker or very short left out)` : ''}. In the order they were taken, split into sections at the biggest time gaps. Move any that landed in the wrong section and remove empty sections${R.music ? '' : '. Add the music below'}${R.cover.cutouts.length ? '' : '. Add cut-outs under Cover for the sweeps between sections'}.`, 8000);
     } finally { b.disabled = false; b.textContent = '✨ Build a first draft for me'; b.classList.remove('primary', 'big'); }
   };
   $('#analyse', v).onclick = async () => {
