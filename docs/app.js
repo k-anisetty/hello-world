@@ -5001,6 +5001,7 @@ function reviewView(id) {
 }
 
 const VERSIONS = [
+  { v: '3.5', date: '2026-12-11', notes: ['Reel draft now includes the videos: every video gets its best moment (up to 14 video moments), photos fill the rest. A video the phone cannot measure still goes in, from about a third of the way through', 'Fills the vertical 9:16 screen: sideways photos and videos are cropped to fill, the Instagram way. Switch to “Show whole” under Style if a shot loses too much'] },
   { v: '3.4', date: '2026-12-11', notes: ['Reel maker: “✨ Build a first draft for me” makes ONE reel: the best photo of each look-alike group (quick bursts of 3 from big groups) and the best moment of each video, in the order they were taken, split into the sections', '⚡ Energy style: photos zoom in and out and pan, pushes, zoom punches and white flashes between shots, and a student cut-out sweeps across between sections. Calm (crossfades) and Cuts only are there too', 'Make… now starts with “🎬 One reel from this batch”; the old option is renamed “separate short videos” so it is not confused with the reel', 'Photos added now keep the time they were taken (from the photo itself), so the draft follows the day'] },
   { v: '3.3', date: '2026-12-11', notes: ['Photo batch: add in rounds. Each “Add photos & videos” joins the same batch; anything already added (same file) is skipped, so rounds can overlap'] },
   { v: '3.2', date: '2026-12-11', notes: ['Reel maker: in a photo batch tap “🎬 Make a Reel”. Sections (Preparing, Bus, Operetta, Ardha, Choir, Teachers; rename, add or reorder), Arabic and English captions per section', '“✨ Find best moments” looks through every video for the sharpest, steadiest few seconds and offers the top 3 of each; ★ marks the best. Photos come by look-alike group in the order they were taken, with a badge when below full HD', 'Draft preview plays on the phone; “Make the reel in high quality” builds 1080×1920 frame by frame with your song (from an audio file or the sound of a video)', 'Cover: cut-outs of students (in Photos, touch and hold → Copy, then Paste cut-out) on one colour, with the title on a navy gradient; save it as a PNG for the Reel cover'] },
@@ -6671,7 +6672,10 @@ const momentURLs = new Map();
 async function momentURL(id, k) { const key = 'mt_' + id + '_' + k; if (momentURLs.has(key)) return momentURLs.get(key); const b = await mediaGet(key); const u = b ? URL.createObjectURL(b) : ''; momentURLs.set(key, u); return u; }
 async function analyseVideo(B, it) {
   const blob = await mediaGet('or_' + it.id); if (!blob) return;
-  const r = await findMoments(blob, { win: +B.reel.vidLen || 3, max: 3 });
+  const win = +B.reel.vidLen || 3;
+  let r;
+  try { r = await findMoments(blob, { win, max: 3 }); }
+  catch { const d = it.dur || win, s0 = Math.max(0, Math.min(d * 0.3, d - win)); r = { dur: it.dur, moments: [{ s: +s0.toFixed(2), e: +Math.min(d, s0 + win).toFixed(2), score: 40, thumb: null }] }; }
   it.moments = []; it.mwin = +B.reel.vidLen || 3;
   for (let k = 0; k < r.moments.length; k++) { const m = r.moments[k]; if (m.thumb) await mediaPut('mt_' + it.id + '_' + k, m.thumb); momentURLs.delete('mt_' + it.id + '_' + k); it.moments.push({ s: m.s, e: m.e, score: m.score }); }
   if (!it.dur && r.dur) it.dur = r.dur;
@@ -6709,6 +6713,7 @@ function reelView(id) {
     <h3>Style</h3>
     <div class="seg" id="trn"><button data-v="energy">⚡ Energy</button><button data-v="fade">Calm</button><button data-v="cut">Cuts only</button></div>
     <div class="hint">Energy: photos move (zoom in and out, pans), pushes, zoom punches and flashes between shots, quick photo bursts from look-alike groups, and a student cut-out sweeps across between sections (add cut-outs under Cover). Calm: slow moves and crossfades.</div>
+    <div class="label" style="margin-top:8px">Sideways (landscape) shots</div><div class="seg" id="fit"><button data-v="fill">Fill the screen (crop)</button><button data-v="fit">Show whole (blurred bands)</button></div>
     <h3>Timing</h3>
     <div class="label">Each photo</div><div class="seg" id="plen">${[1.5, 2, 2.5, 3].map((x) => `<button data-v="${x}">${x} s</button>`).join('')}</div>
     <div class="label" style="margin-top:8px">Each video moment</div><div class="seg" id="vlen">${[2, 3, 4, 5].map((x) => `<button data-v="${x}">${x} s</button>`).join('')}</div>
@@ -6849,13 +6854,15 @@ function reelView(id) {
       for (const g of Object.values(groups)) {
         const ph = g.filter((i) => i.kind === 'image').sort((a, b) => (b.score || 0) - (a.score || 0));
         if (ph[0]) cand.push({ items: ph.length >= 3 && R.trans !== 'fade' ? ph.slice(0, 3) : [ph[0]], kind: 'image', rank: 2 + (ph[0].score || 0) / 100 - lowQ(ph[0]) + (ph.length >= 3 ? 0.3 : 0) });
-        for (const i of g.filter((x) => x.kind === 'video' && x.moments?.length)) {
+        for (const i of g.filter((x) => x.kind === 'video')) {
+          if (!i.moments?.length) { const d = i.dur || +R.vidLen || 3, w = +R.vidLen || 3, s0 = Math.max(0, Math.min(d * 0.3, d - w)); i.moments = [{ s: +s0.toFixed(2), e: +Math.min(d, s0 + w).toFixed(2), score: 40 }]; }
           const ks = [...i.moments.keys()].sort((a, b) => i.moments[b].score - i.moments[a].score).slice(0, (i.dur || 0) > 20 ? 2 : 1);
           ks.forEach((k, n) => cand.push({ items: [i], kind: 'video', k, rank: 2.4 - n * 0.8 + i.moments[k].score / 200 - lowQ(i) }));
         }
       }
       const when = (c) => (c.items[0].taken || c.items[0].at || 0) + (c.kind === 'video' ? c.items[0].moments[c.k].s * 1000 : 0);
-      const pick = cand.sort((a, b) => b.rank - a.rank).slice(0, 26).sort((a, b) => when(a) - when(b));
+      const vc = cand.filter((c) => c.kind === 'video').sort((a, b) => b.rank - a.rank).slice(0, 14), pc = cand.filter((c) => c.kind === 'image').sort((a, b) => b.rank - a.rank).slice(0, Math.max(10, 26 - vc.length));
+      const pick = [...vc, ...pc].sort((a, b) => when(a) - when(b));
       if (!pick.length) { toast('Nothing to use yet: add photos and videos to the batch first.'); return; }
       if (!R.sections.length) R.sections.push({ id: uid('rs'), name: 'Highlights', capAR: '', capEN: '', clips: [] });
       // split into the sections in time order, at the biggest gaps in time (an even split when times are unknown)
@@ -6873,7 +6880,7 @@ function reelView(id) {
         else sec.clips.push({ id: c.items[0].id, kind: 'image' });
       });
       save(); renderSecs(); draw(0);
-      toast(`First draft: ${pick.length} moments in the order they were taken, split into sections at the biggest time gaps. Move any that landed in the wrong section and remove empty sections${R.music ? '' : '. Add the music below'}${R.cover.cutouts.length ? '' : '. Add cut-outs under Cover for the sweeps between sections'}.`, 8000);
+      toast(`First draft: ${vc.length} video moments and ${pc.length} photo moments in the order they were taken, split into sections at the biggest time gaps. Move any that landed in the wrong section and remove empty sections${R.music ? '' : '. Add the music below'}${R.cover.cutouts.length ? '' : '. Add cut-outs under Cover for the sweeps between sections'}.`, 8000);
     } finally { b.disabled = false; b.textContent = '✨ Build a first draft for me'; b.classList.remove('primary', 'big'); }
   };
   $('#analyse', v).onclick = async () => {
@@ -6884,7 +6891,8 @@ function reelView(id) {
   };
 
   // timing
-  const segs = () => { $$('#plen button', v).forEach((b) => b.classList.toggle('on', +b.dataset.v === +R.photoLen)); $$('#vlen button', v).forEach((b) => b.classList.toggle('on', +b.dataset.v === +R.vidLen)); $$('#cbg button', v).forEach((b) => b.classList.toggle('on', b.dataset.v === R.cover.bg)); $$('#trn button', v).forEach((b) => b.classList.toggle('on', b.dataset.v === (R.trans || 'energy'))); };
+  const segs = () => { $$('#plen button', v).forEach((b) => b.classList.toggle('on', +b.dataset.v === +R.photoLen)); $$('#vlen button', v).forEach((b) => b.classList.toggle('on', +b.dataset.v === +R.vidLen)); $$('#cbg button', v).forEach((b) => b.classList.toggle('on', b.dataset.v === R.cover.bg)); $$('#trn button', v).forEach((b) => b.classList.toggle('on', b.dataset.v === (R.trans || 'energy'))); $$('#fit button', v).forEach((b) => b.classList.toggle('on', b.dataset.v === (R.fit || 'fill'))); };
+  $$('#fit button', v).forEach((b) => (b.onclick = () => { R.fit = b.dataset.v; save(); segs(); info(); if (!playing) draw(+$('#scrub', v).value / 1000 * tl.dur); }));
   $$('#trn button', v).forEach((b) => (b.onclick = () => { R.trans = b.dataset.v; save(); segs(); info(); if (!playing) draw(+$('#scrub', v).value / 1000 * tl.dur); }));
   $$('#plen button', v).forEach((b) => (b.onclick = () => { R.photoLen = +b.dataset.v; save(); segs(); info(); }));
   $$('#vlen button', v).forEach((b) => (b.onclick = () => { R.vidLen = +b.dataset.v; save(); segs(); toast('New moments use this length. Tap ✨ on a video again to re-find.', 3500); for (const i of B.items) if (i.moments && i.mwin !== R.vidLen) delete i.moments; save(); }));

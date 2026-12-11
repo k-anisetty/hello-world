@@ -17,16 +17,18 @@ const QF = '"QF", "Geeza Pro", "SF Arabic", system-ui, -apple-system, sans-serif
 // steadiness and light. Returns up to `max` non-overlapping moments, best first.
 export async function findMoments(blob, { win = 3, max = 3 } = {}) {
   const url = URL.createObjectURL(blob), v = document.createElement('video');
-  v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
+  v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url; try { v.load(); } catch {}
   try {
     await new Promise((res, rej) => { v.onloadedmetadata = res; v.onerror = () => rej(new Error('cannot read this video')); setTimeout(() => rej(new Error('the video took too long to open')), 12000); });
     const dur = v.duration || 0, w = v.videoWidth, h = v.videoHeight;
     if (!dur || !isFinite(dur)) return { dur: 0, w, h, moments: [] };
-    const step = Math.max(0.5, dur / 120), c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true });
+    const step = Math.max(0.5, dur / 48), c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true });
     c.width = 54; c.height = 96;
     const S = []; let prev = null;
+    const T0 = Date.now();
     for (let t = 0.05; t < dur - 0.05; t += step) {
-      await seek(v, t); g.drawImage(v, 0, 0, 54, 96);
+      if (Date.now() - T0 > 25000) break; // a slow video: work with what we have
+      try { await seek(v, t); } catch { continue; } g.drawImage(v, 0, 0, 54, 96);
       const d = g.getImageData(0, 0, 54, 96).data, gr = new Float32Array(54 * 96);
       let sum = 0; for (let i = 0; i < gr.length; i++) { gr[i] = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2]; sum += gr[i]; }
       let l1 = 0, l2 = 0, n = 0;
@@ -34,7 +36,7 @@ export async function findMoments(blob, { win = 3, max = 3 } = {}) {
       let mo = 0; if (prev) { for (let i = 0; i < gr.length; i++) mo += Math.abs(gr[i] - prev[i]); mo /= gr.length; }
       S.push({ t, sharp: Math.log(1 + l2 / n - (l1 / n) ** 2), bright: sum / gr.length, motion: mo }); prev = gr;
     }
-    if (!S.length) return { dur, w, h, moments: [] };
+    if (!S.length) { const len = Math.min(win, dur), s0 = Math.max(0, Math.min(dur * 0.3, dur - len)); return { dur, w, h, moments: [{ s: +s0.toFixed(2), e: +(s0 + len).toFixed(2), score: 50, thumb: null }] }; }
     const k = Math.max(1, Math.round(Math.min(win, dur) / step)), mx = Math.max(...S.map((s) => s.sharp)) || 1;
     const wins = [];
     for (let i = 0; i + k <= S.length; i++) {
@@ -53,10 +55,10 @@ export async function findMoments(blob, { win = 3, max = 3 } = {}) {
     const moments = [];
     for (const p of picks) {
       const s = Math.max(0, Math.min(p.s, dur - len)), e = s + len;
-      await seek(v, s + len / 2);
-      const tc = document.createElement('canvas'), r = 240 / Math.max(w, h); tc.width = Math.round(w * r); tc.height = Math.round(h * r);
+      let thumb = null;
+      try { await seek(v, s + len / 2); const tc = document.createElement('canvas'), r = 240 / Math.max(w, h); tc.width = Math.round(w * r); tc.height = Math.round(h * r);
       tc.getContext('2d').drawImage(v, 0, 0, tc.width, tc.height);
-      const thumb = await new Promise((res) => tc.toBlob(res, 'image/jpeg', 0.7));
+      thumb = await new Promise((res) => tc.toBlob(res, 'image/jpeg', 0.7)); } catch {}
       moments.push({ s: +s.toFixed(2), e: +e.toFixed(2), score: Math.max(1, Math.round(100 * p.score / top)), thumb });
     }
     moments.sort((a, b) => a.s - b.s);
@@ -83,7 +85,7 @@ export function buildTimeline(reel) {
       const d = burst ? (beat ? Math.max(1, Math.round(0.5 / beat)) * beat : 0.5) : snap(want);
       const nextBurst = sec.clips[ci + 1]?.burst && burst;
       const tr = style === 'cut' || nextBurst ? 'cut' : style === 'calm' ? 'fade' : ENERGY_TR[n % ENERGY_TR.length];
-      shots.push({ kind: c.kind, id: c.id, s: c.s || 0, t0: t, t1: t + d, sec: si, first: ci === 0, last: ci === sec.clips.length - 1, move: MOVES[n % MOVES.length], burst, tr, style });
+      shots.push({ kind: c.kind, id: c.id, s: c.s || 0, t0: t, t1: t + d, sec: si, first: ci === 0, last: ci === sec.clips.length - 1, move: MOVES[n % MOVES.length], burst, tr, style, fit: reel.fit || 'fill' });
       t += d; n++;
     });
   });
@@ -103,12 +105,12 @@ function blurFill(g, src, sw, sh) {
 // One picture or video frame. Portrait and sharp: fills the screen with a slow zoom on photos.
 // Landscape or low resolution: shown whole (never blown up past ~1.3×) on a blurred fill of itself.
 const ease = (x) => x < 0.5 ? 2 * x * x : 1 - (-2 * x + 2) ** 2 / 2;
-export function drawShot(g, src, sw, sh, k, kind, move = 'in', strong = false) {
+export function drawShot(g, src, sw, sh, k, kind, move = 'in', strong = false, fit = 'fill') {
   const portrait = sw / sh <= 0.8, low = Math.min(sw, sh) < 700;
   const amt = kind === 'image' ? (strong ? 0.14 : 0.07) : 0.03, e = kind === 'image' && strong ? ease(k) : k;
   let zoom = 1 + amt * (move === 'out' ? 1 - e : e), dx = 0, dy = 0;
   if (kind === 'image' && (move === 'left' || move === 'right' || move === 'up')) { zoom = 1 + amt + 0.02; const d = (e - 0.5) * amt * (move === 'up' ? RH : RW); if (move === 'up') dy = -d; else dx = move === 'left' ? -d : d; }
-  if (portrait && !low) {
+  if (fit === 'fill' || (portrait && !low)) {
     const [x, y, w, h] = coverRect(sw, sh, RW, RH);
     g.save(); g.translate(RW / 2 + dx, RH / 2 + dy); g.scale(zoom, zoom); g.drawImage(src, x - RW / 2, y - RH / 2, w, h); g.restore();
     return;
@@ -192,7 +194,7 @@ export class Sources {
     const p = (async () => {
       const blob = await this.getBlob(id); if (!blob) throw new Error('a photo or video is missing on this device');
       if (kind === 'video') {
-        const url = URL.createObjectURL(blob), v = document.createElement('video'); v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
+        const url = URL.createObjectURL(blob), v = document.createElement('video'); v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url; try { v.load(); } catch {}
         await new Promise((res, rej) => { v.onloadeddata = res; v.onerror = () => rej(new Error('a video could not be opened')); });
         return { el: v, w: v.videoWidth, h: v.videoHeight, url, kind };
       }
@@ -215,7 +217,7 @@ async function paintShot(g, sh, t, src, exact, cover) {
   if (sh.kind === 'cover') { if (cover) g.drawImage(cover, 0, 0, RW, RH); return; }
   const s = await src.get(sh.id, sh.kind), lt = Math.max(0, t - sh.t0), k = Math.min(1, Math.max(0, (t - sh.t0) / (sh.t1 - sh.t0)));
   if (sh.kind === 'video' && exact) await seek(s.el, Math.min(sh.s + lt, (s.el.duration || 1e9) - 0.04));
-  drawShot(g, s.el, s.w, s.h, k, sh.kind, sh.burst ? 'in' : sh.move, sh.style === 'energy');
+  drawShot(g, s.el, s.w, s.h, k, sh.kind, sh.burst ? 'in' : sh.move, sh.style === 'energy', sh.fit);
 }
 // A student cut-out sweeps up across the screen and the next section appears behind it.
 function drawWipe(g, cut, p, flip) {
