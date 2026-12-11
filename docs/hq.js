@@ -6,13 +6,13 @@ import { Muxer, ArrayBufferTarget } from './vendor/mp4-muxer.mjs';
 
 export const hqSupported = () => typeof window.VideoEncoder === 'function' && typeof window.VideoFrame === 'function';
 
-const AUDIO = { codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, bitrate: 192000 };
+export const AUDIO = { codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, bitrate: 192000 };
 export async function hqAudioSupported() {
   if (typeof window.AudioEncoder !== 'function' || typeof window.AudioData !== 'function') return false;
   try { return !!(await AudioEncoder.isConfigSupported(AUDIO)).supported; } catch { return false; }
 }
 
-async function pickVideoConfig(width, height, fps) {
+export async function pickVideoConfig(width, height, fps) {
   for (const codec of ['avc1.640028', 'avc1.4d0028', 'avc1.42002a']) {
     const cfg = { codec, width, height, bitrate: 20_000_000, framerate: fps, avc: { format: 'avc' } };
     try { if ((await VideoEncoder.isConfigSupported(cfg)).supported) return cfg; } catch {}
@@ -20,10 +20,10 @@ async function pickVideoConfig(width, height, fps) {
   throw new Error('this phone cannot encode H.264 here');
 }
 
-const visible = () => document.visibilityState === 'visible' ? Promise.resolve()
+export const visible = () => document.visibilityState === 'visible' ? Promise.resolve()
   : new Promise((res) => document.addEventListener('visibilitychange', function f() { if (document.visibilityState === 'visible') { document.removeEventListener('visibilitychange', f); res(); } }));
 
-function seek(video, t) {
+export function seek(video, t) {
   return new Promise((res, rej) => {
     if (Math.abs(video.currentTime - t) < 0.0005 && video.readyState >= 2) return res();
     const to = setTimeout(() => { video.removeEventListener('seeked', ok); document.visibilityState === 'visible' ? rej(new Error('the video stopped seeking')) : res(seek(video, t)); }, 6000);

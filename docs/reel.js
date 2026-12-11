@@ -1,0 +1,277 @@
+// Reel maker: finds the best moments in videos, draws every frame of a reel, makes the cover,
+// and encodes the reel frame by frame in full quality (1080×1920, H.264, AAC when the phone can).
+// Pure functions plus a small source cache; the screens live in app.js.
+import { Muxer, ArrayBufferTarget } from './vendor/mp4-muxer.mjs';
+import { pickVideoConfig, seek, AUDIO, visible } from './hq.js';
+
+export const RW = 1080, RH = 1920;
+// Areas Instagram covers on a Reel (side buttons, caption and names, top bar). Estimates from the Reel screen.
+export const REEL_SAFE = { top: 250, right: 170, bottom: 640, left: 60 };
+// The profile grid shows the middle 3:4 of the cover.
+export const GRID = { top: 240, bottom: 1680 };
+const NAVY = '#002554';
+const QF = '"QF", "Geeza Pro", "SF Arabic", system-ui, -apple-system, sans-serif';
+
+// ---------- best moments in a video ----------
+// Samples the video at low resolution (no re-encoding) and scores windows for sharpness,
+// steadiness and light. Returns up to `max` non-overlapping moments, best first.
+export async function findMoments(blob, { win = 3, max = 3 } = {}) {
+  const url = URL.createObjectURL(blob), v = document.createElement('video');
+  v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
+  try {
+    await new Promise((res, rej) => { v.onloadedmetadata = res; v.onerror = () => rej(new Error('cannot read this video')); setTimeout(() => rej(new Error('the video took too long to open')), 12000); });
+    const dur = v.duration || 0, w = v.videoWidth, h = v.videoHeight;
+    if (!dur || !isFinite(dur)) return { dur: 0, w, h, moments: [] };
+    const step = Math.max(0.5, dur / 120), c = document.createElement('canvas'), g = c.getContext('2d', { willReadFrequently: true });
+    c.width = 54; c.height = 96;
+    const S = []; let prev = null;
+    for (let t = 0.05; t < dur - 0.05; t += step) {
+      await seek(v, t); g.drawImage(v, 0, 0, 54, 96);
+      const d = g.getImageData(0, 0, 54, 96).data, gr = new Float32Array(54 * 96);
+      let sum = 0; for (let i = 0; i < gr.length; i++) { gr[i] = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2]; sum += gr[i]; }
+      let l1 = 0, l2 = 0, n = 0;
+      for (let y = 1; y < 95; y++) for (let x = 1; x < 53; x++) { const i = y * 54 + x, l = 4 * gr[i] - gr[i - 1] - gr[i + 1] - gr[i - 54] - gr[i + 54]; l1 += l; l2 += l * l; n++; }
+      let mo = 0; if (prev) { for (let i = 0; i < gr.length; i++) mo += Math.abs(gr[i] - prev[i]); mo /= gr.length; }
+      S.push({ t, sharp: Math.log(1 + l2 / n - (l1 / n) ** 2), bright: sum / gr.length, motion: mo }); prev = gr;
+    }
+    if (!S.length) return { dur, w, h, moments: [] };
+    const k = Math.max(1, Math.round(Math.min(win, dur) / step)), mx = Math.max(...S.map((s) => s.sharp)) || 1;
+    const wins = [];
+    for (let i = 0; i + k <= S.length; i++) {
+      const xs = S.slice(i, i + k);
+      const sharp = xs.reduce((a, s) => a + s.sharp, 0) / k / mx;
+      const shake = xs.slice(1).reduce((a, s) => a + Math.min(1, s.motion / 40), 0) / Math.max(1, k - 1);
+      const cut = Math.max(0, ...xs.slice(1).map((s) => s.motion)) > 55 ? 0.35 : 0; // a hard cut or a whip pan inside
+      const light = Math.abs(xs.reduce((a, s) => a + s.bright, 0) / k - 125) / 255;
+      wins.push({ s: xs[0].t, score: sharp - 0.6 * shake - cut - 0.5 * light });
+    }
+    if (!wins.length) wins.push({ s: 0, score: 0.5 });
+    wins.sort((a, b) => b.score - a.score);
+    const len = Math.min(win, dur), picks = [];
+    for (const wv of wins) { if (picks.length >= max) break; if (picks.every((p) => Math.abs(p.s - wv.s) >= len)) picks.push(wv); }
+    const top = picks[0].score || 1;
+    const moments = [];
+    for (const p of picks) {
+      const s = Math.max(0, Math.min(p.s, dur - len)), e = s + len;
+      await seek(v, s + len / 2);
+      const tc = document.createElement('canvas'), r = 240 / Math.max(w, h); tc.width = Math.round(w * r); tc.height = Math.round(h * r);
+      tc.getContext('2d').drawImage(v, 0, 0, tc.width, tc.height);
+      const thumb = await new Promise((res) => tc.toBlob(res, 'image/jpeg', 0.7));
+      moments.push({ s: +s.toFixed(2), e: +e.toFixed(2), score: Math.max(1, Math.round(100 * p.score / top)), thumb });
+    }
+    moments.sort((a, b) => a.s - b.s);
+    return { dur, w, h, moments };
+  } finally { v.removeAttribute('src'); v.load?.(); URL.revokeObjectURL(url); }
+}
+
+// ---------- timeline ----------
+// reel: { sections:[{name, capAR, capEN, clips:[{id, kind, s, e}]}], photoLen, bpm, coverFirst }
+export function buildTimeline(reel) {
+  const beat = +reel.bpm > 0 ? 60 / +reel.bpm : 0;
+  const snap = (d) => (beat ? Math.max(2, Math.round(d / beat)) * beat : d);
+  const shots = []; let t = 0;
+  if (reel.coverFirst) { const d = snap(1.5); shots.push({ kind: 'cover', t0: t, t1: t + d, sec: -1 }); t += d; }
+  reel.sections.forEach((sec, si) => {
+    sec.clips.forEach((c, ci) => {
+      const want = c.kind === 'video' ? Math.max(0.6, (c.e ?? 3) - (c.s ?? 0)) : +reel.photoLen || 2.5;
+      const d = snap(want);
+      shots.push({ kind: c.kind, id: c.id, s: c.s || 0, t0: t, t1: t + d, sec: si, first: ci === 0, last: ci === sec.clips.length - 1 });
+      t += d;
+    });
+  });
+  return { shots, dur: t };
+}
+
+// ---------- drawing ----------
+function coverRect(sw, sh, W, H) { const k = Math.max(W / sw, H / sh); return [(W - sw * k) / 2, (H - sh * k) / 2, sw * k, sh * k, k]; }
+const tmp = document.createElement('canvas'); tmp.width = 27; tmp.height = 48; const tg = tmp.getContext('2d');
+// A soft blurred fill made by shrinking and enlarging (works on every phone, no canvas filters needed).
+function blurFill(g, src, sw, sh) {
+  const [x, y, w, h] = coverRect(sw, sh, 27, 48);
+  tg.clearRect(0, 0, 27, 48); tg.drawImage(src, x, y, w, h);
+  g.save(); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.drawImage(tmp, -40, -40, RW + 80, RH + 80);
+  g.fillStyle = 'rgba(0,10,30,0.35)'; g.fillRect(0, 0, RW, RH); g.restore();
+}
+// One picture or video frame. Portrait and sharp: fills the screen with a slow zoom on photos.
+// Landscape or low resolution: shown whole (never blown up past ~1.3×) on a blurred fill of itself.
+export function drawShot(g, src, sw, sh, k, kind) {
+  const portrait = sw / sh <= 0.8, low = Math.min(sw, sh) < 700;
+  const zoom = kind === 'image' ? 1 + 0.06 * k : 1 + 0.02 * k;
+  if (portrait && !low) {
+    const [x, y, w, h] = coverRect(sw, sh, RW, RH);
+    g.save(); g.translate(RW / 2, RH / 2); g.scale(zoom, zoom); g.drawImage(src, x - RW / 2, y - RH / 2, w, h); g.restore();
+    return;
+  }
+  blurFill(g, src, sw, sh);
+  let s = Math.min(RW / sw, RH / sh);
+  if (portrait) s = Math.min(Math.max(RW, RH * sw / sh) / sw, (RW * 0.88) / sw * Math.max(1, 1.3 * sw / RW)); // low-res portrait: a framed card
+  else s = Math.max(s, Math.min(1.3 * Math.max(1, sw >= RW ? RW / sw : 1) * (RW / sw), (RH * 0.62) / sh)); // landscape: full width, a little bigger when it can
+  const w = sw * s * zoom, h = sh * s * zoom;
+  g.save(); g.shadowColor = 'rgba(0,0,0,0.45)'; g.shadowBlur = 40; g.drawImage(src, (RW - w) / 2, (RH - h) / 2 - 40, w, h); g.restore();
+}
+function wrapLines(g, text, maxW) { const words = String(text || '').split(/\s+/).filter(Boolean), out = []; let l = ''; for (const w of words) { const t = l ? l + ' ' + w : w; if (g.measureText(t).width > maxW && l) { out.push(l); l = w; } else l = t; } if (l) out.push(l); return out; }
+// Section caption: Arabic above English, bottom-anchored above Instagram's caption area, clear of the side buttons.
+export function drawCaption(g, ar, en, a = 1, rise = 0) {
+  if (!ar && !en) return;
+  const L = REEL_SAFE.left, R = RW - REEL_SAFE.right, maxW = R - L, bottom = RH - REEL_SAFE.bottom - 24;
+  let px = 50, arL = [], enL = [];
+  for (;;) {
+    g.font = `700 ${px}px ${QF}`; g.direction = 'rtl'; arL = wrapLines(g, ar, maxW); g.direction = 'ltr'; enL = wrapLines(g, en, maxW);
+    if ((arL.length <= 2 && enL.length <= 2) || px <= 38) break; px -= 2;
+  }
+  arL = arL.slice(0, 2); enL = enL.slice(0, 2);
+  const lhA = px * 1.5, lhE = px * 1.28, gap = 14, h = arL.length * lhA + (arL.length && enL.length ? gap : 0) + enL.length * lhE;
+  const top = bottom - h + rise;
+  const gr = g.createLinearGradient(0, top - 360, 0, RH); gr.addColorStop(0, 'rgba(0,37,84,0)'); gr.addColorStop(0.45, `rgba(0,37,84,${0.55 * a})`); gr.addColorStop(1, `rgba(0,37,84,${0.85 * a})`);
+  g.save(); g.fillStyle = gr; g.fillRect(0, top - 360, RW, RH - top + 360);
+  g.globalAlpha = a; g.fillStyle = '#fff'; g.textBaseline = 'top'; g.font = `700 ${px}px ${QF}`;
+  g.shadowColor = 'rgba(0,0,0,0.35)'; g.shadowBlur = 12;
+  let y = top; g.textAlign = 'right'; g.direction = 'rtl'; for (const l of arL) { g.fillText(l, R, y + px * 0.12); y += lhA; }
+  if (arL.length && enL.length) y += gap;
+  g.textAlign = 'left'; g.direction = 'ltr'; for (const l of enL) { g.fillText(l, L, y + px * 0.06); y += lhE; }
+  g.restore();
+}
+
+// ---------- cover ----------
+// Top: up to three cut-outs (transparent PNGs) on one colour. Bottom: navy gradient with the title.
+// Everything important stays inside the 3:4 grid crop.
+export function trimAlpha(img) {
+  const w = img.width || img.naturalWidth, h = img.height || img.naturalHeight, c = document.createElement('canvas');
+  const k = Math.min(1, 400 / Math.max(w, h)); c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0, c.width, c.height);
+  const d = g.getImageData(0, 0, c.width, c.height).data; let x0 = c.width, y0 = c.height, x1 = 0, y1 = 0;
+  for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) if (d[(y * c.width + x) * 4 + 3] > 24) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  if (x1 <= x0) return { img, x: 0, y: 0, w, h, opaque: true };
+  const opaque = x0 === 0 && y0 === 0 && x1 === c.width - 1 && y1 === c.height - 1 && d[3] > 250;
+  return { img, x: x0 / k, y: y0 / k, w: (x1 - x0 + 1) / k, h: (y1 - y0 + 1) / k, opaque };
+}
+export function drawCover(g, { cutouts = [], bg = NAVY, titleAR = '', titleEN = '', element = null }) {
+  const split = 1040;
+  g.save(); g.fillStyle = bg; g.fillRect(0, 0, RW, RH);
+  const glow = g.createRadialGradient(RW / 2, 640, 40, RW / 2, 640, 760); glow.addColorStop(0, 'rgba(255,255,255,0.16)'); glow.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = glow; g.fillRect(0, 0, RW, split + 200);
+  if (element) { g.globalAlpha = 0.35; const ew = 520, eh = ew * 812.56 / 945.98; g.drawImage(element, RW - ew * 0.78, GRID.top - 20, ew, eh); g.globalAlpha = 1; }
+  // cut-outs: the middle one largest and in front; feet/bottoms sit on the split line
+  const xs = cutouts.slice(0, 3), n = xs.length;
+  const slots = n === 1 ? [[RW / 2, 760]] : n === 2 ? [[RW * 0.33, 700], [RW * 0.67, 700]] : [[RW * 0.22, 600], [RW * 0.78, 600], [RW / 2, 760]];
+  const order = n === 3 ? [xs[1], xs[2], xs[0]] : xs; // first cut-out goes in the middle, drawn last
+  order.forEach((c, i) => {
+    const [cx, maxH] = slots[i]; let s = Math.min(maxH / c.h, (n === 1 ? 900 : n === 2 ? 560 : 520) / c.w);
+    const w = c.w * s, h = c.h * s, y = split + 40 - h;
+    g.save(); g.shadowColor = 'rgba(0,0,0,0.35)'; g.shadowBlur = 50; g.shadowOffsetY = 20;
+    g.drawImage(c.img, c.x, c.y, c.w, c.h, cx - w / 2, Math.max(GRID.top + 10, y), w, h); g.restore();
+  });
+  // bottom half: navy gradient and the title
+  const gr = g.createLinearGradient(0, split - 160, 0, RH); gr.addColorStop(0, 'rgba(0,37,84,0)'); gr.addColorStop(0.28, 'rgba(0,37,84,0.94)'); gr.addColorStop(1, '#001633');
+  g.fillStyle = gr; g.fillRect(0, split - 160, RW, RH - split + 160);
+  g.fillStyle = '#BD9A5F'; g.fillRect(RW / 2 - 60, split + 90, 120, 4);
+  const maxW = RW - 160; let px = 64, arL = [], enL = [];
+  for (;;) { g.font = `700 ${px}px ${QF}`; g.direction = 'rtl'; arL = wrapLines(g, titleAR, maxW); g.font = `500 ${Math.round(px * 0.62)}px ${QF}`; g.direction = 'ltr'; enL = wrapLines(g, titleEN, maxW); if ((arL.length <= 3 && enL.length <= 2) || px <= 44) break; px -= 2; }
+  let y = split + 140; g.textAlign = 'center'; g.textBaseline = 'top'; g.fillStyle = '#fff';
+  g.font = `700 ${px}px ${QF}`; g.direction = 'rtl'; for (const l of arL) { g.fillText(l, RW / 2, y); y += px * 1.55; }
+  y += 18; g.font = `500 ${Math.round(px * 0.62)}px ${QF}`; g.direction = 'ltr'; g.fillStyle = 'rgba(255,255,255,0.85)'; for (const l of enL) { g.fillText(l, RW / 2, y); y += px * 0.62 * 1.4; }
+  g.restore();
+}
+
+// ---------- sources ----------
+// Loads photos and videos as they are needed and lets go of ones far behind.
+export class Sources {
+  constructor(getBlob) { this.getBlob = getBlob; this.map = new Map(); }
+  async get(id, kind) {
+    if (this.map.has(id)) return this.map.get(id);
+    const p = (async () => {
+      const blob = await this.getBlob(id); if (!blob) throw new Error('a photo or video is missing on this device');
+      if (kind === 'video') {
+        const url = URL.createObjectURL(blob), v = document.createElement('video'); v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
+        await new Promise((res, rej) => { v.onloadeddata = res; v.onerror = () => rej(new Error('a video could not be opened')); });
+        return { el: v, w: v.videoWidth, h: v.videoHeight, url, kind };
+      }
+      let bm; try { bm = await createImageBitmap(blob); } catch { const url = URL.createObjectURL(blob); bm = await new Promise((res) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = url; }); }
+      if (!bm) throw new Error('a photo could not be opened');
+      return { el: bm, w: bm.width || bm.naturalWidth, h: bm.height || bm.naturalHeight, kind };
+    })();
+    this.map.set(id, p); return p;
+  }
+  keepOnly(ids) {
+    for (const [id, p] of this.map) if (!ids.has(id)) { p.then((s) => { if (s.kind === 'video') { s.el.pause(); s.el.removeAttribute('src'); URL.revokeObjectURL(s.url); } else s.el.close?.(); }).catch(() => {}); this.map.delete(id); }
+  }
+  clear() { this.keepOnly(new Set()); }
+}
+
+// Draw the reel at time t. When `exact`, videos are sought to the exact frame (export); otherwise the
+// caller keeps them playing (preview).
+export async function drawReelFrame(g, reel, tl, t, src, { exact = true, cover = null } = {}) {
+  const i = Math.max(0, tl.shots.findIndex((s) => t >= s.t0 && t < s.t1));
+  const sh = tl.shots[i] || tl.shots[tl.shots.length - 1];
+  g.save(); g.fillStyle = NAVY; g.fillRect(0, 0, RW, RH);
+  if (sh.kind === 'cover') { if (cover) g.drawImage(cover, 0, 0, RW, RH); }
+  else {
+    const s = await src.get(sh.id, sh.kind), lt = t - sh.t0, k = (t - sh.t0) / (sh.t1 - sh.t0);
+    if (sh.kind === 'video') { if (exact) await seek(s.el, Math.min(sh.s + lt, (s.el.duration || 1e9) - 0.04)); }
+    drawShot(g, s.el, s.w, s.h, k, sh.kind);
+    // section caption over the section's shots, fading in on its first shot and out on its last
+    const sec = reel.sections[sh.sec];
+    if (sec && (sec.capAR || sec.capEN)) {
+      const secShots = tl.shots.filter((x) => x.sec === sh.sec), a0 = secShots[0].t0, a1 = secShots[secShots.length - 1].t1;
+      const a = Math.min(1, (t - a0) / 0.5, (a1 - t) / 0.4), rise = (1 - Math.min(1, (t - a0) / 0.5)) * 24;
+      drawCaption(g, sec.capAR, sec.capEN, Math.max(0, a), rise);
+    }
+  }
+  // a quick dip through navy between sections
+  if (reel.dip !== false) {
+    const nb = tl.shots.find((x) => x.sec >= 0 && x.first && x.t0 > 0 && Math.abs(t - x.t0) < 0.18);
+    if (nb) { g.fillStyle = NAVY; g.globalAlpha = 1 - Math.abs(t - nb.t0) / 0.18; g.fillRect(0, 0, RW, RH); }
+  }
+  g.restore();
+  return sh;
+}
+
+// ---------- music ----------
+export async function musicSlice(blob, start, len, level = 1) {
+  const off = new OfflineAudioContext(2, 1, AUDIO.sampleRate);
+  const dec = await off.decodeAudioData(await blob.arrayBuffer());
+  const sr = dec.sampleRate, a = Math.floor(start * sr), n = Math.max(0, Math.min(dec.length - a, Math.floor(len * sr)));
+  const fin = Math.floor(0.25 * sr), fout = Math.floor(Math.min(1.5, len / 3) * sr);
+  const chans = [0, 1].map((c) => { const s = dec.getChannelData(Math.min(c, dec.numberOfChannels - 1)), o = new Float32Array(n); for (let i = 0; i < n; i++) o[i] = s[a + i] * level * Math.min(1, i / fin, (n - 1 - i) / fout); return o; });
+  return { sr, n, chans, songDur: dec.duration };
+}
+
+// ---------- export ----------
+export async function encodeReel({ reel, tl, src, cover, music = null, fps = 30, onProgress = () => {} }) {
+  const canvas = document.createElement('canvas'); canvas.width = RW; canvas.height = RH;
+  const g = canvas.getContext('2d');
+  const vcfg = await pickVideoConfig(RW, RH, fps);
+  const target = new ArrayBufferTarget();
+  const muxer = new Muxer({ target, fastStart: 'in-memory', firstTimestampBehavior: 'offset', video: { codec: 'avc', width: RW, height: RH, frameRate: fps },
+    ...(music ? { audio: { codec: 'aac', numberOfChannels: 2, sampleRate: music.sr } } : {}) });
+  let failure = null;
+  const venc = new VideoEncoder({ output: (c, m) => muxer.addVideoChunk(c, m), error: (e) => (failure ||= e) });
+  venc.configure(vcfg);
+  if (music) {
+    const aenc = new AudioEncoder({ output: (c, m) => muxer.addAudioChunk(c, m), error: (e) => (failure ||= e) });
+    aenc.configure({ ...AUDIO, sampleRate: music.sr });
+    for (let i = 0; i < music.n; i += 1024) {
+      const k = Math.min(1024, music.n - i), data = new Float32Array(k * 2);
+      data.set(music.chans[0].subarray(i, i + k), 0); data.set(music.chans[1].subarray(i, i + k), k);
+      const ad = new AudioData({ format: 'f32-planar', sampleRate: music.sr, numberOfFrames: k, numberOfChannels: 2, timestamp: Math.round(i / music.sr * 1e6), data });
+      aenc.encode(ad); ad.close();
+    }
+    await aenc.flush(); aenc.close();
+  }
+  const frames = Math.max(1, Math.round(tl.dur * fps)), us = 1e6 / fps;
+  for (let i = 0; i < frames; i++) {
+    await visible();
+    if (failure || venc.state === 'closed') throw new Error('the phone stopped the encoder (' + (failure?.message || 'closed') + ')');
+    const t = i / fps;
+    const sh = await drawReelFrame(g, reel, tl, t, src, { exact: true, cover });
+    // free sources that are done, keep the current and the next two
+    if (i % fps === 0) { const j = tl.shots.indexOf(sh), keep = new Set(tl.shots.slice(j, j + 3).map((s) => s.id).filter(Boolean)); src.keepOnly(keep); }
+    const f = new VideoFrame(canvas, { timestamp: Math.round(i * us), duration: Math.round(us) });
+    venc.encode(f, { keyFrame: i % (fps * 2) === 0 }); f.close();
+    while (venc.encodeQueueSize > 4) await new Promise((r) => setTimeout(r, 4));
+    onProgress((i + 1) / frames);
+  }
+  await venc.flush(); venc.close();
+  if (failure) throw failure;
+  muxer.finalize();
+  return new Blob([target.buffer], { type: 'video/mp4' });
+}
