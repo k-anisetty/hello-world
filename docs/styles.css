@@ -191,3 +191,17 @@ canvas.certprev { width: 100%; height: auto; border-radius: 8px; background: #ff
 
 .job-pill { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(14px + env(safe-area-inset-bottom)); z-index: 60; border: 0; border-radius: 999px; padding: 10px 16px; font: 600 14px/1.2 inherit; font-family: inherit; background: #1c1c1e; color: #fff; box-shadow: 0 6px 20px rgba(0,0,0,.25); max-width: 92vw; }
 .job-pill.ok { background: #1f9d55; } .job-pill.bad { background: #c0392b; } .job-pill[hidden] { display: none; }
+/* reel maker */
+.rclips { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; -webkit-overflow-scrolling: touch; }
+.rclip { position: relative; flex: 0 0 72px; height: 128px; border-radius: 6px; overflow: hidden; background: var(--fill); }
+.rclip img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.rclip .mv { position: absolute; top: 3px; left: 4px; color: #fff; text-shadow: 0 0 3px #000; font-size: 11px; }
+.rclip .rbtn { position: absolute; left: 0; right: 0; bottom: 0; display: flex; background: rgba(0,0,0,.45); }
+.rclip .rbtn button { flex: 1; background: none; border: 0; color: #fff; font-size: 15px; padding: 4px 0; }
+.mq { position: absolute; bottom: 3px; right: 3px; font-size: 11px; font-weight: 600; color: #fff; background: rgba(0,0,0,.55); border-radius: 5px; padding: 0 5px; }
+.mq.bad { background: var(--red); }
+.hint .mq, h3 .mq { position: static; }
+.rclip .mq { bottom: 30px; }
+.mthumb .mplay { position: absolute; top: 3px; left: 4px; color: #fff; background: rgba(0,0,0,.5); border-radius: 50%; width: 24px; height: 24px; line-height: 24px; font-size: 12px; text-align: center; }
+.mthumb .mq { bottom: auto; top: 22px; }
+.mthumb .mplay { top: 50%; left: 50%; transform: translate(-50%, -50%); width: 30px; height: 30px; line-height: 30px; }

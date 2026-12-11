@@ -1,6 +1,7 @@
 // TBZ PR Portal — phase 1: structure (events, plans, stories, looks, navigation).
 import { renderFrame, LOOKS, FORMATS, TEMPLATES, FONT, MIN_ANIM_DUR } from './render.js';
 import { hqSupported, hqAudioSupported, encodeClip } from './hq.js';
+import { RW, RH, GRID, findMoments, buildTimeline, drawReelFrame, drawCover, trimAlpha, Sources, musicSlice, encodeReel } from './reel.js';
 import { drawCertificate, CERT_TYPES, pageSize, makePDF, canvasToJpeg } from './cert.js';
 
 // ================= storage =================
@@ -447,6 +448,7 @@ const ROUTES = [
   [/^#\/sorter(?:\?.*)?$/, sorterView],
   [/^#\/triage(?:\/(\w+))?$/, triageView],
   [/^#\/sort\/(\w+)$/, sortView],
+  [/^#\/reel\/(\w+)$/, reelView],
   [/^#\/log(?:\?.*)?$/, logView],
   [/^#\/calendar(?:\?.*)?$/, calendarView],
   [/^#\/planner(?:\?.*)?$/, plannerView],
@@ -4999,6 +5001,7 @@ function reviewView(id) {
 }
 
 const VERSIONS = [
+  { v: '3.2', date: '2026-12-11', notes: ['Reel maker: in a photo batch tap “🎬 Make a Reel”. Sections (Preparing, Bus, Operetta, Ardha, Choir, Teachers; rename, add or reorder), Arabic and English captions per section', '“✨ Find best moments” looks through every video for the sharpest, steadiest few seconds and offers the top 3 of each; ★ marks the best. Photos come by look-alike group in the order they were taken, with a badge when below full HD', 'Draft preview plays on the phone; “Make the reel in high quality” builds 1080×1920 frame by frame with your song (from an audio file or the sound of a video)', 'Cover: cut-outs of students (in Photos, touch and hold → Copy, then Paste cut-out) on one colour, with the title on a navy gradient; save it as a PNG for the Reel cover'] },
   { v: '3.1', date: '2026-12-10', notes: ['High-quality video: Make now builds the video frame by frame (sharp 1080×1920, steady 30 fps, about 20 Mbps, no dropped frames) in the background. Keep using the app; a bar at the bottom shows progress and turns into “Video ready”', 'If you leave the app or lock the phone, iPhone pauses it; it carries on when you come back. Allow notifications to get “Video ready” (Home Screen app only)', 'The quick, real-time export stays under More options and now records at twice the bitrate'] },
   { v: '3.0', date: '2026-12-10', notes: ['Best quality: “Text only (PNG)” is now next to Make on every story. Post the video from Photos untouched, then put the text on top', 'Copy overlay copies just the text, so it pastes into an Instagram story as a sticker you drag into place. Save gives the full-screen version that lines up by itself in Edits', 'Event page: “Text overlays for all stories” saves every story’s overlay to Photos in one go, numbered in order'] },
   { v: '2.9', date: '2026-12-10', notes: ['Clip panel under the preview: tap 5 s, 10 s, 15 s, 30 s or All for the length, slide Start to pick the part you want, or play, pause and tap “Start from here”', 'Sound: Original, Quieter or No sound (the preview plays what the file will have)', 'Framing: Up / down and Zoom sliders, or drag the preview; Centre resets. A vertical clip can also move up or down; the gap is filled with a soft blurred copy', 'Animate text: switch it off for any story (or for the whole event on the event page) and the text stays still'] },
@@ -6599,6 +6602,7 @@ function sortView(id) {
     $('#body', v).innerHTML = !B.items.length ? '<div class="hint">Add the photos and videos you received. They are grouped by how they look, so similar shots sit together.</div>' : `
       <div class="card"><div>${counts()}</div>
         <div class="row" style="margin:8px 0 0"><button class="btn primary" id="auto">✨ Auto-pick</button><button class="btn" id="make">Make…</button></div>
+        <a class="btn" href="#/reel/${B.id}" style="display:flex;width:100%;margin-top:6px;justify-content:center">🎬 Make a Reel${B.reel ? ` · ${B.reel.sections.reduce((a, x) => a + x.clips.length, 0)} shots` : ''}</a>
         <div class="hint" style="margin:6px 0 0">${B.items.length} items · ${Object.keys(groups).length} groups${dups ? ` · ${dups} duplicate${dups > 1 ? 's' : ''} ${hideDup ? 'hidden' : 'shown'}` : ''} · ★ = sharpest of its group</div></div>
       <div class="chips" id="flt">${[['', 'All'], ['none', 'Not picked'], ...Object.entries(PICKS).map(([k, p]) => [k, p[1]])].map(([k, n]) => `<button data-f="${k}" class="${only === k ? 'on' : ''}">${n}</button>`).join('')}${dups ? `<button data-dup class="${hideDup ? '' : 'on'}">Duplicates</button>` : ''}</div>
       <div class="seg" id="tight" style="margin-top:8px">${Object.keys(GROUP_T).map((k) => `<button data-v="${k}" class="${(B.tight || 'normal') === k ? 'on' : ''}">${k === 'tight' ? 'Small groups' : k === 'normal' ? 'Normal' : 'Big groups'}</button>`).join('')}</div>
@@ -6629,7 +6633,7 @@ function sortView(id) {
     let n = 0, failed = 0;
     for (const f of files) {
       n++; $('#progT', v).textContent = `Reading ${n} of ${files.length} on this device…`; bar.style.width = Math.round(n / files.length * 100) + '%';
-      const it = { id: uid('m'), kind: isVideoFile(f) ? 'video' : 'image', name: f.name, size: f.size, pick: '', at: Date.now() };
+      const it = { id: uid('m'), kind: isVideoFile(f) ? 'video' : 'image', name: f.name, size: f.size, pick: '', at: Date.now(), taken: f.lastModified || 0 };
       try {
         const ft = await mediaFeatures(f); Object.assign(it, { w: ft.w, h: ft.h, dur: ft.dur || 0, hash: ft.hash || '', hist: ft.hist || null, sharp: ft.sharp || 0, bright: ft.bright || 128, g16: ft.g16 || null });
         await mediaPut('or_' + it.id, f); if (ft.thumb) await mediaPut('th_' + it.id, ft.thumb);
@@ -6646,6 +6650,256 @@ function sortView(id) {
   dz.addEventListener('dragleave', () => dz.classList.remove('over'));
   dz.addEventListener('drop', (e) => { e.preventDefault(); dz.classList.remove('over'); addFiles(e.dataTransfer.files); });
   render(); drv();
+}
+
+// ---------- Reel maker ----------
+// Sections of shots (photos, and the best moments of videos) → a draft you can play → a 1080×1920 reel
+// made frame by frame in high quality, plus a cover with cut-outs. All on this phone.
+const REEL_SECS = ['Preparing', 'Bus', 'Operetta', 'Ardha', 'Choir', 'Teachers'];
+const COVER_BG = [['#002554', 'Navy'], ['#6F1D46', 'Maroon'], ['#8A6A35', 'Gold'], ['#0E5E6F', 'Teal']];
+const newReel = () => ({ sections: REEL_SECS.map((name) => ({ id: uid('rs'), name, capAR: '', capEN: '', clips: [] })), photoLen: 2.5, vidLen: 3, bpm: '', coverFirst: true, dip: true, music: null, cover: { bg: '#002554', titleAR: '', titleEN: '', cutouts: [] } });
+const shortSide = (i) => Math.min(i.w || 0, i.h || 0);
+const qBadge = (i) => { const s = shortSide(i); return !s ? '' : s < 720 ? '<span class="mq bad">low</span>' : s < 1080 ? '<span class="mq">720p</span>' : ''; };
+const momentURLs = new Map();
+async function momentURL(id, k) { const key = 'mt_' + id + '_' + k; if (momentURLs.has(key)) return momentURLs.get(key); const b = await mediaGet(key); const u = b ? URL.createObjectURL(b) : ''; momentURLs.set(key, u); return u; }
+async function analyseVideo(B, it) {
+  const blob = await mediaGet('or_' + it.id); if (!blob) return;
+  const r = await findMoments(blob, { win: +B.reel.vidLen || 3, max: 3 });
+  it.moments = []; it.mwin = +B.reel.vidLen || 3;
+  for (let k = 0; k < r.moments.length; k++) { const m = r.moments[k]; if (m.thumb) await mediaPut('mt_' + it.id + '_' + k, m.thumb); momentURLs.delete('mt_' + it.id + '_' + k); it.moments.push({ s: m.s, e: m.e, score: m.score }); }
+  if (!it.dur && r.dur) it.dur = r.dur;
+  save();
+}
+let whiteEl = null;
+async function whiteElement() {
+  if (whiteEl) return whiteEl;
+  await ensureElements(); if (!elementSvg) return null;
+  const svg = elementSvg.replace('<svg ', '<svg width="946" height="813" ').replace(/#bc9a60/gi, '#ffffff');
+  return (whiteEl = await loadImg('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)));
+}
+async function reelCover(B) {
+  const C = B.reel.cover, cuts = [];
+  for (const k of C.cutouts) { const b = await mediaGet('rc_' + k); if (!b) continue; try { cuts.push(trimAlpha(await createImageBitmap(b))); } catch { const im = await loadImg(URL.createObjectURL(b)); if (im) cuts.push(trimAlpha(im)); } }
+  const c = document.createElement('canvas'); c.width = RW; c.height = RH;
+  drawCover(c.getContext('2d'), { cutouts: cuts, bg: C.bg, titleAR: C.titleAR, titleEN: C.titleEN, element: await whiteElement() });
+  return { canvas: c, cuts };
+}
+
+function reelView(id) {
+  const B = db.batches.find((x) => x.id === id); if (!B) return location.replace('#/sorter');
+  const R = (B.reel ||= newReel());
+  let tl = buildTimeline(R), cover = null, playing = false, curSh = null, curV = null, audio = null, startAt = 0;
+  const src = new Sources((x) => mediaGet('or_' + x));
+  const v = show('Reel', '#/sort/' + B.id, `
+    <div class="card"><div class="label">🎬 Reel · 1080×1920</div><div class="hint" style="margin:4px 0 0">Add shots to each section, play the draft, then make it in high quality. Made on this phone; nothing is uploaded.</div></div>
+    <div style="text-align:center"><canvas id="pv" width="540" height="960" style="width:min(270px,70vw);aspect-ratio:9/16;border-radius:12px;background:#002554"></canvas></div>
+    <input type="range" id="scrub" min="0" max="1000" value="0" style="width:100%">
+    <div class="row" style="margin:4px 0 0"><button class="btn primary" id="play">▶︎ Play draft</button><button class="btn" id="analyse">✨ Find best moments</button></div>
+    <div class="hint center" id="tinfo"></div>
+    <div id="secs"></div>
+    <button class="btn" id="addSec" style="width:100%">+ Section</button>
+    <h3>Timing</h3>
+    <div class="label">Each photo</div><div class="seg" id="plen">${[1.5, 2, 2.5, 3].map((x) => `<button data-v="${x}">${x} s</button>`).join('')}</div>
+    <div class="label" style="margin-top:8px">Each video moment</div><div class="seg" id="vlen">${[2, 3, 4, 5].map((x) => `<button data-v="${x}">${x} s</button>`).join('')}</div>
+    <div class="field" id="tset" style="margin-top:8px"><input type="number" inputmode="decimal" data-k="bpm" placeholder="Song tempo (BPM), optional: cuts land on the beat">
+      <label class="check"><input type="checkbox" data-k="coverFirst"> Start with the cover (1.5 s)</label>
+      <label class="check"><input type="checkbox" data-k="dip"> Quick dip to navy between sections</label></div>
+    <h3>Cover</h3>
+    <div class="seg" id="cbg">${COVER_BG.map(([c, n]) => `<button data-v="${c}">${n}</button>`).join('')}</div>
+    <div class="field" id="cset" style="margin-top:8px"><textarea data-k="titleAR" dir="rtl" rows="2" placeholder="العنوان بالعربية، مثل: مشاركة مدرسة طارق بن زياد في قطر الثريا ضمن مدارس مؤسسة قطر"></textarea>
+      <textarea data-k="titleEN" rows="2" style="margin-top:6px" placeholder="English title"></textarea></div>
+    <div class="label">Cut-outs (up to 3, the first goes in the middle)</div>
+    <div class="rclips" id="cuts"></div>
+    <div class="row" style="margin:6px 0 0"><button class="btn" id="pasteCut">📋 Paste cut-out</button><label class="btn" style="margin:0">+ PNG<input type="file" id="cutFile" accept="image/png,image/*" hidden></label></div>
+    <div class="hint">iPhone: in Photos, touch and hold the student until the outline glows → <b>Copy</b> → come back and tap Paste cut-out. Only students with media consent.</div>
+    <div style="text-align:center"><canvas id="cpv" width="270" height="480" style="width:135px;border-radius:8px;background:#002554"></canvas><div class="hint">The grid on your profile shows the middle part.</div></div>
+    <button class="btn" id="saveCover" style="width:100%">Save the cover (PNG)</button>
+    <h3>Music</h3>
+    <div id="mus"></div>
+    <label class="btn" style="width:100%;margin-top:6px">🎵 Choose a song or a video to take the sound from<input type="file" id="musFile" accept="audio/*,video/*" hidden></label>
+    <div class="hint">Use music the school has the right to use. If Instagram has the song, you can instead add it in Edits when posting.</div>
+    <button class="btn primary big" id="hq" style="margin-top:16px">Make the reel in high quality</button>
+    <div class="hint center">1080×1920 · 30 fps · keep the app open while it works.</div>`);
+  const pv = $('#pv', v), pg = pv.getContext('2d');
+  const info = () => { tl = buildTimeline(R); const n = tl.shots.filter((s) => s.kind !== 'cover').length; $('#tinfo', v).textContent = n ? `${n} shots · ${tl.dur.toFixed(1)} s${tl.dur > 90 ? ' · long: 30–60 s works best' : ''}` : 'Add shots to the sections below.'; };
+  const draw = async (t, exact = true) => { if (!tl.shots.length) { pg.fillStyle = '#002554'; pg.fillRect(0, 0, 540, 960); return; } pg.setTransform(0.5, 0, 0, 0.5, 0, 0); try { await drawReelFrame(pg, R, tl, Math.min(t, tl.dur - 0.01), src, { exact, cover: cover?.canvas }); } catch (e) { toast(e.message); } };
+  const refreshCover = async () => { cover = await reelCover(B); const c = $('#cpv', v).getContext('2d'); c.drawImage(cover.canvas, 0, 0, 270, 480); c.strokeStyle = 'rgba(255,255,255,.5)'; c.setLineDash([4, 4]); c.strokeRect(0.5, GRID.top / 4, 269, (GRID.bottom - GRID.top) / 4); };
+  const stop = () => { playing = false; curV?.pause(); curV = null; curSh = null; audio?.pause(); $('#play', v).textContent = '▶︎ Play draft'; };
+  const loop = async () => {
+    if (!playing) return;
+    const t = (performance.now() - startAt) / 1000;
+    if (t >= tl.dur) { stop(); return; }
+    const sh = tl.shots.find((s) => t >= s.t0 && t < s.t1);
+    if (sh !== curSh) {
+      curV?.pause(); curV = null; curSh = sh;
+      if (sh?.kind === 'video') { try { const s = await src.get(sh.id, 'video'); s.el.currentTime = sh.s + (t - sh.t0); s.el.play().catch(() => {}); curV = s.el; } catch {} }
+      const j = tl.shots.indexOf(sh); src.keepOnly(new Set(tl.shots.slice(Math.max(0, j - 1), j + 3).map((s) => s.id).filter(Boolean)));
+    }
+    await draw(t, false); $('#scrub', v).value = Math.round(t / tl.dur * 1000);
+    requestAnimationFrame(loop);
+  };
+  $('#play', v).onclick = async () => {
+    if (playing) return stop();
+    if (!tl.shots.length) return toast('Add shots first');
+    const t0 = (+$('#scrub', v).value / 1000) * tl.dur, from = t0 >= tl.dur - 0.2 ? 0 : t0;
+    if (R.music) { const b = await mediaGet('rm_' + B.id); if (b) { audio ||= new Audio(URL.createObjectURL(b)); audio.currentTime = (+R.music.start || 0) + from; audio.volume = Math.min(1, +R.music.level || 1); audio.play().catch(() => {}); } }
+    playing = true; startAt = performance.now() - from * 1000; $('#play', v).textContent = '❚❚ Pause'; loop();
+  };
+  $('#scrub', v).oninput = (e) => { stop(); draw(+e.target.value / 1000 * tl.dur); };
+
+  // sections
+  const renderSecs = () => {
+    info();
+    $('#secs', v).innerHTML = R.sections.map((s, si) => `<div class="card" data-s="${si}">
+      <div class="pair"><input type="text" data-f="name" value="${esc(s.name)}" placeholder="Section name"><div class="row" style="margin:0;flex:0 0 auto"><button class="btn ghost" data-smv="-1">↑</button><button class="btn ghost" data-smv="1">↓</button><button class="btn ghost" data-srm>✕</button></div></div>
+      <textarea data-f="capAR" dir="rtl" rows="1" style="margin-top:6px" placeholder="النص بالعربية (اختياري)">${esc(s.capAR)}</textarea>
+      <textarea data-f="capEN" rows="1" style="margin-top:6px" placeholder="Caption in English (optional)">${esc(s.capEN)}</textarea>
+      <div class="rclips" style="margin-top:8px">${s.clips.map((c, ci) => { const it = B.items.find((x) => x.id === c.id); return `<div class="rclip"><img data-cth="${c.id}" data-mk="${c.mk ?? ''}" alt="">${c.kind === 'video' ? `<span class="mv">▶︎ ${c.s.toFixed(1)}s</span>` : ''}${it ? qBadge(it) : '<span class="mq bad">missing</span>'}<div class="rbtn"><button data-mv="${ci}:-1">‹</button><button data-rm="${ci}">✕</button><button data-mv="${ci}:1">›</button></div></div>`; }).join('')}</div>
+      <button class="btn" data-add style="width:100%;margin-top:6px">+ Add shots${s.clips.length ? ` · ${s.clips.length} in` : ''}</button></div>`).join('');
+    for (const img of $$('[data-cth]', v)) { const k = img.dataset.mk; (k !== '' ? momentURL(img.dataset.cth, k) : Promise.resolve('')).then((u) => u || thumbURL(img.dataset.cth)).then((u) => { if (u) img.src = u; }); }
+    $$('[data-s]', v).forEach((card) => {
+      const s = R.sections[+card.dataset.s];
+      $$('[data-f]', card).forEach((el) => el.addEventListener('input', () => { s[el.dataset.f] = el.value; save(); }));
+      $$('[data-f]', card).forEach((el) => el.addEventListener('change', () => { if (!playing) draw(+$('#scrub', v).value / 1000 * tl.dur); }));
+      $('[data-add]', card).onclick = () => pickShots(s);
+      $('[data-srm]', card).onclick = () => { if (s.clips.length && !confirm(`Remove the section “${s.name}” and its ${s.clips.length} shots?`)) return; R.sections.splice(R.sections.indexOf(s), 1); save(); renderSecs(); };
+      $$('[data-smv]', card).forEach((b) => (b.onclick = () => { const i = R.sections.indexOf(s), j = i + +b.dataset.smv; if (j < 0 || j >= R.sections.length) return; R.sections.splice(i, 1); R.sections.splice(j, 0, s); save(); renderSecs(); }));
+      $$('[data-rm]', card).forEach((b) => (b.onclick = () => { s.clips.splice(+b.dataset.rm, 1); save(); renderSecs(); }));
+      $$('[data-mv]', card).forEach((b) => (b.onclick = () => { const [i, d] = b.dataset.mv.split(':').map(Number), j = i + d; if (j < 0 || j >= s.clips.length) return; const [c] = s.clips.splice(i, 1); s.clips.splice(j, 0, c); save(); renderSecs(); }));
+    });
+  };
+  $('#addSec', v).onclick = () => { const name = prompt('Section name'); if (!name) return; R.sections.push({ id: uid('rs'), name, capAR: '', capEN: '', clips: [] }); save(); renderSecs(); };
+
+  // the shot picker: photos by look-alike group in time order (★ = sharpest), videos as their best moments
+  const pickShots = (sec) => {
+    stop();
+    const chosen = new Set(); let hideLow = false;
+    const used = new Set(R.sections.flatMap((s) => s.clips.map((c) => c.id + '@' + (c.mk ?? ''))));
+    const o = document.createElement('div'); o.className = 'sheet'; document.body.append(o);
+    const close = () => { o.remove(); renderSecs(); };
+    const paint = () => {
+      const items = B.items.filter((i) => !i.dup && i.pick !== 'skip' && (!hideLow || shortSide(i) >= 720));
+      const groups = {}; for (const i of items) (groups[i.group] ||= []).push(i);
+      const when = (i) => i.taken || i.at || 0;
+      const gs = Object.values(groups).map((g) => g.sort((a, b) => when(a) - when(b))).sort((a, b) => when(a[0]) - when(b[0]));
+      o.innerHTML = `<div class="sheet-card"><h3 style="margin-top:0">Add to “${esc(sec.name)}”</h3>
+        <div class="hint" style="margin:0 0 6px">Tap photos, and the video moments you like. ★ sharpest in its group · <span class="mq">720p</span> below full HD · <span class="mq bad">low</span> soft on a big screen (shown smaller over a blurred fill).</div>
+        <label class="check"><input type="checkbox" id="hl" ${hideLow ? 'checked' : ''}> Hide low quality</label>
+        ${gs.map((g, n) => { const vids = g.filter((i) => i.kind === 'video'); return `<h3>Group ${n + 1}${vids.some((i) => !i.moments) ? ` <button class="btn ghost" data-an="${n}" style="font-size:13px;padding:2px 8px">✨ Find moments in ${vids.filter((i) => !i.moments).length} video${vids.filter((i) => !i.moments).length > 1 ? 's' : ''}</button>` : ''}</h3>
+          <div class="mgrid">${g.map((i) => i.kind === 'image' ? `<button class="mthumb ${chosen.has(i.id + '@') ? 'sel' : ''}" data-c="${i.id}@"><img data-th="${i.id}" alt="">${i.best ? '<span class="mb">★</span>' : ''}${qBadge(i)}${used.has(i.id + '@') ? '<span class="mp">in</span>' : ''}</button>`
+            : i.moments?.length ? i.moments.map((m, k) => `<button class="mthumb ${chosen.has(i.id + '@' + k) ? 'sel' : ''}" data-c="${i.id}@${k}"><img data-mt="${i.id}" data-k="${k}" alt=""><span class="mv">▶︎ ${m.s.toFixed(1)}–${m.e.toFixed(1)}s</span>${k === bestK(i) ? '<span class="mb">★</span>' : ''}${qBadge(i)}${used.has(i.id + '@' + k) ? '<span class="mp">in</span>' : ''}<span class="mplay" data-play="${i.id}:${k}">▶︎</span></button>`).join('')
+            : `<button class="mthumb" data-c="${i.id}@v"><img data-th="${i.id}" alt=""><span class="mv">▶︎ ${i.dur ? Math.round(i.dur) + 's' : ''}</span>${qBadge(i)}</button>`).join('')}</div>`; }).join('')}
+        <div class="sticky-actions"><button class="btn primary big" id="addN">Add ${chosen.size || ''} to ${esc(sec.name)}</button><button class="btn ghost" id="cl" style="width:100%;margin-top:6px">Close</button></div></div>`;
+      for (const img of $$('[data-th]', o)) thumbURL(img.dataset.th).then((u) => { if (u) img.src = u; });
+      for (const img of $$('[data-mt]', o)) momentURL(img.dataset.mt, img.dataset.k).then((u) => { if (u) img.src = u; });
+      $('#hl', o).onchange = (e) => { hideLow = e.target.checked; paint(); };
+      $('#cl', o).onclick = close;
+      $$('[data-c]', o).forEach((b) => (b.onclick = async (e) => {
+        const key = b.dataset.c;
+        if (e.target.dataset.play) { const [vid, k] = e.target.dataset.play.split(':'); return playMoment(B.items.find((x) => x.id === vid), +k); }
+        if (key.endsWith('@v')) { const it = B.items.find((x) => x.id === key.slice(0, -2)); b.disabled = true; $('.mv', b).textContent = '✨ …'; await analyseVideo(B, it); return paint(); }
+        chosen.has(key) ? chosen.delete(key) : chosen.add(key); b.classList.toggle('sel'); $('#addN', o).textContent = `Add ${chosen.size || ''} to ${sec.name}`;
+      }));
+      $$('[data-an]', o).forEach((b) => (b.onclick = async () => { const g = gs[+b.dataset.an].filter((i) => i.kind === 'video' && !i.moments); for (let n = 0; n < g.length; n++) { b.textContent = `✨ ${n + 1} of ${g.length}…`; try { await analyseVideo(B, g[n]); } catch (e) { toast(e.message); } } paint(); }));
+      $('#addN', o).onclick = () => {
+        for (const key of chosen) { const [cid, k] = key.split('@'), it = B.items.find((x) => x.id === cid); if (!it) continue;
+          if (it.kind === 'video') { const m = it.moments?.[+k]; if (m) sec.clips.push({ id: cid, kind: 'video', s: m.s, e: m.e, mk: +k }); }
+          else sec.clips.push({ id: cid, kind: 'image' }); }
+        save(); close();
+      };
+    };
+    paint();
+  };
+  const bestK = (i) => i.moments.reduce((b, m, k) => (m.score > i.moments[b].score ? k : b), 0);
+  const playMoment = async (it, k) => {
+    const m = it.moments[k], bl = await mediaGet('or_' + it.id); if (!bl) return;
+    const u = URL.createObjectURL(bl), o = document.createElement('div'); o.className = 'sheet'; o.style.zIndex = 30;
+    o.innerHTML = `<div class="sheet-card" style="text-align:center"><video src="${u}" playsinline muted autoplay style="max-width:100%;max-height:65vh;border-radius:10px"></video><div class="hint">${m.s.toFixed(1)}–${m.e.toFixed(1)} s of ${Math.round(it.dur || 0)} s · ${it.w}×${it.h}</div><button class="btn big">Close</button></div>`;
+    document.body.append(o); const vid = $('video', o);
+    vid.onloadedmetadata = () => { vid.currentTime = m.s; vid.play().catch(() => {}); };
+    vid.ontimeupdate = () => { if (vid.currentTime >= m.e) vid.currentTime = m.s; };
+    $('button', o).onclick = () => { o.remove(); URL.revokeObjectURL(u); };
+  };
+  $('#analyse', v).onclick = async () => {
+    const xs = B.items.filter((i) => i.kind === 'video' && !i.dup && !i.moments); if (!xs.length) return toast('All videos have their moments. Open + Add shots to choose.');
+    const b = $('#analyse', v); b.disabled = true;
+    for (let n = 0; n < xs.length; n++) { b.textContent = `✨ ${n + 1} of ${xs.length}…`; try { await analyseVideo(B, xs[n]); } catch (e) { toast(e.message); } }
+    b.disabled = false; b.textContent = '✨ Find best moments'; toast(`Done: the best moments of ${xs.length} videos are in + Add shots`, 4000);
+  };
+
+  // timing
+  const segs = () => { $$('#plen button', v).forEach((b) => b.classList.toggle('on', +b.dataset.v === +R.photoLen)); $$('#vlen button', v).forEach((b) => b.classList.toggle('on', +b.dataset.v === +R.vidLen)); $$('#cbg button', v).forEach((b) => b.classList.toggle('on', b.dataset.v === R.cover.bg)); };
+  $$('#plen button', v).forEach((b) => (b.onclick = () => { R.photoLen = +b.dataset.v; save(); segs(); info(); }));
+  $$('#vlen button', v).forEach((b) => (b.onclick = () => { R.vidLen = +b.dataset.v; save(); segs(); toast('New moments use this length. Tap ✨ on a video again to re-find.', 3500); for (const i of B.items) if (i.moments && i.mwin !== R.vidLen) delete i.moments; save(); }));
+  bind($('#tset', v), R, () => info());
+  // cover
+  $$('#cbg button', v).forEach((b) => (b.onclick = () => { R.cover.bg = b.dataset.v; save(); segs(); refreshCover(); }));
+  let ct; bind($('#cset', v), R.cover, () => { clearTimeout(ct); ct = setTimeout(refreshCover, 400); });
+  const renderCuts = () => {
+    $('#cuts', v).innerHTML = R.cover.cutouts.map((k, i) => `<div class="rclip" style="background:#888"><img data-ck="${k}" alt="" style="object-fit:contain"><div class="rbtn"><button data-cm="${i}">‹</button><button data-cr="${i}">✕</button></div></div>`).join('') || '<div class="hint">No cut-outs yet.</div>';
+    for (const img of $$('[data-ck]', v)) mediaGet('rc_' + img.dataset.ck).then((b) => { if (b) img.src = URL.createObjectURL(b); });
+    $$('[data-cr]', v).forEach((b) => (b.onclick = async () => { const [k] = R.cover.cutouts.splice(+b.dataset.cr, 1); await mediaDel(['rc_' + k]); save(); renderCuts(); refreshCover(); }));
+    $$('[data-cm]', v).forEach((b) => (b.onclick = () => { const i = +b.dataset.cm; if (!i) return; const [k] = R.cover.cutouts.splice(i, 1); R.cover.cutouts.splice(i - 1, 0, k); save(); renderCuts(); refreshCover(); }));
+  };
+  const addCut = async (blob) => {
+    if (R.cover.cutouts.length >= 3) return toast('Up to 3 cut-outs. Remove one first.');
+    const k = uid('c'); await mediaPut('rc_' + k, blob); R.cover.cutouts.push(k); save(); renderCuts(); await refreshCover();
+    if (cover.cuts[cover.cuts.length - 1]?.empty) toast('That picture looks empty. Copy the student again in Photos.', 4000);
+    else if (cover.cuts[cover.cuts.length - 1]?.opaque) toast('That picture has no see-through background. Use Copy on the subject in Photos (touch and hold the student).', 5000);
+  };
+  $('#pasteCut', v).onclick = async () => {
+    try { const items = await navigator.clipboard.read(); for (const it of items) { const t = it.types.find((x) => x.startsWith('image/')); if (t) return addCut(await it.getType(t)); } toast('No picture copied. In Photos, touch and hold the student → Copy.', 4000); }
+    catch { toast('Paste was not allowed here. Use + PNG instead (Save the cut-out to Files first).', 4500); }
+  };
+  $('#cutFile', v).onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) addCut(f); };
+  $('#saveCover', v).onclick = async () => { await refreshCover(); cover.canvas.toBlob((b) => shareFiles([new File([b], 'reel-cover.png', { type: 'image/png' })]), 'image/png'); };
+  // music
+  const renderMus = () => {
+    const M = R.music;
+    $('#mus', v).innerHTML = !M ? '<div class="hint">No music yet: the reel will be silent.</div>' : `<div class="card"><div class="label">🎵 ${esc(M.name)}</div>
+      <div class="pair" style="margin-top:6px"><input type="number" inputmode="decimal" id="mStart" value="${+M.start || 0}" placeholder="Start at (seconds)"><button class="btn" id="mListen">▶︎ Listen 10 s</button></div>
+      <div class="seg" id="mLvl" style="margin-top:6px">${[[0.6, 'Soft'], [0.85, 'Medium'], [1, 'Full']].map(([x, n]) => `<button data-v="${x}" class="${+M.level === x ? 'on' : ''}">${n}</button>`).join('')}</div>
+      <div class="hint" style="margin:6px 0 0">The song starts at this point and fades out at the end of the reel.</div><button class="btn ghost" id="mDel" style="width:100%">Remove music</button></div>`;
+    if (!M) return;
+    $('#mStart', v).oninput = (e) => { M.start = Math.max(0, +e.target.value || 0); save(); };
+    $$('#mLvl button', v).forEach((b) => (b.onclick = () => { M.level = +b.dataset.v; save(); renderMus(); }));
+    $('#mDel', v).onclick = async () => { R.music = null; audio?.pause(); audio = null; await mediaDel(['rm_' + B.id]); save(); renderMus(); };
+    $('#mListen', v).onclick = async () => { const b = await mediaGet('rm_' + B.id); if (!b) return; audio?.pause(); audio = new Audio(URL.createObjectURL(b)); audio.currentTime = +M.start || 0; audio.volume = Math.min(1, +M.level || 1); audio.play().catch(() => {}); setTimeout(() => audio?.pause(), 10000); };
+  };
+  $('#musFile', v).onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; await mediaPut('rm_' + B.id, f); R.music = { name: f.name, start: 0, level: 0.85 }; audio = null; save(); renderMus(); };
+  // high quality
+  $('#hq', v).onclick = async () => {
+    stop(); info();
+    if (!tl.shots.some((s) => s.kind !== 'cover')) return toast('Add shots first');
+    if (!hqSupported()) return toast('This phone cannot make video here. Update iOS (16.4 or later) and try again.', 5000);
+    if ('Notification' in window && Notification.permission === 'default') { try { Notification.requestPermission(); } catch {} }
+    let lock = null; try { lock = await navigator.wakeLock?.request('screen'); } catch {}
+    const o = document.createElement('div'); o.className = 'sheet';
+    o.innerHTML = `<div class="sheet-card"><h3 style="margin-top:0">Making the reel</h3><div class="bar-p"><div style="width:0"></div></div><div class="hint center" id="rp">Preparing…</div><div id="rres"></div></div>`;
+    document.body.append(o); const bar = $('.bar-p div', o), rp = $('#rp', o);
+    const src2 = new Sources((x) => mediaGet('or_' + x)); const t0 = Date.now();
+    try {
+      await refreshCover();
+      let music = null;
+      if (R.music) {
+        if (!(await hqAudioSupported())) toast('This phone cannot add sound to the video: add the song in Edits when posting.', 5000);
+        else { rp.textContent = 'Reading the music…'; try { music = await musicSlice(await mediaGet('rm_' + B.id), +R.music.start || 0, tl.dur, +R.music.level || 1); } catch { toast('Could not read the sound from that file: the reel will be silent. Try an audio file (m4a or mp3).', 5000); } }
+      }
+      const blob = await encodeReel({ reel: R, tl, src: src2, cover: cover.canvas, music, onProgress: (p) => { bar.style.width = Math.round(p * 100) + '%'; const el = (Date.now() - t0) / 1000; rp.textContent = `${Math.round(p * 100)}%${p > 0.05 ? ` · about ${Math.max(1, Math.round(el / p * (1 - p) / 60))} min left` : ''}`; } });
+      const name = (B.name || 'reel').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || 'reel';
+      const file = new File([blob], name + '.mp4', { type: 'video/mp4' });
+      rp.textContent = `Ready · ${(blob.size / 1048576).toFixed(0)} MB · ${tl.dur.toFixed(1)} s`;
+      $('#rres', o).innerHTML = `<button class="btn primary big" id="shV">Share or save the reel</button><button class="btn big" id="shC">Save the cover (PNG)</button><button class="btn ghost big" id="rcl">Close</button><div class="hint">In Instagram, turn on Settings → Data usage and media quality → <b>Upload at highest quality</b>.</div>`;
+      $('#shV', o).onclick = () => shareFiles([file]);
+      $('#shC', o).onclick = () => cover.canvas.toBlob((b) => shareFiles([new File([b], name + '-cover.png', { type: 'image/png' })]), 'image/png');
+      $('#rcl', o).onclick = () => o.remove();
+      if (document.visibilityState !== 'visible' && Notification?.permission === 'granted') (await navigator.serviceWorker?.ready)?.showNotification('Reel ready', { body: B.name || 'Your reel', icon: 'icons/icon-192.png', data: { url: '#/reel/' + B.id } });
+    } catch (e) {
+      rp.textContent = 'Could not make the reel: ' + (e.message || e); $('#rres', o).innerHTML = '<button class="btn big" id="rcl">Close</button>'; $('#rcl', o).onclick = () => o.remove();
+    } finally { src2.clear(); lock?.release?.(); }
+  };
+  leave = () => { stop(); src.clear(); };
+  segs(); renderSecs(); renderCuts(); renderMus(); refreshCover().then(() => draw(0));
 }
 
 // ---------- upload a batch to Drive (feed v7), in a folder named like 2026.11.07_TBZP_Event name ----------
