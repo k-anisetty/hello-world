@@ -81,7 +81,7 @@ export function buildTimeline(reel) {
   reel.sections.forEach((sec, si) => {
     sec.clips.forEach((c, ci) => {
       const burst = c.burst && c.kind === 'image' && style !== 'calm';
-      const want = c.kind === 'video' ? Math.max(0.6, (c.e ?? 3) - (c.s ?? 0)) : burst ? 0.5 : +reel.photoLen || 2.5;
+      const want = c.kind === 'video' ? Math.max(0.6, (c.e ?? 3) - (c.s ?? 0)) : burst ? 0.5 : +c.len || +reel.photoLen || 2.5;
       const d = burst ? (beat ? Math.max(1, Math.round(0.5 / beat)) * beat : 0.5) : snap(want);
       const nextBurst = sec.clips[ci + 1]?.burst && burst;
       const tr = style === 'cut' || nextBurst ? 'cut' : style === 'calm' ? 'fade' : ENERGY_TR[n % ENERGY_TR.length];

@@ -5001,6 +5001,7 @@ function reviewView(id) {
 }
 
 const VERSIONS = [
+  { v: '3.6', date: '2026-12-11', notes: ['Reel editor: tap any shot to move it earlier or later (even into the next section), send it to another section, make it longer or shorter, slide a video moment’s start, swap to its next best moment, watch it, turn a photo into a quick burst, play the draft from there, or remove it', 'Each section has 🔀 Mix photos & videos (opens on a video, then two photos, a video…) and 🕑 By time; the first draft is mixed this way already', 'Every shot shows its length on the strip'] },
   { v: '3.5', date: '2026-12-11', notes: ['Reel draft now includes the videos: every video gets its best moment (up to 14 video moments), photos fill the rest. A video the phone cannot measure still goes in, from about a third of the way through', 'Fills the vertical 9:16 screen: sideways photos and videos are cropped to fill, the Instagram way. Switch to “Show whole” under Style if a shot loses too much'] },
   { v: '3.4', date: '2026-12-11', notes: ['Reel maker: “✨ Build a first draft for me” makes ONE reel: the best photo of each look-alike group (quick bursts of 3 from big groups) and the best moment of each video, in the order they were taken, split into the sections', '⚡ Energy style: photos zoom in and out and pan, pushes, zoom punches and white flashes between shots, and a student cut-out sweeps across between sections. Calm (crossfades) and Cuts only are there too', 'Make… now starts with “🎬 One reel from this batch”; the old option is renamed “separate short videos” so it is not confused with the reel', 'Photos added now keep the time they were taken (from the photo itself), so the draft follows the day'] },
   { v: '3.3', date: '2026-12-11', notes: ['Photo batch: add in rounds. Each “Add photos & videos” joins the same batch; anything already added (same file) is skipped, so rounds can overlap'] },
@@ -6765,6 +6766,65 @@ function reelView(id) {
   };
   $('#scrub', v).oninput = (e) => { stop(); draw(+e.target.value / 1000 * tl.dur); };
 
+  // ordering helpers: a burst stays together as one unit
+  const units = (clips) => { const out = []; for (const c of clips) { const last = out[out.length - 1]; if (c.burst && last && last[0].burst && last[0].kind === 'image') last.push(c); else out.push([c]); } return out; };
+  const clipWhen = (c) => { const it = B.items.find((x) => x.id === c.id); return (it?.taken || it?.at || 0) + (c.kind === 'video' ? (c.s || 0) * 1000 : 0); };
+  // Rhythm: open on a video, then two photo moments, a video, two photos… (each kind keeps its time order)
+  const mixClips = (clips) => {
+    const us = units(clips), vs = us.filter((u) => u[0].kind === 'video'), ps = us.filter((u) => u[0].kind !== 'video'), out = [];
+    if (vs.length) out.push(vs.shift());
+    while (vs.length || ps.length) { for (let k = 0; k < 2 && ps.length; k++) out.push(ps.shift()); if (vs.length) out.push(vs.shift()); if (!ps.length) out.push(...vs.splice(0)); }
+    return out.flat();
+  };
+  const shotAt = (sec, ci) => { const si = R.sections.indexOf(sec); let n = 0; for (let k = 0; k < si; k++) n += R.sections[k].clips.length; return tl.shots.filter((x) => x.kind !== 'cover')[n + ci]; };
+  const shotSheet = (sec, ci) => {
+    stop();
+    const o = document.createElement('div'); o.className = 'sheet'; document.body.append(o);
+    const paint = () => {
+      const c = sec.clips[ci]; if (!c) { o.remove(); return renderSecs(); }
+      const it = B.items.find((x) => x.id === c.id), si = R.sections.indexOf(sec), isV = c.kind === 'video';
+      const len = isV ? c.e - c.s : +c.len || +R.photoLen || 2.5;
+      o.innerHTML = `<div class="sheet-card"><h3 style="margin-top:0">${isV ? 'Video moment' : c.burst ? 'Photo (burst)' : 'Photo'} · ${esc(sec.name)} ${ci + 1} of ${sec.clips.length}</h3>
+        <div style="text-align:center"><img id="sth" style="height:200px;border-radius:8px;background:var(--fill)" alt=""></div>
+        ${it ? `<div class="hint center">${it.w}×${it.h}${isV ? ` · ${c.s.toFixed(1)}–${c.e.toFixed(1)} s of ${Math.round(it.dur || 0)} s` : ''}</div>` : ''}
+        <div class="label">Order</div>
+        <div class="row" style="margin:0"><button class="btn" data-o="-1">◀ Earlier</button><button class="btn" data-o="1">Later ▶</button></div>
+        <select id="toSec" style="margin-top:6px">${R.sections.map((x, k) => `<option value="${k}" ${k === si ? 'selected' : ''}>Section: ${esc(x.name)}</option>`).join('')}</select>
+        <div class="label" style="margin-top:10px">Length · ${len.toFixed(1)} s</div>
+        <div class="row" style="margin:0"><button class="btn" data-l="-0.5">− 0.5 s</button><button class="btn" data-l="0.5">+ 0.5 s</button></div>
+        ${isV ? `<div class="label" style="margin-top:10px">Start in the video · ${c.s.toFixed(1)} s</div>
+        <div class="row" style="margin:0"><button class="btn" data-st="-0.5">◀ 0.5 s</button><button class="btn" data-st="0.5">0.5 s ▶</button></div>
+        ${it?.moments?.length > 1 ? '<button class="btn" id="nextM" style="width:100%;margin-top:6px">🔁 Use its next best moment</button>' : ''}
+        <button class="btn" id="playM" style="width:100%;margin-top:6px">▶︎ Watch this moment</button>` : ''}
+        ${!isV ? `<label class="check"><input type="checkbox" id="burst" ${c.burst ? 'checked' : ''}> Quick burst (0.5 s, flashes by with its neighbours)</label>` : ''}
+        <button class="btn" id="here" style="width:100%;margin-top:6px">Play the draft from here</button>
+        <button class="btn danger" id="del" style="width:100%;margin-top:6px">Remove from the reel</button>
+        <button class="btn primary big" id="done">Done</button></div>`;
+      const k = c.mk ?? ''; (k !== '' ? momentURL(c.id, k) : Promise.resolve('')).then((u) => u || thumbURL(c.id)).then((u) => { if (u) $('#sth', o).src = u; });
+      $$('[data-o]', o).forEach((b) => (b.onclick = () => {
+        const d = +b.dataset.o, j = ci + d;
+        if (j >= 0 && j < sec.clips.length) { const [x] = sec.clips.splice(ci, 1); sec.clips.splice(j, 0, x); ci = j; }
+        else { const sj = si + d, to = R.sections[sj]; if (!to) return toast(d < 0 ? 'Already the first shot' : 'Already the last shot'); const [x] = sec.clips.splice(ci, 1); if (d < 0) { to.clips.push(x); ci = to.clips.length - 1; } else { to.clips.unshift(x); ci = 0; } sec = to; }
+        save(); paint();
+      }));
+      $('#toSec', o).onchange = (e) => { const to = R.sections[+e.target.value]; if (to === sec) return; const [x] = sec.clips.splice(ci, 1); to.clips.push(x); sec = to; ci = to.clips.length - 1; save(); paint(); };
+      $$('[data-l]', o).forEach((b) => (b.onclick = () => {
+        const d = +b.dataset.l;
+        if (isV) { const max = it?.dur || c.e + 10; c.e = +Math.max(c.s + 0.6, Math.min(max, c.e + d)).toFixed(2); }
+        else { c.len = +Math.max(0.5, Math.min(8, (+c.len || +R.photoLen || 2.5) + d)).toFixed(1); if (c.burst && d > 0) c.burst = 0; }
+        save(); paint();
+      }));
+      $$('[data-st]', o).forEach((b) => (b.onclick = () => { const d = +b.dataset.st, l = c.e - c.s, max = (it?.dur || c.e + 10) - l; c.s = +Math.max(0, Math.min(max, c.s + d)).toFixed(2); c.e = +(c.s + l).toFixed(2); delete c.mk; save(); paint(); }));
+      $('#nextM', o)?.addEventListener('click', () => { const ms = it.moments, cur = ms.findIndex((m) => Math.abs(m.s - c.s) < 0.3), n = (cur + 1) % ms.length; c.s = ms[n].s; c.e = ms[n].e; c.mk = n; save(); paint(); });
+      $('#playM', o)?.addEventListener('click', () => { const ms = it.moments || []; const n = ms.findIndex((m) => Math.abs(m.s - c.s) < 0.01 && Math.abs(m.e - c.e) < 0.01); if (n >= 0) return playMoment(it, n); playMoment({ ...it, moments: [{ s: c.s, e: c.e }] }, 0); });
+      $('#burst', o)?.addEventListener('change', (e) => { c.burst = e.target.checked ? 1 : 0; save(); paint(); });
+      $('#del', o).onclick = () => { sec.clips.splice(ci, 1); save(); o.remove(); renderSecs(); };
+      $('#here', o).onclick = () => { o.remove(); renderSecs(); const sh = shotAt(sec, ci); if (sh) { $('#scrub', v).value = Math.round(sh.t0 / tl.dur * 1000); window.scrollTo({ top: 0, behavior: 'smooth' }); $('#play', v).click(); } };
+      $('#done', o).onclick = () => { o.remove(); renderSecs(); };
+    };
+    paint();
+  };
+
   // sections
   const renderSecs = () => {
     info();
@@ -6772,14 +6832,18 @@ function reelView(id) {
       <div class="pair"><input type="text" data-f="name" value="${esc(s.name)}" placeholder="Section name"><div class="row" style="margin:0;flex:0 0 auto"><button class="btn ghost" data-smv="-1">↑</button><button class="btn ghost" data-smv="1">↓</button><button class="btn ghost" data-srm>✕</button></div></div>
       <textarea data-f="capAR" dir="rtl" rows="1" style="margin-top:6px" placeholder="النص بالعربية (اختياري)">${esc(s.capAR)}</textarea>
       <textarea data-f="capEN" rows="1" style="margin-top:6px" placeholder="Caption in English (optional)">${esc(s.capEN)}</textarea>
-      <div class="rclips" style="margin-top:8px">${s.clips.map((c, ci) => { const it = B.items.find((x) => x.id === c.id); return `<div class="rclip"><img data-cth="${c.id}" data-mk="${c.mk ?? ''}" alt="">${c.kind === 'video' ? `<span class="mv">▶︎ ${c.s.toFixed(1)}s</span>` : c.burst ? '<span class="mv">⚡ burst</span>' : ''}${it ? qBadge(it) : '<span class="mq bad">missing</span>'}<div class="rbtn"><button data-mv="${ci}:-1">‹</button><button data-rm="${ci}">✕</button><button data-mv="${ci}:1">›</button></div></div>`; }).join('')}</div>
-      <button class="btn" data-add style="width:100%;margin-top:6px">+ Add shots${s.clips.length ? ` · ${s.clips.length} in` : ''}</button></div>`).join('');
+      <div class="rclips" style="margin-top:8px">${s.clips.map((c, ci) => { const it = B.items.find((x) => x.id === c.id); return `<div class="rclip"><img data-cth="${c.id}" data-mk="${c.mk ?? ''}" data-ed="${ci}" alt="">${c.kind === 'video' ? `<span class="mv">▶︎ ${(c.e - c.s).toFixed(1)}s</span>` : c.burst ? '<span class="mv">⚡ burst</span>' : `<span class="mv">▢ ${(+c.len || +R.photoLen || 2.5)}s</span>`}${it ? qBadge(it) : '<span class="mq bad">missing</span>'}<div class="rbtn"><button data-mv="${ci}:-1">‹</button><button data-rm="${ci}">✕</button><button data-mv="${ci}:1">›</button></div></div>`; }).join('')}</div>
+      <div class="hint" style="margin:2px 0 0">Tap a shot to move it, change its length or trim it.</div>
+      <div class="row" style="margin:6px 0 0"><button class="btn" data-add>+ Add shots${s.clips.length ? ` · ${s.clips.length} in` : ''}</button>${s.clips.length > 2 ? '<button class="btn ghost" data-mix>🔀 Mix photos &amp; videos</button><button class="btn ghost" data-bytime>🕑 By time</button>' : ''}</div></div>`).join('');
     for (const img of $$('[data-cth]', v)) { const k = img.dataset.mk; (k !== '' ? momentURL(img.dataset.cth, k) : Promise.resolve('')).then((u) => u || thumbURL(img.dataset.cth)).then((u) => { if (u) img.src = u; }); }
     $$('[data-s]', v).forEach((card) => {
       const s = R.sections[+card.dataset.s];
       $$('[data-f]', card).forEach((el) => el.addEventListener('input', () => { s[el.dataset.f] = el.value; save(); }));
       $$('[data-f]', card).forEach((el) => el.addEventListener('change', () => { if (!playing) draw(+$('#scrub', v).value / 1000 * tl.dur); }));
       $('[data-add]', card).onclick = () => pickShots(s);
+      $('[data-mix]', card)?.addEventListener('click', () => { s.clips = mixClips(s.clips); save(); renderSecs(); toast('Mixed: a video, then a couple of photos, then a video… in time order within each kind', 3500); });
+      $('[data-bytime]', card)?.addEventListener('click', () => { s.clips = units(s.clips).sort((a, b) => clipWhen(a[0]) - clipWhen(b[0])).flat(); save(); renderSecs(); });
+      $$('[data-ed]', card).forEach((img) => (img.onclick = () => shotSheet(s, +img.dataset.ed)));
       $('[data-srm]', card).onclick = () => { if (s.clips.length && !confirm(`Remove the section “${s.name}” and its ${s.clips.length} shots?`)) return; R.sections.splice(R.sections.indexOf(s), 1); save(); renderSecs(); };
       $$('[data-smv]', card).forEach((b) => (b.onclick = () => { const i = R.sections.indexOf(s), j = i + +b.dataset.smv; if (j < 0 || j >= R.sections.length) return; R.sections.splice(i, 1); R.sections.splice(j, 0, s); save(); renderSecs(); }));
       $$('[data-rm]', card).forEach((b) => (b.onclick = () => { s.clips.splice(+b.dataset.rm, 1); save(); renderSecs(); }));
@@ -6879,6 +6943,7 @@ function reelView(id) {
         else if (c.items.length > 1) c.items.forEach((i) => sec.clips.push({ id: i.id, kind: 'image', burst: 1 }));
         else sec.clips.push({ id: c.items[0].id, kind: 'image' });
       });
+      R.sections.forEach((x) => (x.clips = mixClips(x.clips)));
       save(); renderSecs(); draw(0);
       toast(`First draft: ${vc.length} video moments and ${pc.length} photo moments in the order they were taken, split into sections at the biggest time gaps. Move any that landed in the wrong section and remove empty sections${R.music ? '' : '. Add the music below'}${R.cover.cutouts.length ? '' : '. Add cut-outs under Cover for the sweeps between sections'}.`, 8000);
     } finally { b.disabled = false; b.textContent = '✨ Build a first draft for me'; b.classList.remove('primary', 'big'); }
