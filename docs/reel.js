@@ -66,17 +66,25 @@ export async function findMoments(blob, { win = 3, max = 3 } = {}) {
 
 // ---------- timeline ----------
 // reel: { sections:[{name, capAR, capEN, clips:[{id, kind, s, e}]}], photoLen, bpm, coverFirst }
+// Styles: energy = moving photos, pushes, zoom punches and flashes, quick photo bursts, cut-out wipes
+// between sections; calm = slow moves and crossfades; cut = straight cuts.
+export const MOVES = ['in', 'left', 'out', 'right', 'up', 'in'];
+const ENERGY_TR = ['push', 'zoom', 'flash', 'push', 'fade', 'zoom', 'flash'];
 export function buildTimeline(reel) {
+  const style = reel.trans === 'cut' ? 'cut' : reel.trans === 'fade' ? 'calm' : 'energy';
   const beat = +reel.bpm > 0 ? 60 / +reel.bpm : 0;
-  const snap = (d) => (beat ? Math.max(2, Math.round(d / beat)) * beat : d);
-  const shots = []; let t = 0;
-  if (reel.coverFirst) { const d = snap(1.5); shots.push({ kind: 'cover', t0: t, t1: t + d, sec: -1 }); t += d; }
+  const snap = (d, min = 2) => (beat ? Math.max(min, Math.round(d / beat)) * beat : d);
+  const shots = []; let t = 0, n = 0;
+  if (reel.coverFirst) { const d = snap(1.5); shots.push({ kind: 'cover', t0: t, t1: t + d, sec: -1, tr: 'zoom' }); t += d; }
   reel.sections.forEach((sec, si) => {
     sec.clips.forEach((c, ci) => {
-      const want = c.kind === 'video' ? Math.max(0.6, (c.e ?? 3) - (c.s ?? 0)) : +reel.photoLen || 2.5;
-      const d = snap(want);
-      shots.push({ kind: c.kind, id: c.id, s: c.s || 0, t0: t, t1: t + d, sec: si, first: ci === 0, last: ci === sec.clips.length - 1 });
-      t += d;
+      const burst = c.burst && c.kind === 'image' && style !== 'calm';
+      const want = c.kind === 'video' ? Math.max(0.6, (c.e ?? 3) - (c.s ?? 0)) : burst ? 0.5 : +reel.photoLen || 2.5;
+      const d = burst ? (beat ? Math.max(1, Math.round(0.5 / beat)) * beat : 0.5) : snap(want);
+      const nextBurst = sec.clips[ci + 1]?.burst && burst;
+      const tr = style === 'cut' || nextBurst ? 'cut' : style === 'calm' ? 'fade' : ENERGY_TR[n % ENERGY_TR.length];
+      shots.push({ kind: c.kind, id: c.id, s: c.s || 0, t0: t, t1: t + d, sec: si, first: ci === 0, last: ci === sec.clips.length - 1, move: MOVES[n % MOVES.length], burst, tr, style });
+      t += d; n++;
     });
   });
   return { shots, dur: t };
@@ -94,12 +102,15 @@ function blurFill(g, src, sw, sh) {
 }
 // One picture or video frame. Portrait and sharp: fills the screen with a slow zoom on photos.
 // Landscape or low resolution: shown whole (never blown up past ~1.3×) on a blurred fill of itself.
-export function drawShot(g, src, sw, sh, k, kind) {
+const ease = (x) => x < 0.5 ? 2 * x * x : 1 - (-2 * x + 2) ** 2 / 2;
+export function drawShot(g, src, sw, sh, k, kind, move = 'in', strong = false) {
   const portrait = sw / sh <= 0.8, low = Math.min(sw, sh) < 700;
-  const zoom = kind === 'image' ? 1 + 0.06 * k : 1 + 0.02 * k;
+  const amt = kind === 'image' ? (strong ? 0.14 : 0.07) : 0.03, e = kind === 'image' && strong ? ease(k) : k;
+  let zoom = 1 + amt * (move === 'out' ? 1 - e : e), dx = 0, dy = 0;
+  if (kind === 'image' && (move === 'left' || move === 'right' || move === 'up')) { zoom = 1 + amt + 0.02; const d = (e - 0.5) * amt * (move === 'up' ? RH : RW); if (move === 'up') dy = -d; else dx = move === 'left' ? -d : d; }
   if (portrait && !low) {
     const [x, y, w, h] = coverRect(sw, sh, RW, RH);
-    g.save(); g.translate(RW / 2, RH / 2); g.scale(zoom, zoom); g.drawImage(src, x - RW / 2, y - RH / 2, w, h); g.restore();
+    g.save(); g.translate(RW / 2 + dx, RH / 2 + dy); g.scale(zoom, zoom); g.drawImage(src, x - RW / 2, y - RH / 2, w, h); g.restore();
     return;
   }
   blurFill(g, src, sw, sh);
@@ -199,28 +210,52 @@ export class Sources {
 
 // Draw the reel at time t. When `exact`, videos are sought to the exact frame (export); otherwise the
 // caller keeps them playing (preview).
-export async function drawReelFrame(g, reel, tl, t, src, { exact = true, cover = null } = {}) {
+export const XF = 0.35; // transition length (seconds)
+async function paintShot(g, sh, t, src, exact, cover) {
+  if (sh.kind === 'cover') { if (cover) g.drawImage(cover, 0, 0, RW, RH); return; }
+  const s = await src.get(sh.id, sh.kind), lt = Math.max(0, t - sh.t0), k = Math.min(1, Math.max(0, (t - sh.t0) / (sh.t1 - sh.t0)));
+  if (sh.kind === 'video' && exact) await seek(s.el, Math.min(sh.s + lt, (s.el.duration || 1e9) - 0.04));
+  drawShot(g, s.el, s.w, s.h, k, sh.kind, sh.burst ? 'in' : sh.move, sh.style === 'energy');
+}
+// A student cut-out sweeps up across the screen and the next section appears behind it.
+function drawWipe(g, cut, p, flip) {
+  const h = RH * 1.15, w = cut.w * (h / cut.h), x = flip ? RW * 0.62 - w / 2 : RW * 0.38 - w / 2, y = RH - (RH + h) * ease(p);
+  g.save(); g.fillStyle = '#002554'; g.fillRect(0, y + h * 0.55, RW, RH);
+  g.shadowColor = 'rgba(0,0,0,0.5)'; g.shadowBlur = 60; g.drawImage(cut.img, cut.x, cut.y, cut.w, cut.h, x, y, w, h); g.restore();
+}
+export async function drawReelFrame(g, reel, tl, t, src, { exact = true, cover = null, cutouts = [] } = {}) {
   const i = Math.max(0, tl.shots.findIndex((s) => t >= s.t0 && t < s.t1));
-  const sh = tl.shots[i] || tl.shots[tl.shots.length - 1];
+  const sh = tl.shots[i] || tl.shots[tl.shots.length - 1], nx = tl.shots[i + 1], pv = tl.shots[i - 1];
+  const secChange = (a, b) => b && a && b.first && b.sec !== a.sec && b.sec >= 0;
+  const wipe = cutouts.length && sh.style === 'energy';
   g.save(); g.fillStyle = NAVY; g.fillRect(0, 0, RW, RH);
-  if (sh.kind === 'cover') { if (cover) g.drawImage(cover, 0, 0, RW, RH); }
-  else {
-    const s = await src.get(sh.id, sh.kind), lt = t - sh.t0, k = (t - sh.t0) / (sh.t1 - sh.t0);
-    if (sh.kind === 'video') { if (exact) await seek(s.el, Math.min(sh.s + lt, (s.el.duration || 1e9) - 0.04)); }
-    drawShot(g, s.el, s.w, s.h, k, sh.kind);
+  // the outgoing shot during a push or zoom still shows for the first part of this one
+  const inP = pv && (t - sh.t0) < XF && !secChange(pv, sh) ? (t - sh.t0) / XF : 1, inTr = pv?.tr;
+  if (inP < 1 && (inTr === 'push' || inTr === 'zoom')) {
+    const p = ease(inP), dir = i % 2 ? 1 : -1;
+    g.save();
+    if (inTr === 'push') { g.translate(dir * -RW * p, 0); await paintShot(g, pv, pv.t1 - 0.01, src, exact, cover); g.restore(); g.save(); g.translate(dir * RW * (1 - p), 0); }
+    else { g.globalAlpha = 1; g.translate(RW / 2, RH / 2); g.scale(1 + 0.35 * p, 1 + 0.35 * p); g.translate(-RW / 2, -RH / 2); g.globalAlpha = 1 - p; await paintShot(g, pv, pv.t1 - 0.01, src, exact, cover); g.restore(); g.save(); g.globalAlpha = p; g.translate(RW / 2, RH / 2); g.scale(1.25 - 0.25 * p, 1.25 - 0.25 * p); g.translate(-RW / 2, -RH / 2); }
+    await paintShot(g, sh, t, src, exact, cover); g.restore();
+  } else await paintShot(g, sh, t, src, exact, cover);
+  // the incoming shot for the second half of the transition (push, zoom) or a crossfade
+  const outP = nx && t > sh.t1 - XF && !secChange(sh, nx) ? (t - (sh.t1 - XF)) / XF : 0;
+  if (outP > 0 && sh.tr === 'fade') { g.save(); g.globalAlpha = outP; await paintShot(g, nx, t, src, exact, cover); g.restore(); }
+  // a white flash on the cut
+  if (pv?.tr === 'flash' && t - sh.t0 < 0.18 && !secChange(pv, sh)) { g.fillStyle = '#fff'; g.globalAlpha = 0.85 * (1 - (t - sh.t0) / 0.18); g.fillRect(0, 0, RW, RH); g.globalAlpha = 1; }
+  if (sh.kind !== 'cover') {
     // section caption over the section's shots, fading in on its first shot and out on its last
     const sec = reel.sections[sh.sec];
     if (sec && (sec.capAR || sec.capEN)) {
       const secShots = tl.shots.filter((x) => x.sec === sh.sec), a0 = secShots[0].t0, a1 = secShots[secShots.length - 1].t1;
-      const a = Math.min(1, (t - a0) / 0.5, (a1 - t) / 0.4), rise = (1 - Math.min(1, (t - a0) / 0.5)) * 24;
+      const a = Math.min(1, (t - a0 - (wipe ? 0.25 : 0)) / 0.5, (a1 - t) / 0.4), rise = (1 - Math.min(1, Math.max(0, (t - a0) / 0.5))) * 24;
       drawCaption(g, sec.capAR, sec.capEN, Math.max(0, a), rise);
     }
   }
-  // a quick dip through navy between sections
-  if (reel.dip !== false) {
-    const nb = tl.shots.find((x) => x.sec >= 0 && x.first && x.t0 > 0 && Math.abs(t - x.t0) < 0.18);
-    if (nb) { g.fillStyle = NAVY; g.globalAlpha = 1 - Math.abs(t - nb.t0) / 0.18; g.fillRect(0, 0, RW, RH); }
-  }
+  // between sections: a cut-out of a student sweeps across (energy, when the cover has cut-outs), else a navy dip
+  const nb = tl.shots.find((x, j) => j > 0 && secChange(tl.shots[j - 1], x) && Math.abs(t - x.t0) < 0.45);
+  if (nb && wipe) { const k = tl.shots.indexOf(nb), p = (t - nb.t0 + 0.45) / 0.9; drawWipe(g, cutouts[k % cutouts.length], p, k % 2); }
+  else if (nb && reel.dip !== false && Math.abs(t - nb.t0) < 0.25) { g.fillStyle = NAVY; g.globalAlpha = 1 - Math.abs(t - nb.t0) / 0.25; g.fillRect(0, 0, RW, RH); }
   g.restore();
   return sh;
 }
@@ -236,7 +271,7 @@ export async function musicSlice(blob, start, len, level = 1) {
 }
 
 // ---------- export ----------
-export async function encodeReel({ reel, tl, src, cover, music = null, fps = 30, onProgress = () => {} }) {
+export async function encodeReel({ reel, tl, src, cover, cutouts = [], music = null, fps = 30, onProgress = () => {} }) {
   const canvas = document.createElement('canvas'); canvas.width = RW; canvas.height = RH;
   const g = canvas.getContext('2d');
   const vcfg = await pickVideoConfig(RW, RH, fps);
@@ -262,9 +297,9 @@ export async function encodeReel({ reel, tl, src, cover, music = null, fps = 30,
     await visible();
     if (failure || venc.state === 'closed') throw new Error('the phone stopped the encoder (' + (failure?.message || 'closed') + ')');
     const t = i / fps;
-    const sh = await drawReelFrame(g, reel, tl, t, src, { exact: true, cover });
+    const sh = await drawReelFrame(g, reel, tl, t, src, { exact: true, cover, cutouts });
     // free sources that are done, keep the current and the next two
-    if (i % fps === 0) { const j = tl.shots.indexOf(sh), keep = new Set(tl.shots.slice(j, j + 3).map((s) => s.id).filter(Boolean)); src.keepOnly(keep); }
+    if (i % fps === 0) { const j = tl.shots.indexOf(sh), keep = new Set(tl.shots.slice(Math.max(0, j - 1), j + 3).map((s) => s.id).filter(Boolean)); src.keepOnly(keep); }
     const f = new VideoFrame(canvas, { timestamp: Math.round(i * us), duration: Math.round(us) });
     venc.encode(f, { keyFrame: i % (fps * 2) === 0 }); f.close();
     while (venc.encodeQueueSize > 4) await new Promise((r) => setTimeout(r, 4));
